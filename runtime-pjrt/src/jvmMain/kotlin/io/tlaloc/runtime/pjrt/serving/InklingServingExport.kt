@@ -46,7 +46,8 @@ import java.security.MessageDigest
  * f32 dots run at HIGHEST ([InklingModel.highestF32Dots]). The logits are f32 `[B, 1, V]` at each
  * row's last token. Prefill entries come in several chunk sizes ([prefillChunks]): the backend runs a
  * short prompt on the smallest that holds it, where few (token, expert) pairs gather their experts,
- * and a long one in calls of the largest, where every expert is dequantized once per call.
+ * and a long one in calls of the largest, where every expert is dequantized once per call and runs on
+ * every token of the chunk ([routed] ragged dots instead are slower on XLA:GPU, see [InklingModel.open]).
  */
 object InklingServingExport {
 
@@ -61,7 +62,7 @@ object InklingServingExport {
         prefillBatches: List<Int> = listOf(1),
         numSlots: Int = 4,
         blockSize: Int = 16,
-        routed: Boolean = true,
+        routed: Boolean = false,
         bf16: Boolean = true,
         bf16Pools: Boolean = false,
         log: (String) -> Unit = {},

@@ -58,13 +58,24 @@ internal fun mlirElementType(dtype: DType): String = when (dtype) {
  */
 internal fun denseFromArray(values: FloatArray, dims: List<Int>, dtype: DType = F32): String {
     require(dims.isNotEmpty()) { "denseFromArray: empty dims (use the scalar arm instead)" }
+    // Every element the same bits: MLIR's splat form, one literal for the whole tensor. A trace
+    // that scales a large tensor by a float (`x / 4f`) makes such a constant the size of x.
+    if (values.size > 1) {
+        val first = values[0].toRawBits()
+        if (values.all { it.toRawBits() == first }) return floatLiteral(values[0], dtype)
+    }
+    return nestedDense(values, dims, dtype)
+}
+
+/** [values] as nested `[...]` lists, one level per dim (no splat inside: every level has the same rank). */
+private fun nestedDense(values: FloatArray, dims: List<Int>, dtype: DType): String {
     if (dims.size == 1) return values.joinToString(prefix = "[", postfix = "]") { floatLiteral(it, dtype) }
     val outer = dims[0]
     val inner = dims.drop(1)
     val chunkSize = values.size / outer
     val chunks = (0 until outer).map { i ->
         val slice = FloatArray(chunkSize) { j -> values[i * chunkSize + j] }
-        denseFromArray(slice, inner, dtype)
+        nestedDense(slice, inner, dtype)
     }
     return chunks.joinToString(prefix = "[", postfix = "]")
 }

@@ -1,3 +1,28 @@
+public final class io/tlaloc/runtime/pjrt/DeviceTrainer : java/lang/AutoCloseable {
+	public static final field Companion Lio/tlaloc/runtime/pjrt/DeviceTrainer$Companion;
+	public fun <init> (Lio/tlaloc/runtime/pjrt/PjrtSession;Lio/tlaloc/nn/DeviceOptimizerStep;Ljava/util/List;Ljava/util/List;Z)V
+	public synthetic fun <init> (Lio/tlaloc/runtime/pjrt/PjrtSession;Lio/tlaloc/nn/DeviceOptimizerStep;Ljava/util/List;Ljava/util/List;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public final fun getDevice ()Lio/tlaloc/nn/DeviceOptimizerStep;
+	public final fun getDonateParameters ()Z
+	public final fun getFrozen ()Ljava/util/List;
+	public final fun getParameters ()Ljava/util/List;
+	public final fun getProgram ()Ljava/lang/String;
+	public final fun getSession ()Lio/tlaloc/runtime/pjrt/PjrtSession;
+	public final fun getSteps ()I
+	public final fun parameterTensors ()Ljava/util/Map;
+	public final fun prepare ()V
+	public final fun step (Ljava/util/List;[FLkotlin/jvm/functions/Function1;)F
+	public static synthetic fun step$default (Lio/tlaloc/runtime/pjrt/DeviceTrainer;Ljava/util/List;[FLkotlin/jvm/functions/Function1;ILjava/lang/Object;)F
+}
+
+public final class io/tlaloc/runtime/pjrt/DeviceTrainer$Companion {
+	public final fun of (Lio/tlaloc/runtime/pjrt/PjrtSession;Lio/tlaloc/nn/DeviceOptimizerStep;Lio/tlaloc/nn/Trainable;Z)Lio/tlaloc/runtime/pjrt/DeviceTrainer;
+	public static synthetic fun of$default (Lio/tlaloc/runtime/pjrt/DeviceTrainer$Companion;Lio/tlaloc/runtime/pjrt/PjrtSession;Lio/tlaloc/nn/DeviceOptimizerStep;Lio/tlaloc/nn/Trainable;ZILjava/lang/Object;)Lio/tlaloc/runtime/pjrt/DeviceTrainer;
+	public final fun uploadFrozen (Lio/tlaloc/runtime/pjrt/PjrtSession;Lio/tlaloc/nn/CapturedStep;Lio/tlaloc/nn/Trainable;)Ljava/util/List;
+	public final fun uploadParameters (Lio/tlaloc/runtime/pjrt/PjrtSession;Lio/tlaloc/nn/CapturedStep;Lio/tlaloc/nn/Trainable;)Ljava/util/List;
+}
+
 public final class io/tlaloc/runtime/pjrt/PjrtBinaries {
 	public static final field CEREBRAS_PLUGIN_FILE Ljava/lang/String;
 	public static final field CEREBRAS_PLUGIN_PATH_ENV Ljava/lang/String;

@@ -23,11 +23,21 @@ and in [`DIFFKTX_SPEC.md`](DIFFKTX_SPEC.md).
   codes block by block. About half the memory, decode faster than with bf16 experts.
 - **`InklingServingExport(bf16Pools)`** and `inkling-export --bf16-pools`: bf16 state pools, half
   their memory; greedy answers differ from the f32 pools' (one of four prompts identical).
+- **`DeviceTrainer`** (`:runtime-pjrt`): the device training loop for a `DeviceOptimizerStep`,
+  parameters and optimizer state on the device, frozen weights uploaded once, and a step's update
+  dropped on request when the parameters are not donated.
 - **`Tracer.kvCacheWrite`** (KV_CACHE_WRITE from a trace); `captureMulti` takes F8E4M3FN leaves and
   `Tracer.cast` widens them to f32 or bf16.
 
 ### Changed
 
+- **Inkling 2's experts run densely on the GPU** in a chunk of more than 16 tokens
+  (`InklingModel(routedExperts)` and `InklingServingExport(routed)` default to a TPU only):
+  XLA:GPU's `ragged_dot` took 98-123 ms per MoE application on a 256-token chunk against 29 ms for
+  the dequantization and the dense product. With the constants below, a 1,585-token prompt's first
+  token comes after 12.5 s instead of 46.7 s (`inkling-chat`), 10.3 s through Triton.
+- **A uniform constant is emitted as a splat** (`dense<v>`): `x / 4f` on a large tensor no longer
+  spells out a literal per element. InklingLoop's scalars are one element broadcast.
 - **`InklingModel`** attends a span of its caches (programs per chunk size and span, `minSpan`) and
   runs padded chunks of 1, 16 and `maxChunk` tokens; decode at an 8,192-token context 19.7
   tokens/s instead of 10.2.

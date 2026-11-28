@@ -491,7 +491,9 @@ object InklingLoop {
             return if (gain == null) n else rowTimes(n, gain)
         }
 
-        fun softcap(x: Tracer<Shape>, cap: Double): Tracer<Shape> = (x / cap.toFloat()).tanh() * cap.toFloat()
+        // The cap as one element broadcast: `x / cap` would make a constant the size of x (on a
+        // chunk's experts, [E, T, 2I]), which the trace hashes and the program text spells out.
+        fun softcap(x: Tracer<Shape>, cap: Double): Tracer<Shape> = (x / const(cap.toFloat(), x.dims)).tanh() * const(cap.toFloat(), x.dims)
 
         /** `x · min(threshold / (‖x‖ + 1e-6), 1)` over the last axis. */
         fun l2Clip(x: Tracer<Shape>, threshold: Double): Tracer<Shape> {
@@ -851,7 +853,7 @@ object InklingLoop {
             val top = f32(biased.topK(k).cast(F32)).reshape<Shape>(intArrayOf(t, k, 1))
             val iota = anchor.constant<Shape>(FloatArray(e) { it.toFloat() }, intArrayOf(1, 1, e))
             val dist = bc(top, intArrayOf(t, k, e)) - bc(iota, intArrayOf(t, k, e))
-            val hit = const(1f, intArrayOf(t, k, e)) - (dist * dist - 0.25f).step() // 1 where the position is e
+            val hit = const(1f, intArrayOf(t, k, e)) - (dist * dist - const(0.25f, dist.dims)).step() // 1 where the position is e
             val chosen = hit.sum<Shape>(intArrayOf(1)) // [T, E]
             val picked = scores * chosen
             val weights = picked / bc(sumKeep(picked) + 1e-20f, intArrayOf(t, e)) * c.routeScale.toFloat() // [T, E]
@@ -929,7 +931,7 @@ object InklingLoop {
             val order = key.neg().reshape<Shape>(intArrayOf(1, pairs)).topK(pairs)
             val back = order.cast(F32).neg().topK(pairs)
             val d = bc(ids, intArrayOf(pairs, e)) - bc(anchor.constant<Shape>(FloatArray(e) { it.toFloat() }, intArrayOf(1, e)), intArrayOf(pairs, e))
-            val isExpert = const(1f, intArrayOf(pairs, e)) - (d * d - 0.25f).step()
+            val isExpert = const(1f, intArrayOf(pairs, e)) - (d * d - const(0.25f, d.dims)).step()
             val sizes = mm(const(1f, intArrayOf(1, pairs)), isExpert).reshape<Shape>(intArrayOf(e)).cast(I32)
             val xs = bc(x.reshape<Shape>(intArrayOf(t, 1, hd)), intArrayOf(t, k, hd)).reshape<Shape>(intArrayOf(1, pairs, hd))
                 .takeAlong(order).reshape<Shape>(intArrayOf(pairs, hd))

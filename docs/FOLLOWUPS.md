@@ -6,22 +6,14 @@ history is. The detailed logs of the work that produced them are in
 
 ## 1. Decisions before the next release
 
-- **Linear-algebra names.** `solveSpd`, `logDetSpd`, `invSpd`, `identityLike`, `qrQ`/`qrR`
-  and `eighValues`/`eighVectors`. QR and eigh are two functions each because the forward
-  transform and the IR synthesis handle single-result ops only; a body that uses both
-  factors computes the factorization twice. The host-only `qr()` and `eigh()` return a
-  `Pair`. Rename before the names reach a release, or add multi-result support and a
-  single differentiable `qr()` / `eigh()`.
-- **The `vmap` surface.** `VmapIntrinsics.kt` (generated) has 159 overloads resolved by
-  lambda parameter and return type (`@OverloadResolutionByLambdaReturnType`); the batch
-  axis is `Named<N, A>`; outputs have rank-erased `DTensor<Shape, D>` overloads; `vmap2`
-  spells `in_axes` as `Batched`/`Broadcast` markers. See
-  [work-log/vmap-progress.md](work-log/vmap-progress.md), "Review first".
-- **A GPU training-loop helper** (staging frozen weights once) lives in
-  `examples/lora-finetune` (~40 lines). `:runtime-pjrt` now has the `api` dependency on `:nn`
-  (for `InklingModel`), so it can move there.
+- **Examples on `DeviceTrainer`.** `:runtime-pjrt` has `DeviceTrainer` (the device training
+  loop: parameters and optimizer state on the device, frozen weights uploaded once, an update
+  dropped on request). `examples/lora-finetune`, `fine-tune`, `training-step-on-device` and
+  `brooklyn-eats` still carry their own loops, since they build against the released 0.1.0-alpha06;
+  switch them when they move to the next release.
 - **Release and CI rows still unconfirmed** in [ALPHA_PLAN.md](plans/ALPHA_PLAN.md): the
-  tag-triggered release workflow (R8) has not been seen to run from a tag; the aarch64,
+  tag-triggered release workflow (R8) ran from the `v0.1.0-alpha06` tag with the version already on
+  Central, so its upload step (with the secrets) has not run on GitHub; the aarch64,
   JDK 21 and next-Kotlin CI lanes; Symja's license (the artifact's POM says LGPL-3.0, the
   upstream repository GPL-3.0).
 - **Plugin and library versions.** Without the Gradle plugin nothing checks that the
@@ -93,6 +85,12 @@ History: [work-log/bounded-dims-progress.md](work-log/bounded-dims-progress.md);
 
 History: [work-log/linalg-progress.md](work-log/linalg-progress.md).
 
+- **Names kept as released.** `solveSpd`, `logDetSpd`, `invSpd`, `identityLike`, `qrQ`/`qrR`
+  and `eighValues`/`eighVectors` have been in every release since 0.1.0-alpha03, so they stay.
+  QR and eigh are two functions each because the forward transform and the IR synthesis handle
+  single-result ops only: a body that uses both factors computes the factorization twice (a cost,
+  not a wrong answer). The host-only `qr()` and `eigh()` return a `Pair`. Multi-result ops would
+  allow one differentiable `qr()` / `eigh()` beside the released names.
 - **Performance.** StableHLO has no LU, QR or eigensolver and no custom call was
   confirmed, so LU (`n` steps of `O(n²)`), Householder QR (`n` steps of `O(m²)`) and Jacobi
   eigh (`20·n(n−1)/2` steps of `O(n)`) are `stablehlo.while` loops. Correct on the GB10,
@@ -114,6 +112,12 @@ History: [work-log/linalg-progress.md](work-log/linalg-progress.md).
 History: [work-log/vmap-progress.md](work-log/vmap-progress.md); design:
 [design/vmap.md](design/vmap.md).
 
+- **Surface kept as released** (in every release since 0.1.0-alpha03): `VmapIntrinsics.kt`
+  (generated) has 159 overloads resolved by lambda parameter and return type
+  (`@OverloadResolutionByLambdaReturnType`); the batch axis is `Named<N, A>`; outputs have
+  rank-erased `DTensor<Shape, D>` overloads; `vmap2` spells `in_axes` as `Batched`/`Broadcast`
+  markers. A change now is a breaking one; the review notes are in
+  [work-log/vmap-progress.md](work-log/vmap-progress.md), "Review first".
 - **Ops without batching rules** (refused by name): convolution and its adjoints, pooling
   and its gradients, `GATHER`/`SCATTER_ADD` at a run-time index, `SCATTER`,
   `EMBEDDING_GRAD` and a batched embedding table, the sparse products, RNG, the fused
@@ -536,12 +540,12 @@ History: [audits/REPO_AUDIT_2026_11.md](audits/REPO_AUDIT_2026_11.md).
 History: [work-log/inkling-plan.md](work-log/inkling-plan.md).
 
 - **Prefill in large chunks dequantizes every expert.** A chunk with more (token, expert) pairs
-  than experts (more than 16 tokens) dequantizes all 128 experts of each of the 48 applications,
-  about 5 s per 256-token call through Triton (a 1,947-token prompt: 36 s before the first
-  token); the experts a chunk's tokens share could be gathered once. The fused `MOE_EXPERTS`
-  kernel, which reads NVFP4 codes without a dequantized copy, does not fit as it is: it computes
-  silu(g) · u, while Inkling softcaps the gate and the up projection, and Inkling's MXFP8 layers
-  (block 32, E8M0 scales) have no packed form there.
+  than experts (more than 16 tokens) dequantizes all 128 experts of each of the 48 applications
+  and runs every expert on every token (XLA:GPU's `ragged_dot` is eight times slower here): about
+  1.4 s of GPU time per 256-token call, a 1,600-token prompt's first token after 10-12 s. The fused
+  `MOE_EXPERTS` kernel, which reads NVFP4 codes without a dequantized copy, does not fit as it is:
+  it computes silu(g) · u, while Inkling softcaps the gate and the up projection, and Inkling's
+  MXFP8 layers (block 32, E8M0 scales) have no packed form there.
 - **Batched decode costs about a step per row.** Each row reads its own eight experts' codes, so
   four conversations through Triton give 9.5 tokens/s in all against 11 for one.
 - **Dense f32 state pools.** Serving keeps `numSlots × ctx` cache rows per application whether

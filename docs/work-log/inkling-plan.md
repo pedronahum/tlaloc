@@ -197,10 +197,42 @@ backend runs it (staged weights, donated pools) matches transformers to 1.4e-4.
   one: a decode row reads its eight experts' codes, and four rows read up to 32 different experts,
   so a batched step costs nearly four single steps. A 20 ms batcher delay did not change it.
 
+## Prefill in large chunks (2026-11-28)
+
+A 256-token chunk took about 5 s. Two causes, neither the dequantization:
+
+- **XLA:GPU's `ragged_dot`.** One MoE application on a 256-token chunk (128 experts of 2,304 ×
+  1,152, top 8; `InklingMoeBench`, `TLALOC_INKLING_MOE_BENCH=1`): dequantizing both stacks 15 ms,
+  ragged dots on the bf16 stacks 98-123 ms, every expert on every token in bf16 15 ms,
+  dequantization and the dense product in one program 29 ms. XLA:GPU rewrites the ragged dot
+  into a masked product over every (token, expert) pair and every expert, eight times the dense
+  product at top 8. `InklingModel` and `InklingServingExport` run the experts densely unless the
+  target is a TPU.
+- **Constants the size of a tensor.** `softcap` divided by a float, which made a constant the
+  size of its operand (`[E, T, 2I]` once the experts ran densely); the trace hashed each one and
+  the program text spelled it out, element by element. With the experts dense and nothing else
+  changed, the first token came no sooner (51.8 s against 46.7 s): under Nsight Systems the GPU
+  was busy about 10 s of the 53. The scalars are now one element broadcast, and the emitter
+  writes a uniform constant as a splat (`dense<v>`) for every model.
+
+A 1,585-token prompt in `inkling-chat` (programs from the executable cache):
+
+| | First token | Compiled from nothing |
+|---|---|---|
+| Ragged experts, full-size constants | 46.7 s | 342 s |
+| Dense experts, full-size constants | 51.8 s | |
+| Dense experts, broadcast constants | 12.5 s | 78.5 s |
+
+The answer's tokens are the same in all three. Through Triton (`export`, the 256-token prefill
+entry) the same prompt's first token comes after 10.3 s, and Triton is ready after 268 s the
+first time instead of 450 s. What is left is GPU time: per application about 22 ms of the MoE
+(the dequantization and the two dense products) out of about 30 ms.
+
 ## Not done
 
-- Prefill in large chunks dequantizes every expert of every layer per call (about 5 s per
-  256-token call); experts shared by a chunk's tokens could be gathered once instead.
+- Prefill dequantizes every expert of every layer per 256-token call: under Nsight Systems two
+  convert fusions of about 6 and 5 ms next to the dense products' 7 and 4 ms; the looped layers
+  6-17 are dequantized once per application, three times per call.
 - Batched decode costs about one step per row (above); the state pools are f32 and dense
   (`numSlots × ctx` rows per application, 12.9 GB for 4 slots at 8,192). `export --bf16-pools`
   halves that; through Triton its greedy answers match the f32 pools' on 1 of 4 prompts and

@@ -60,10 +60,10 @@ MODEL_REPOSITORY=/tmp/inkling/repository HTTP_PORT=8130 GRPC_PORT=8131 METRICS_P
   --tokenizer <snapshot dir> --triton localhost:8131 --triton-http localhost:8130 --port 8140 --sampling"
 ```
 
-On the GB10: the export takes 42 s (27.9 GB of weights); Triton is ready after 450 s the first
+On the GB10: the export takes 41 s (27.9 GB of weights); Triton is ready after 270 s the first
 time (its programs compile) and in about a minute from the cache, with at least 63 GiB of the
-machine's memory free. A stream decodes at 17.6 tokens/s; a prompt of more than 16 tokens waits
-about 5 s for its first token (the 256-token prefill dequantizes every expert). Four
+machine's memory free. A stream decodes at 17.6 tokens/s; a 1,600-token prompt waits 10.3 s for
+its first token (seven 256-token prefill calls, each dequantizing every expert once). Four
 conversations at once share the GPU rather than speed it up (9.5 tokens/s in all against 11 for
 one): each row of a decode step reads its own eight experts.
 

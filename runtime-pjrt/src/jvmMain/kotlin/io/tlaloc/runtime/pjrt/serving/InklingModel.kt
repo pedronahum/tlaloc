@@ -262,7 +262,10 @@ class InklingModel private constructor(
          * dequantizes them in each program, to the same values; [minSpan] is the shortest span of the caches a chunk attends (see the class).
          * [exactF32Dots] runs the f32 dots at full precision (see [highestF32Dots]).
          * [routedExperts] runs a chunk's experts as ragged dots on their own tokens rather than every
-         * expert on every token; XLA:CPU has no `ragged_dot`, so it is off there by default.
+         * expert on every token. It is on by default for a TPU only: XLA:CPU has no `ragged_dot`, and
+         * XLA:GPU rewrites one into a masked product over every (token, expert) pair and every expert,
+         * eight times the dense product's work at Inkling's top 8 (one MoE layer on a 256-token chunk:
+         * 98 ms against 15.5 ms on the GB10).
          */
         fun open(
             dir: Path,
@@ -273,7 +276,7 @@ class InklingModel private constructor(
             quantizedExperts: Boolean = true,
             target: PjrtTarget = PjrtTarget.Cuda,
             exactF32Dots: Boolean = true,
-            routedExperts: Boolean = target != PjrtTarget.LlvmCpu,
+            routedExperts: Boolean = target == PjrtTarget.Tpu,
             log: (String) -> Unit = {},
         ): InklingModel {
             require(maxChunk > 0 && maxChunk and (maxChunk - 1) == 0) { "InklingModel: maxChunk $maxChunk is not a power of two" }
@@ -307,7 +310,7 @@ class InklingModel private constructor(
             bf16: Boolean = true,
             quantizedExperts: Boolean = true,
             exactF32Dots: Boolean = true,
-            routedExperts: Boolean = session.target != PjrtTarget.LlvmCpu,
+            routedExperts: Boolean = session.target == PjrtTarget.Tpu,
             log: (String) -> Unit = {},
         ): InklingModel {
             require(maxChunk > 0 && maxChunk and (maxChunk - 1) == 0) { "InklingModel: maxChunk $maxChunk is not a power of two" }
