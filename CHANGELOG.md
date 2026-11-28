@@ -52,6 +52,10 @@ and in [`DIFFKTX_SPEC.md`](DIFFKTX_SPEC.md).
 - **`examples/brooklyn-eats`**: second runs of both SFT students. Over two runs the NVFP4 student
   passes 9 fewer dev tasks (2.4 points) and 4 fewer test tasks (1.1 points) than bf16; bf16
   verdicts change on 2% of tasks between runs, NVFP4's on 8%.
+- **`examples/brooklyn-eats`**: the parts of the NVFP4 recipe (`serving/twil-sft-nvfp4-mlp-fp8kv.env`,
+  `serving/twil-sft-nvfp4-mlp.env`, one dev run each in `run.sh serve`). NVFP4 MLP weights with
+  bf16 attention pass 324 dev tasks with an FP8 KV cache and 320 with f32, against 326 / 325 for
+  the full recipe and 334 / 335 for bf16: the points go with the NVFP4 MLP weights.
 
 ## [0.1.0-alpha06] — 2026-11-28
 

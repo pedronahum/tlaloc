@@ -194,6 +194,9 @@ for s in "${stages[@]}"; do
         # The SFT student exported in NVFP4 (MLP weights NVFP4, attention FP8, FP8 KV), served and
         # evaluated as the bf16 one (BROOKLYN_SERVE_SPLITS, default dev test; BROOKLYN_EVAL_RUNS, default 1 2).
         serve_eval twil-sft-nvfp4 "${BROOKLYN_SERVE_SPLITS:-dev test}" "${BROOKLYN_EVAL_RUNS:-1 2}"
+        # The parts of that recipe: NVFP4 MLP weights with the FP8 KV cache, then NVFP4 MLP weights
+        # alone (attention bf16, KV f32), one dev run each.
+        for cfg in twil-sft-nvfp4-mlp-fp8kv twil-sft-nvfp4-mlp; do serve_eval "$cfg" dev 1; done
         ;;
     chat)
         # Serves the SFT student (BROOKLYN_CHAT_CONFIG) and opens a conversation with it and the

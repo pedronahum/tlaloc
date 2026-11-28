@@ -532,9 +532,9 @@
         "serving_sources": {
           "core/src": "a8aafaa0ff9f9fbb11c663bd2b0bd570014ddbd8",
           "ir/src": "1ed75829171f47ec695472cf525d4b7139b89ae8",
-          "stablehlo/src": "7f8613c724679e7aaa25f83184113211ae2ab74a",
+          "stablehlo/src": "1a9740bc6d023c993e7e09e233a2081d8ac4d07c",
           "autograd/src": "4f5e7f86ddd845e0cad2812364bb1681ce509cc0",
-          "nn/src": "708944068aa02be22591d5321d7ffb4561db2325",
+          "nn/src": "99e05ed162811f0f99c9240c334b0617cb294512",
           "tokenizer/src": "c552ede81ea87511a6410625e9eda22c14494794",
           "maestro/src": "59a8dc766457124d251f5a277696339f3fa9a720",
           "triton/backend": "80a121f68d540189ad478b30107fcb0534d417d9",
@@ -1553,6 +1553,26 @@
           "triton_image": "nvcr.io/nvidia/tritonserver@sha256:871ef190093156e6f9b6371ac7663652e3d7d0f9b83729fe1f11af062b9fbb3b",
           "deterministic": "0",
           "endpoint_max_sequences": "4"
+        },
+        "serving_config_sft_nvfp4_mlp_fp8kv": {
+          "file": "serving/twil-sft-nvfp4-mlp-fp8kv.env",
+          "sha256": "797f7ec52d39dc7a41c128aed0170d03d4c406a848c20079a58607c493293497",
+          "model": "twil_8b",
+          "export": "-PweightDType=bf16 -PweightQuant=nvfp4 -PattentionQuant=none -PkvDtype=fp8 -PmaxBatch=4 -PcontextLadder=8192,16384 -PblockSize=16 -PnumBlocks=4352 -PprefillChunk=512 -PprefillMaxBatch=2 -PcudaKernels=true",
+          "triton_model": "-Pdecoupled=true -PmaxSequenceIdleMicros=600000000",
+          "triton_image": "nvcr.io/nvidia/tritonserver@sha256:871ef190093156e6f9b6371ac7663652e3d7d0f9b83729fe1f11af062b9fbb3b",
+          "deterministic": "0",
+          "endpoint_max_sequences": "4"
+        },
+        "serving_config_sft_nvfp4_mlp": {
+          "file": "serving/twil-sft-nvfp4-mlp.env",
+          "sha256": "68934eaa7e2a9d1d06e4f9df8b0e1d2870b45f1d552e93a60fd15cba82b77258",
+          "model": "twil_8b",
+          "export": "-PweightDType=bf16 -PweightQuant=nvfp4 -PattentionQuant=none -PmaxBatch=4 -PcontextLadder=8192,16384 -PblockSize=16 -PnumBlocks=4352 -PprefillChunk=512 -PprefillMaxBatch=2 -PcudaKernels=true",
+          "triton_model": "-Pdecoupled=true -PmaxSequenceIdleMicros=600000000",
+          "triton_image": "nvcr.io/nvidia/tritonserver@sha256:871ef190093156e6f9b6371ac7663652e3d7d0f9b83729fe1f11af062b9fbb3b",
+          "deterministic": "0",
+          "endpoint_max_sequences": "4"
         }
       },
       "derived": {
@@ -1626,6 +1646,42 @@
             "completion_tokens": 204044,
             "trajectories_sha256": "e1cbf56ea2d09e7bd42df367ec22a8ae737d3a2d045586cbe485f1d548ba3a42",
             "produced_by": "7b7829ed98d33600b79d4488e981f9a21fb7b6f5"
+          }
+        },
+        "twil_sft_nvfp4_mlp_fp8kv_dev_r1": {
+          "full": {
+            "tasks": "8e51b4d978f3eefcc09d24983f8879bc1ccedc9e611f1b6ff8dc4aff298a28d0",
+            "episodes": 382,
+            "settings": "96bdb4c58466546025d0a2fdef2b021400d199c2baf89dbe65e4f612d7e4bbd1",
+            "checkpoint_merge_sha256": "f31972329b87682d9b55fb1f855b80c564e1d516bb90f8ebfead1caa206fe1a1",
+            "passed": 324,
+            "pass_tolerance": 12,
+            "task_success": 0.8481675392670157,
+            "fact_precision": 0.9615795090715048,
+            "invented_rate": 0.06806282722513089,
+            "schema_valid_rate": 0.9981735159817352,
+            "calls": 1095,
+            "completion_tokens": 199924,
+            "trajectories_sha256": "b25e3aa73dc21c9b2945176fa19e688fbd042e6dee774684f802b1edcd69ec57",
+            "produced_by": "d3a45e80e58eef330b7d8adf610239ac3b559f95"
+          }
+        },
+        "twil_sft_nvfp4_mlp_dev_r1": {
+          "full": {
+            "tasks": "8e51b4d978f3eefcc09d24983f8879bc1ccedc9e611f1b6ff8dc4aff298a28d0",
+            "episodes": 382,
+            "settings": "b60052c3fcc65add8e27342d6d126f6bd51b9c747e00a793f72613e93ad46cc8",
+            "checkpoint_merge_sha256": "f31972329b87682d9b55fb1f855b80c564e1d516bb90f8ebfead1caa206fe1a1",
+            "passed": 320,
+            "pass_tolerance": 12,
+            "task_success": 0.837696335078534,
+            "fact_precision": 0.9705240174672489,
+            "invented_rate": 0.041884816753926704,
+            "schema_valid_rate": 0.9990892531876139,
+            "calls": 1098,
+            "completion_tokens": 195511,
+            "trajectories_sha256": "ba31fc75eb40dbfcbf97bea2dd9b339532d313a867ed56174d16f8caa25b07f7",
+            "produced_by": "d3a45e80e58eef330b7d8adf610239ac3b559f95"
           }
         }
       }
@@ -1809,8 +1865,8 @@
   },
   "produced_by": {
     "full": {
-      "commit": "be294588c7f4583fd521a414f77b061ee1e2bd52",
-      "code_clean": true
+      "commit": "d3a45e80e58eef330b7d8adf610239ac3b559f95",
+      "code_clean": false
     },
     "quick": {
       "commit": "d92afb9c40e2c717c64f658b1b6364893d8900f0",

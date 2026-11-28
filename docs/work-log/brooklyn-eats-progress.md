@@ -1113,3 +1113,19 @@ still misreads a few phrases (listed in the README).
   against 314 (1.1 points, equal to NVFP4's own run-to-run difference). The earlier "inside the
   spread" for dev did not hold once both students had a second run.
 
+## Parts of the NVFP4 recipe (2026-11-28, code d3a45e80 + the two configs)
+
+- `serving/twil-sft-nvfp4-mlp-fp8kv.env` (NVFP4 MLP, bf16 attention, FP8 KV; 483 staged weights,
+  8,148 MiB, export 130 s; dev 5,716 s; memory peak 35.2 GiB) and `serving/twil-sft-nvfp4-mlp.env`
+  (NVFP4 MLP, bf16 attention, f32 KV; export 114 s; dev 6,537 s; memory peak 59.2 GiB), one dev
+  run each from `run.sh serve`.
+- Dev 324 and 320 against 326 / 325 for the full recipe and 334 / 335 for bf16. Against bf16 run
+  1: 31 lost / 21 gained and 33 / 19. Verdicts differ from NVFP4 run 1 on 48 and 50 tasks.
+- The points go with the NVFP4 MLP weights. Mixed precision on attention or KV is not a fix; the
+  next candidate is bf16 for some MLP layers.
+- manifest: entries `serve.inputs.serving_config_sft_nvfp4_mlp{,_fp8kv}` and
+  `serve.derived.twil_sft_nvfp4_mlp{,_fp8kv}_dev_r1`; `agent.inputs.serving_sources` follows the
+  nn and stablehlo sources these runs exported with. The local alpha06 jars in mavenLocal (built
+  at the tag for the upload) differed from Central's in autograd, maestro, nn and runtime-pjrt;
+  moved aside so the example resolves alpha06 from Central and `runtime_classpath` matches its pin.
+

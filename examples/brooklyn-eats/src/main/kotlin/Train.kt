@@ -544,6 +544,9 @@ val SFT_EVAL_RUNS: List<Pair<Split, Int>> = listOf(Split.DEV to 1, Split.TEST to
 const val SFT_CONFIG = "twil-sft-bf16"
 /** The SFT student exported in NVFP4 (the serve stage). */
 const val SFT_NVFP4_CONFIG = "twil-sft-nvfp4"
+/** The parts of the NVFP4 recipe (serve stage, one dev run each): NVFP4 MLP weights with FP8 KV, then alone. */
+val SFT_NVFP4_PART_CONFIGS = listOf("twil-sft-nvfp4-mlp-fp8kv", "twil-sft-nvfp4-mlp")
+val SFT_NVFP4_PART_RUNS: List<Pair<Split, Int>> = listOf(Split.DEV to 1)
 val RFT_EVAL_RUNS: List<Pair<Split, Int>> = listOf(Split.DEV to 1)
 const val RFT_CONFIG = "twil-rft-bf16"
 val DISTILL_EVAL_RUNS: List<Pair<Split, Int>> = listOf(Split.DEV to 1, Split.TEST to 1)
@@ -567,6 +570,10 @@ fun trainEntries(home: Path, data: Path): List<Entry> {
     for ((sp, r) in RFT_EVAL_RUNS) out += evalRunEntry(home, data, "eval", RFT_CONFIG, sp, r, "eval")
     out += Entry("serve", "inputs", "serving_config_sft_nvfp4", false) { servingConfigIdentity(home, SFT_NVFP4_CONFIG) }
     for ((sp, r) in SFT_EVAL_RUNS) out += evalRunEntry(home, data, "serve", SFT_NVFP4_CONFIG, sp, r, "serve")
+    for (cfg in SFT_NVFP4_PART_CONFIGS) {
+        out += Entry("serve", "inputs", "serving_config_${cfg.removePrefix("twil-").replace('-', '_')}", false) { servingConfigIdentity(home, cfg) }
+        for ((sp, r) in SFT_NVFP4_PART_RUNS) out += evalRunEntry(home, data, "serve", cfg, sp, r, "serve")
+    }
     for (v in DISTILL_VARIANTS.values) {
         out += distillEntries(data, v)
         out += trainSpecEntries(data, v.train)

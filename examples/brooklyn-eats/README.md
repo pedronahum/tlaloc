@@ -57,7 +57,7 @@ A stage that is not implemented yet prints `not built yet` and exits with code 3
 | `distill` | Ripple's top-16 next-token log-probabilities on the kept teacher episodes, LoRA on the base student against them and the written tokens, merge, dev and test (`BROOKLYN_DISTILL_VARIANT`: `half`, weight 0.5 on the written token; `w08`, 0.8; `answer`, 0.5 with the teacher's candidates on the answer text only) | built (no gain over SFT) |
 | `rft` | Rejection-sampling round: the SFT student on more training questions, new adapters on its passes | built (no gain on dev) |
 | `eval` | The tuned student on dev and test, offline tools | built |
-| `serve` | The SFT student exported with NVFP4 MLP weights, FP8 attention and FP8 KV (`serving/twil-sft-nvfp4.env`), served by Triton + `tlaloc-endpoint`, dev and test | built |
+| `serve` | The SFT student exported with NVFP4 MLP weights, FP8 attention and FP8 KV (`serving/twil-sft-nvfp4.env`), served by Triton + `tlaloc-endpoint`, dev and test; then two variants with bf16 attention (`twil-sft-nvfp4-mlp-fp8kv`, `twil-sft-nvfp4-mlp`), one dev run each | built |
 | `chat` | A conversation with the served student and the tools, live by default (`BROOKLYN_CHAT_PROMPT` for one question) | built |
 
 `check` loads the SQLite driver, creates an FTS5 table and prints the SQLite version.
@@ -595,7 +595,9 @@ $B chat --config twil-sft-nvfp4 [--prompt Q]... [--tool-mode snapshot]   # again
 `serve` exports `train/merged` with NVFP4 MLP weights and FP8 attention weights quantized at
 export, and an FP8 KV cache; everything else is as `twil-sft-bf16.env` serves it, so the two
 evaluations compare. `run.sh serve` writes `build/data/baseline/twil-sft-nvfp4/<split>-r<run>.*`
-(`BROOKLYN_SERVE_SPLITS`, default `dev test`; `BROOKLYN_EVAL_RUNS`, default `1 2`). `chat` runs the agent loop with the live tools by
+(`BROOKLYN_SERVE_SPLITS`, default `dev test`; `BROOKLYN_EVAL_RUNS`, default `1 2`), then
+`twil-sft-nvfp4-mlp-fp8kv` and `twil-sft-nvfp4-mlp` on dev once each (see Parts of the NVFP4
+recipe). `chat` runs the agent loop with the live tools by
 default and prints each tool call and its result before the answer.
 
 ## Reproducibility
@@ -1150,6 +1152,26 @@ the tasks against 2%, with pass counts as close. Means over the two runs: dev 33
 325.5, test 318 against 314. The NVFP4 student's dev loss (9 tasks) is outside both models'
 run-to-run differences; on test the 4-task loss equals the NVFP4 student's own difference between
 runs. Machine memory in use peaked at 25.9 GiB while serving the NVFP4 student.
+
+### Parts of the NVFP4 recipe
+
+`run.sh serve` then exports two variants of `twil-sft-nvfp4` and runs each once on dev
+(2026-11-28, code d3a45e80 with the stage's two new configs uncommitted, verifier eea3403a):
+`serving/twil-sft-nvfp4-mlp-fp8kv.env` keeps the NVFP4 MLP weights and the FP8 KV cache with the
+attention projections in bf16; `serving/twil-sft-nvfp4-mlp.env` also keeps the KV cache in f32.
+
+| Config | MLP | Attention | KV | Dev passes | Lost / gained against bf16 run 1 | Answers with invented items % | Tokens/s (all streams) | Episode median s | Staged weights | Memory peak |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `twil-sft-bf16` | bf16 | bf16 | f32 | 334, 335 | 3 / 4 (run 2) | 3.4 | 26.4 | 66.3 | 17 GiB | 72.0 GiB |
+| `twil-sft-nvfp4` | NVFP4 | FP8 | FP8 | 326, 325 | 29 / 21 (run 1) | 5.0 | 37.5 | 45.9 | 6,549 MiB | 30.7 GiB |
+| `twil-sft-nvfp4-mlp-fp8kv` | NVFP4 | bf16 | FP8 | 324 | 31 / 21 | 6.8 | 35.0 | 51.5 | 8,148 MiB | 35.2 GiB |
+| `twil-sft-nvfp4-mlp` | NVFP4 | bf16 | f32 | 320 | 33 / 19 | 4.2 | 29.9 | 57.4 | 8,148 MiB | 59.2 GiB |
+
+Keeping attention in bf16, or attention and the KV cache, recovers none of the 8 to 9 dev tasks:
+both variants pass fewer than the full recipe, within its run-to-run spread (verdicts differ from
+`twil-sft-nvfp4` run 1 on 48 and 50 tasks, against 31 between its own two runs). The loss comes
+with the NVFP4 MLP weights; FP8 attention weights and the FP8 KV cache cost nothing measurable
+and give the speed and memory.
 
 ### Pipeline time
 

@@ -78,6 +78,20 @@ tasks against 2% for bf16, but its pass counts stay as close. The dev loss of 9 
 than either model's difference between its runs; the test loss of 4 equals the NVFP4 student's
 own.
 
+## Which part of NVFP4 costs the points
+
+Two variants of the NVFP4 export, one dev run each, keep parts of the model in higher precision:
+
+| MLP | Attention | KV cache | Dev passes | Tokens/s | Memory peak |
+|---|---|---|---|---|---|
+| bf16 | bf16 | f32 | 334, 335 | 26.4 | 72.0 GiB |
+| NVFP4 | FP8 | FP8 | 326, 325 | 37.5 | 30.7 GiB |
+| NVFP4 | bf16 | FP8 | 324 | 35.0 | 35.2 GiB |
+| NVFP4 | bf16 | f32 | 320 | 29.9 | 59.2 GiB |
+
+Attention in bf16, with or without an f32 KV cache, recovers nothing: the loss comes with the
+NVFP4 MLP weights, and the FP8 parts of the recipe cost nothing measurable.
+
 ## Reproducing it
 
 `run.sh` runs the stages in order, from `models`, `snapshot` and `ingest` through `teach`,
