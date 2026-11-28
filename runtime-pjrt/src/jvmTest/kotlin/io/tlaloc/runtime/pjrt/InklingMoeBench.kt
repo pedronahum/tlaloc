@@ -185,4 +185,72 @@ class InklingMoeBench {
             (listOf(xB, idxB, selB, wtsB, guB, dnB) + q).forEach { it.close() }
         }
     }
+
+    /**
+     * The gathered-experts product of a decode step (8 pairs) and a speculative block (64 pairs) on
+     * the gate/up stack: InklingLoop's blockProduct (a partial product per block of 16, then the
+     * scales) against one multiply-and-reduce over K (the codes read once, nothing in between).
+     */
+    @Test
+    fun gatheredProducts() {
+        assumeTrue(System.getenv("TLALOC_INKLING_MOE_BENCH") == "1", "TLALOC_INKLING_MOE_BENCH not set")
+        assumeTrue(TestBackend.pluginResolved, TestBackend.noPlugin)
+        assumeTrue(TestBackend.deviceAvailable, TestBackend.noDevice)
+        val r = Random(5)
+        val codeVals = floatArrayOf(0f, 0.5f, 1f, 1.5f, 2f, 3f, 4f, 6f).flatMap { listOf(it, -it) }.map { floatToF8e4m3fn(it) }.toByteArray()
+        val scaleVals = (1..60).map { floatToF8e4m3fn(it / 512f) }.toByteArray()
+        val n = 2 * inter
+        val codes = bytes(e * hd * n, r, codeVals)
+        val scales = bytes(e * hd / block * n, r, scaleVals)
+        val factor = FloatArray(e) { 0.01f + r.nextFloat() * 0.01f }
+        fun f32(d: IntArray) = DTensor<Shape, DType>(HostF32Storage(FloatArray(0)), d, F32)
+        fun i32(d: IntArray) = DTensor<Shape, DType>(HostI32Storage(IntArray(0)), d, I32)
+        fun f8(d: IntArray) = DTensor<Shape, DType>(HostBytesStorage(ByteArray(0)), d, F8E4M3FN)
+        PjrtSession(target = PjrtTarget.Cuda).use { s ->
+            val cB = s.bufferFromHostBytes(codes, listOf(e, hd, n), F8E4M3FN)
+            val sB = s.bufferFromHostBytes(scales, listOf(e, hd / block, n), F8E4M3FN)
+            val fB = s.bufferFromHostF32(factor, listOf(e))
+            for (pairs in listOf(8, 64)) {
+                val x = FloatArray(pairs * hd) { r.nextFloat() - 0.5f }
+                val idx = IntArray(pairs) { r.nextInt(e) }
+                val xB = s.bufferFromHostF32(x, listOf(pairs, 1, hd))
+                val iB = s.bufferFromHostI32(idx, listOf(1, pairs))
+                val specs = listOf(f32(intArrayOf(pairs, 1, hd)), i32(intArrayOf(1, pairs)), f8(intArrayOf(e, hd, n)), f8(intArrayOf(e, hd / block, n)), f32(intArrayOf(e)))
+                fun pick(t: Tracer<Shape>, i: Tracer<Shape>): Tracer<Shape> {
+                    val d = t.dims
+                    val rest = d.drop(1).fold(1) { a, b -> a * b }
+                    return t.reshape<Shape>(intArrayOf(1, e, rest)).takeAlong(i).reshape(intArrayOf(pairs) + d.drop(1))
+                }
+                val partial = captureMulti(specs, "partial", symbolic = true) { l ->
+                    val c = pick(l[2], l[1]); val sc = pick(l[3], l[1]); val f = pick(l[4].reshape(intArrayOf(e, 1)), l[1]).reshape<Shape>(intArrayOf(pairs))
+                    val nb = hd / block
+                    val xr = l[0].cast(BF16).cast(F32).reshape<Shape>(intArrayOf(pairs * nb, 1, block))
+                    val part = bmm(xr, c.cast(F32).reshape<Shape>(intArrayOf(pairs * nb, block, n))).reshape<Shape>(intArrayOf(pairs, nb, n))
+                    listOf((part * sc.cast(F32)).sum<Shape>(intArrayOf(1)) * f.reshape<Shape>(intArrayOf(pairs, 1)).broadcastTo(intArrayOf(pairs, n)))
+                }.toStablehlo()
+                val reduce = captureMulti(specs, "reduce", symbolic = true) { l ->
+                    val c = pick(l[2], l[1]); val sc = pick(l[3], l[1]); val f = pick(l[4].reshape(intArrayOf(e, 1)), l[1]).reshape<Shape>(intArrayOf(pairs))
+                    val nb = hd / block
+                    val dims = intArrayOf(pairs, nb, block, n)
+                    val xs = l[0].cast(BF16).cast(F32).reshape<Shape>(intArrayOf(pairs, nb, block, 1)).broadcastTo<Shape>(dims)
+                    val ss = sc.cast(F32).reshape<Shape>(intArrayOf(pairs, nb, 1, n)).broadcastTo<Shape>(dims)
+                    val prod = xs * c.cast(F32).reshape<Shape>(dims) * ss
+                    listOf(prod.sum<Shape>(intArrayOf(1, 2)) * f.reshape<Shape>(intArrayOf(pairs, 1)).broadcastTo(intArrayOf(pairs, n)))
+                }.toStablehlo()
+                val ins = listOf(xB, iB, cB, sB, fB)
+                val a = s.executeStablehlo(partial, ins).single().use { it.toFloatArray(pairs * n) }
+                val b = s.executeStablehlo(reduce, ins).single().use { it.toFloatArray(pairs * n) }
+                var worst = 0f; var big = 0f
+                for (i in a.indices) { worst = maxOf(worst, kotlin.math.abs(a[i] - b[i])); big = maxOf(big, kotlin.math.abs(a[i])) }
+                for ((name, prog) in listOf("blockProduct" to partial, "multiply-reduce" to reduce)) {
+                    s.executeStablehlo(prog, ins).forEach { it.close() }
+                    val ms = (0 until 7).map { val t0 = System.nanoTime(); s.executeStablehlo(prog, ins).forEach { it.close() }; (System.nanoTime() - t0) / 1e6 }.sorted()
+                    println("moe-bench gathered $pairs pairs $name: median ${"%.2f".format(ms[3])} ms")
+                }
+                println("moe-bench gathered $pairs pairs: worst difference $worst of values up to $big")
+                xB.close(); iB.close()
+            }
+            listOf(cB, sB, fB).forEach { it.close() }
+        }
+    }
 }

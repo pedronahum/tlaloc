@@ -508,4 +508,95 @@ class PjrtInklingTest {
             assertEquals(wantTop, top)
         }
     }
+
+    /**
+     * The released model's draft model: greedy decoding by speculative rounds gives transformers'
+     * greedy tokens (up to a near-tie), and against one-token decoding in the same process, the
+     * drafts accepted per round and the tokens per second.
+     */
+    @Test
+    fun releasedModelDecodesSpeculatively() {
+        val dir = System.getenv("TLALOC_INKLING_DIR")
+        val oracle = System.getenv("TLALOC_INKLING_ORACLE")
+        assumeTrue(dir != null && oracle != null, "TLALOC_INKLING_DIR and TLALOC_INKLING_ORACLE not set")
+        assumeTrue(TestBackend.pluginResolved, TestBackend.noPlugin)
+        val o = parseJson(Files.readString(Path.of(oracle))) as JsonObject
+        val ids = jsonInts(o["ids"] as JsonArray)
+        val wantGreedy = jsonInts(o["greedy"] as JsonArray)
+        val n = System.getenv("TLALOC_INKLING_SPEC_TOKENS")?.toInt() ?: 256
+        InklingModel.open(Path.of(dir), contextLength = 1024, maxChunk = 16, speculative = true, exactF32Dots = !tf32) { println(it) }.use { m ->
+            // Compiles first: a short plain and a short speculative generation.
+            m.generate(ids, maxTokens = 4, speculate = false); m.reset()
+            m.generate(ids, maxTokens = 12); m.reset()
+            val got = m.generate(ids, maxTokens = wantGreedy.size)
+            println("inkling speculative: greedy ${got.toList()}")
+            println("inkling speculative: oracle ${wantGreedy.toList()}")
+            val firstDiff = got.indices.firstOrNull { got[it] != wantGreedy[it] }
+            println("inkling speculative: first difference from transformers at ${firstDiff ?: "none"}")
+            m.reset()
+            var t = System.nanoTime()
+            val plain = m.generate(ids, maxTokens = n, speculate = false)
+            val plainS = (System.nanoTime() - t) / 1e9
+            m.reset()
+            val r0 = m.speculativeRounds
+            val a0 = m.acceptedDrafts
+            t = System.nanoTime()
+            val spec = m.generate(ids, maxTokens = n)
+            val specS = (System.nanoTime() - t) / 1e9
+            val rounds = m.speculativeRounds - r0
+            val same = plain.indices.takeWhile { it < spec.size && plain[it] == spec[it] }.count()
+            println("inkling speculative: $n tokens plain in %.2f s (%.1f tokens/s), speculative in %.2f s (%.1f tokens/s), %d rounds, %.2f drafts accepted per round; the first %d tokens equal".format(
+                plainS, plain.size / plainS, specS, spec.size / specS, rounds, (m.acceptedDrafts - a0).toDouble() / rounds, same))
+            assertTrue(firstDiff == null || firstDiff >= 8, "speculative greedy differs from transformers at $firstDiff")
+        }
+    }
+
+    /**
+     * The draft model against harness/python/inkling_dspark_oracle.py (TLALOC_INKLING_DSPARK_ORACLE):
+     * rounds fed the oracle's greedy continuation as drafts keep all of them, and return the draft
+     * model's drafts after each block, which the oracle drafted from transformers' hidden states.
+     */
+    @Test
+    fun releasedDraftModelDraftsAsTheOracle() {
+        val dir = System.getenv("TLALOC_INKLING_DIR")
+        val oracle = System.getenv("TLALOC_INKLING_DSPARK_ORACLE")
+        assumeTrue(dir != null && oracle != null, "TLALOC_INKLING_DIR and TLALOC_INKLING_DSPARK_ORACLE not set")
+        assumeTrue(TestBackend.pluginResolved, TestBackend.noPlugin)
+        val o = parseJson(Files.readString(Path.of(oracle))) as JsonObject
+        InklingModel.open(Path.of(dir), contextLength = 512, maxChunk = 16, speculative = true, exactF32Dots = !tf32) { println(it) }.use { m ->
+            var same = 0
+            var total = 0
+            var firstSame = 0
+            var blocks = 0
+            for (r in (o["results"] as JsonArray).elements.map { it as JsonObject }) {
+                val seq = jsonInts(r["ids"] as JsonArray)
+                val p0 = (r["prompt_len"] as JsonNumber).value.toInt()
+                val ref = r["neox_bidir"] as JsonObject
+                val anchors = jsonInts(ref["anchors"] as JsonArray)
+                val drafts = (ref["drafts"] as JsonArray).elements.map { jsonInts(it as JsonArray) }
+                m.reset()
+                m.append(seq.copyOf(p0))
+                var at = p0
+                while (at + 16 <= seq.size) {
+                    val (kept, next) = m.speculate(seq.copyOfRange(at, at + 8))
+                    if (kept.size != 8 || !kept.contentEquals(seq.copyOfRange(at + 1, at + 9))) {
+                        println("inkling dspark: the target leaves the oracle's sequence after position $at (kept ${kept.toList()})")
+                        break
+                    }
+                    at += 8
+                    val k = anchors.indexOf(at)
+                    if (k < 0) break
+                    val want = drafts[k]
+                    val agree = next.indices.count { next[it] == want[it] }
+                    println("inkling dspark: anchor $at drafts ${next.toList()} oracle ${want.toList()} ($agree of 7)")
+                    same += agree
+                    total += 7
+                    blocks++
+                    if (next[0] == want[0]) firstSame++
+                }
+            }
+            println("inkling dspark: $same of $total drafts equal to the oracle's; first draft $firstSame of $blocks")
+            assertTrue(blocks > 4 && firstSame >= blocks * 3 / 4, "first drafts equal to the oracle's: $firstSame of $blocks")
+        }
+    }
 }

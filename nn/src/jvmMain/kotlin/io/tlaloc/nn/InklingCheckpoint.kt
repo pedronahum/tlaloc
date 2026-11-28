@@ -35,6 +35,9 @@ import kotlin.math.pow
  */
 class InklingCheckpoint(val dir: Path) : AutoCloseable {
     val config: InklingConfig
+
+    /** The draft model's configuration (`mtp_config`), or null when the snapshot has no `mtp.safetensors`. */
+    val draftConfig: InklingDSparkConfig?
     private val files: List<SafetensorsFile>
     private val fileOf: Map<String, SafetensorsFile>
 
@@ -42,6 +45,9 @@ class InklingCheckpoint(val dir: Path) : AutoCloseable {
         val root = parseJson(Files.readString(dir.resolve("config.json"))) as JsonObject
         val text = (root["text_config"] as? JsonObject) ?: root
         config = InklingConfig.fromJson { k -> text[k]?.let(::kotlinOf) }
+        @Suppress("UNCHECKED_CAST")
+        draftConfig = (root["mtp_config"] as? JsonObject)?.takeIf { Files.exists(dir.resolve("mtp.safetensors")) }
+            ?.let { InklingDSparkConfig.fromJson(kotlinOf(it) as Map<String, Any?>) }
         val paths = Files.list(dir).use { s -> s.filter { it.fileName.toString().endsWith(".safetensors") && it.fileName.toString() != "mtp.safetensors" }.sorted().toList() }
         require(paths.isNotEmpty()) { "inkling2_loop: no safetensors files in $dir" }
         files = paths.map { SafetensorsFile.open(it) }
@@ -55,6 +61,32 @@ class InklingCheckpoint(val dir: Path) : AutoCloseable {
     private fun file(name: String) = fileOf[name] ?: error("inkling2_loop: no tensor $name in $dir")
 
     fun dims(name: String): IntArray = file(name).entry(name).dims.toIntArray()
+
+    /**
+     * The draft model's weights from `mtp.safetensors`, by checkpoint name, to [consume]: `nn.Linear`
+     * weights transposed to `[in, out]` ([InklingDSpark.isLinear]), in bf16 when [bf16].
+     */
+    fun forEachDraftWeight(bf16: Boolean = true, consume: (String, DTensor<*, *>) -> Unit) {
+        requireNotNull(draftConfig) { "inkling2_loop: no draft model (mtp_config and mtp.safetensors) in $dir" }
+        SafetensorsFile.open(dir.resolve("mtp.safetensors")).use { f ->
+            for (name in f.names.sorted()) {
+                val t = f.load(name)
+                val d = t.dims
+                val (v, dims) = if (InklingDSpark.isLinear(name)) transpose(t.toF32Array(), d[0], d[1]) to intArrayOf(d[1], d[0]) else t.toF32Array() to d
+                consume(
+                    name,
+                    if (bf16) DTensor<Shape, BF16>(HostBf16Storage(io.tlaloc.core.floatArrayToBf16Bits(v)), dims, BF16)
+                    else DTensor<Shape, F32>(HostF32Storage(v), dims, F32),
+                )
+            }
+        }
+    }
+
+    /** [InklingDSpark.Weights] over traced leaves by name (a linear weight already `[in, out]`). */
+    class DraftLeaves(private val byKey: Map<String, Tracer<Shape>>) : InklingDSpark.Weights {
+        override fun tensor(name: String) = byKey[name] ?: error("inkling dspark: no weight $name")
+        override fun linear(name: String) = tensor(name)
+    }
 
     /** A tensor as f32, any float dtype the files use. */
     fun f32(name: String): FloatArray = file(name).load(name).toF32Array()

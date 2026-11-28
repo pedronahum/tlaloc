@@ -23,6 +23,14 @@ and in [`DIFFKTX_SPEC.md`](DIFFKTX_SPEC.md).
   codes block by block. About half the memory, decode faster than with bf16 experts.
 - **`InklingServingExport(bf16Pools)`** and `inkling-export --bf16-pools`: bf16 state pools, half
   their memory; greedy answers differ from the f32 pools' (one of four prompts identical).
+- **Inkling 2's draft model** (`mtp.safetensors`, a DSpark block drafter): `InklingDSpark`,
+  `InklingLoop.speculativeRound` (verify, roll the convolution histories back to the last kept
+  token, give the drafter the kept tokens and draft the next block, in one program),
+  `batchChunk(draft)`, `InklingModel.open(speculative, draftsPerRound)` and `speculate`,
+  `inkling-chat --speculative --drafts N`. Greedy tokens equal to transformers' (24 of 24); on the
+  GB10 19.2 tokens/s at 2 drafts per round against 18.1 without. `InklingModel.tokens` lists the
+  tokens the state holds. `harness/python/inkling_dspark_oracle.py` drafts from transformers'
+  hidden states.
 - **`DeviceTrainer`** (`:runtime-pjrt`): the device training loop for a `DeviceOptimizerStep`,
   parameters and optimizer state on the device, frozen weights uploaded once, and a step's update
   dropped on request when the parameters are not donated.

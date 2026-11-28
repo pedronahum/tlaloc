@@ -15,7 +15,11 @@ import io.tlaloc.core.Shape
 import io.tlaloc.core.hostF32
 import io.tlaloc.nn.InklingCheckpoint
 import io.tlaloc.nn.InklingConfig
+import io.tlaloc.nn.InklingDSpark
+import io.tlaloc.nn.InklingDSparkConfig
+import io.tlaloc.nn.InklingDraftInputs
 import io.tlaloc.nn.InklingLoop
+import io.tlaloc.nn.InklingNames
 import io.tlaloc.runtime.pjrt.PjrtBinaries
 import io.tlaloc.runtime.pjrt.PjrtSession
 import io.tlaloc.runtime.pjrt.PjrtTarget
@@ -37,6 +41,10 @@ import java.nio.file.Path
  * [append] runs tokens at the current [position] in chunks of at most [maxChunk]; a later turn of a
  * chat appends to the same state. [generate] samples a continuation. Not thread-safe: one sequence at a time.
  *
+ * With a draft model ([open] with `speculative`: the snapshot's `mtp.safetensors`), the chunks also
+ * give it its context, and a greedy [generate] runs [InklingLoop.speculativeRound]s: the target checks
+ * a block of drafts at once and keeps the ones its own greedy tokens agree with.
+ *
  * ```kotlin
  * InklingModel.open(snapshot, contextLength = 8192).use { m ->
  *     val out = m.generate(promptIds, maxTokens = 256, stop = setOf(endId))
@@ -53,13 +61,30 @@ class InklingModel private constructor(
     private val routedExperts: Boolean,
     private val weights: DeviceWeights,
     private val ownsSession: Boolean,
+    private val draft: DraftModel? = null,
+    /** The drafts a speculative round checks (1 to the draft model's block − 1); the draft model drafts a block's worth. */
+    val draftsPerRound: Int = draft?.config?.let { it.block - 1 } ?: 0,
 ) : AutoCloseable {
-    private val dims = InklingLoop.poolDims(config, contextLength, 1)
+    private val dims = InklingLoop.poolDims(config, contextLength, 1) + (draft?.poolDims ?: emptyList())
     private var state: List<PjrtBuffer> = zeroState()
     private val programs = HashMap<Pair<Int, Int>, String>()
+    private val rounds = HashMap<Pair<Int, Int>, String>()
+    private val held = ArrayList<Int>()
 
     /** The tokens in the state: the next token goes at this position. */
     var position: Int = 0
+        private set
+
+    /** The tokens the state holds, in order ([position] of them). */
+    val tokens: List<Int> get() = held
+
+    /** Whether a greedy [generate] drafts with the snapshot's draft model. */
+    val speculative: Boolean get() = draft != null
+
+    /** Speculative rounds since the model was opened, and the drafts the target accepted in them. */
+    var speculativeRounds: Int = 0
+        private set
+    var acceptedDrafts: Int = 0
         private set
 
     /** Vocabulary size of the logits [append] and [generate] see. */
@@ -72,6 +97,7 @@ class InklingModel private constructor(
         state.forEach { runCatching { it.close() } }
         state = zeroState()
         position = 0
+        held.clear()
     }
 
     /** The cache rows a chunk ending at [end] attends: a power of two ≥ [minSpan] and ≥ [end], at most [contextLength]. */
@@ -88,13 +114,37 @@ class InklingModel private constructor(
      */
     private fun program(n: Int, span: Int): String = programs.getOrPut(n to span) {
         fun i32(vararg d: Int) = DTensor<Shape, I32>(HostI32Storage(IntArray(d.fold(1) { a, b -> a * b })), d, I32)
-        val ins = listOf<DTensor<*, *>>(i32(1, n), i32(1, n), i32(n), i32(1)) +
-            weights.specs + dims.map { DTensor<Shape, F32>(HostF32Storage(FloatArray(0)), it, F32) }
-        val nw = weights.keys.size
+        val ins = listOf<DTensor<*, *>>(i32(1, n), i32(1, n), i32(n), i32(1)) + weights.specs + (draft?.specs ?: emptyList()) +
+            dims.map { DTensor<Shape, F32>(HostF32Storage(FloatArray(0)), it, F32) }
+        val nw = weights.keys.size + (draft?.specs?.size ?: 0)
         val fn = captureMulti(ins, "inkling_chunk_${n}_${span}_$contextLength", symbolic = true) { leaves ->
-            InklingLoop.batchChunk(config, contextLength, leaves[0], leaves[1], leaves[2], leaves[3], leaves.drop(4 + nw), weights.leaves(leaves, 4), routedExperts, span)
+            val pools = leaves.drop(4 + nw)
+            val nt = pools.size - (draft?.poolDims?.size ?: 0)
+            InklingLoop.batchChunk(
+                config, contextLength, leaves[0], leaves[1], leaves[2], leaves[3], pools.take(nt), weights.leaves(leaves, 4), routedExperts, span,
+                draft?.inputs(leaves, 4 + weights.keys.size, pools.drop(nt)),
+            )
         }
         val aliases = dims.indices.associate { j -> 4 + nw + j to 1 + j }
+        fn.toStablehlo(outputAliases = aliases).let { if (exactF32Dots) highestF32Dots(it) else it }
+    }
+
+    /** The speculative round attending [span] cache rows ([InklingLoop.speculativeRound]): the target's tokens, n and the drafts out, then the state. */
+    private fun roundProgram(span: Int, b: Int): String = rounds.getOrPut(span to b) {
+        val d = draft!!
+        fun i32(vararg dd: Int) = DTensor<Shape, I32>(HostI32Storage(IntArray(dd.fold(1) { a, x -> a * x })), dd, I32)
+        val ins = listOf<DTensor<*, *>>(i32(1, b), i32(1, b), i32(b), i32(1)) + weights.specs + d.specs +
+            dims.map { DTensor<Shape, F32>(HostF32Storage(FloatArray(0)), it, F32) }
+        val nw = weights.keys.size + d.specs.size
+        val fn = captureMulti(ins, "inkling_round_${b}_${span}_$contextLength", symbolic = true) { leaves ->
+            val pools = leaves.drop(4 + nw)
+            val nt = pools.size - d.poolDims.size
+            InklingLoop.speculativeRound(
+                config, contextLength, leaves[0], leaves[1], leaves[2], leaves[3], pools.take(nt), weights.leaves(leaves, 4),
+                d.inputs(leaves, 4 + weights.keys.size, pools.drop(nt)), span,
+            )
+        }
+        val aliases = dims.indices.associate { j -> 4 + nw + j to 3 + j }
         fn.toStablehlo(outputAliases = aliases).let { if (exactF32Dots) highestF32Dots(it) else it }
     }
 
@@ -126,7 +176,7 @@ class InklingModel private constructor(
             session.bufferFromHostI32(map, listOf(t)), session.bufferFromHostI32(intArrayOf(0), listOf(1)),
         )
         val out = try {
-            session.executeStablehlo(program(t, spanFor(maxOf(position + n, t))), req + weights.buffers + state)
+            session.executeStablehlo(program(t, spanFor(maxOf(position + n, t))), req + weights.buffers + (draft?.buffers ?: emptyList()) + state)
         } finally {
             req.forEach { it.close() }
         }
@@ -135,7 +185,44 @@ class InklingModel private constructor(
         val logits = out[0].toFloatArray(config.unpaddedVocabSize)
         out[0].close()
         position += n
+        held += ids.toList()
         return logits
+    }
+
+    /**
+     * One speculative round at [position] ([InklingLoop.speculativeRound]; a model opened with
+     * `speculative`): [block] holds the last chosen token (not yet in the state) and the drafts
+     * after it, a draft block's worth. Returns the target's greedy tokens after the kept ones (the n
+     * accepted drafts and the next anchor: n + 1 tokens) and the draft model's drafts after that anchor.
+     */
+    fun speculate(block: IntArray): Pair<IntArray, IntArray> {
+        require(draft != null) { "InklingModel.speculate: no draft model (open with speculative = true)" }
+        require(block.size in 2..draft.config.block) { "InklingModel.speculate: ${block.size} tokens for a block of ${draft.config.block}" }
+        require(position + block.size <= contextLength) { "InklingModel.speculate: past the caches' $contextLength rows" }
+        val d = draft
+        val b = block.size
+        val pos = IntArray(b) { position + it }
+        val req = listOf(
+            session.bufferFromHostI32(block, listOf(1, b)), session.bufferFromHostI32(pos, listOf(1, b)),
+            session.bufferFromHostI32(pos, listOf(b)), session.bufferFromHostI32(intArrayOf(0), listOf(1)),
+        )
+        val out = try {
+            session.executeStablehlo(roundProgram(spanFor(position + b), b), req + weights.buffers + d.buffers + state)
+        } finally {
+            req.forEach { it.close() }
+        }
+        state.forEach { runCatching { it.close() } }
+        state = out.drop(3)
+        val targ = out[0].use { it.toIntArray(b) }
+        val n = out[1].use { it.toIntArray(1)[0] }
+        val drafts = out[2].use { it.toIntArray(d.config.block - 1) }
+        // The state now holds the anchor and the n accepted drafts.
+        held += block[0]
+        for (i in 1..n) held += block[i]
+        position += n + 1
+        speculativeRounds++
+        acceptedDrafts += n
+        return targ.copyOf(n + 1) to drafts
     }
 
     /** Runs [ids] at [position] in chunks of at most [maxChunk] and returns the logits after the last of them. */
@@ -154,7 +241,10 @@ class InklingModel private constructor(
 
     /**
      * Appends [prompt], then up to [maxTokens] tokens chosen by [sample] from each step's logits
-     * (greedy by default), stopping after a token in [stop]. Each chosen token goes to [onToken] as
+     * (greedy by default), stopping after a token in [stop]. Greedy with a draft model, the tokens come
+     * from speculative rounds unless [speculate] is false (the same tokens, up to the rounding of a
+     * block against single tokens where two logits nearly tie); a stop inside a round's accepted
+     * drafts leaves the tokens after it in the state ([tokens]). Each chosen token goes to [onToken] as
      * it is chosen. Returns the chosen tokens; the state then holds all but the last of them (the
      * last is fed on the next [append]).
      */
@@ -163,10 +253,33 @@ class InklingModel private constructor(
         maxTokens: Int,
         stop: Set<Int> = emptySet(),
         sample: (FloatArray) -> Int = ::argmax,
+        speculate: Boolean = true,
         onToken: (Int) -> Unit = {},
     ): IntArray {
         var logits = append(prompt)
         val out = ArrayList<Int>()
+        if (draft != null && speculate && sample == ::argmax) {
+            // Greedy with the draft model: rounds of a block while the caches hold one. The first
+            // round has no drafts (the anchor repeated): it keeps the anchor and drafts the next block.
+            val b = draftsPerRound + 1
+            var anchor = argmax(logits)
+            out += anchor
+            onToken(anchor)
+            if (anchor in stop || out.size >= maxTokens) return out.toIntArray()
+            var drafts = IntArray(b - 1) { anchor }
+            while (position + b <= contextLength) {
+                val (kept, next) = speculate(intArrayOf(anchor) + drafts.copyOf(draftsPerRound))
+                for (tok in kept) {
+                    out += tok
+                    onToken(tok)
+                    if (tok in stop || out.size >= maxTokens) return out.toIntArray()
+                }
+                anchor = kept.last()
+                drafts = next
+            }
+            // Past the last block: one token at a time, from the anchor (returned, not in the state).
+            logits = run(intArrayOf(anchor))
+        }
         while (out.size < maxTokens) {
             val next = sample(logits)
             out += next
@@ -179,8 +292,62 @@ class InklingModel private constructor(
 
     override fun close() {
         state.forEach { runCatching { it.close() } }
+        draft?.close()
         weights.close()
         if (ownsSession) session.close()
+    }
+
+    /**
+     * The draft model on the device: its weights (bf16 as stored, linears transposed), the Markov
+     * head folded through [target]'s unembedding ([InklingDSpark.foldHead], computed here once),
+     * and RoPE tables for every position of [contextLength] plus a block.
+     */
+    class DraftModel(session: PjrtSession, ck: InklingCheckpoint, target: DeviceWeights, contextLength: Int) : AutoCloseable {
+        val config: InklingDSparkConfig = requireNotNull(ck.draftConfig) { "InklingModel: no draft model in ${ck.dir}" }
+        private val keys = ArrayList<String>()
+        val specs = ArrayList<DTensor<*, *>>()
+        val buffers = ArrayList<PjrtBuffer>()
+        val poolDims: List<IntArray> = InklingDraftInputs.poolDims(config, contextLength, 1)
+
+        init {
+            try {
+                ck.forEachDraftWeight(bf16 = true) { k, t ->
+                    keys += k
+                    buffers += session.bufferFromHostBf16((t.storage as HostBf16Storage).data, t.dims.toList())
+                    specs += DTensor<Shape, BF16>(HostBf16Storage(ShortArray(0)), t.dims, BF16)
+                }
+                val u = target.keys.indexOf(InklingNames.UNEMBED)
+                val wi = keys.indexOf("markov_head.hidden_out.weight")
+                val bi = keys.indexOf("markov_head.hidden_out.bias")
+                val v = ck.config.unpaddedVocabSize
+                val fold = captureMulti(listOf(target.specs[u], specs[wi], specs[bi]), "inkling_dspark_fold", symbolic = true) { (un, w, b) ->
+                    InklingDSpark.foldHead(if (v < un.dims[0]) un.slice<Shape>(0, v, 0) else un, w, b)
+                }
+                val folded = session.executeStablehlo(highestF32Dots(fold.toStablehlo()), listOf(target.buffers[u], buffers[wi], buffers[bi]))
+                keys += InklingDSpark.FOLDED_HEAD
+                keys += InklingDSpark.FOLDED_BIAS
+                buffers += folded
+                specs += DTensor<Shape, F32>(HostF32Storage(FloatArray(0)), intArrayOf(config.markovRank, v), F32)
+                specs += DTensor<Shape, F32>(HostF32Storage(FloatArray(0)), intArrayOf(v), F32)
+                val rows = contextLength + config.block
+                val (cos, sin) = InklingDSpark.ropeTables(config, rows)
+                for (table in listOf(cos, sin)) {
+                    buffers += session.bufferFromHostF32(table, listOf(rows, config.headDim / 2))
+                    specs += DTensor<Shape, F32>(HostF32Storage(FloatArray(0)), intArrayOf(rows, config.headDim / 2), F32)
+                }
+            } catch (e: Throwable) {
+                close()
+                throw e
+            }
+        }
+
+        /** The draft model's side of a capture whose inputs from [offset] on are [specs], with its [pools]. */
+        fun inputs(leaves: List<Tracer<Shape>>, offset: Int, pools: List<Tracer<Shape>>): InklingDraftInputs {
+            val byKey = keys.withIndex().associate { (i, k) -> k to leaves[offset + i] }
+            return InklingDraftInputs(config, pools, leaves[offset + keys.size], leaves[offset + keys.size + 1], InklingCheckpoint.DraftLeaves(byKey))
+        }
+
+        override fun close() = buffers.forEach { runCatching { it.close() } }
     }
 
     /**
@@ -265,7 +432,9 @@ class InklingModel private constructor(
          * expert on every token. It is on by default for a TPU only: XLA:CPU has no `ragged_dot`, and
          * XLA:GPU rewrites one into a masked product over every (token, expert) pair and every expert,
          * eight times the dense product's work at Inkling's top 8 (one MoE layer on a 256-token chunk:
-         * 98 ms against 15.5 ms on the GB10).
+         * 98 ms against 15.5 ms on the GB10). [speculative] loads the snapshot's draft model
+         * (`mtp.safetensors`) and decodes greedy [generate]s speculatively, each round checking
+         * [draftsPerRound] drafts.
          */
         fun open(
             dir: Path,
@@ -277,6 +446,8 @@ class InklingModel private constructor(
             target: PjrtTarget = PjrtTarget.Cuda,
             exactF32Dots: Boolean = true,
             routedExperts: Boolean = target == PjrtTarget.Tpu,
+            speculative: Boolean = false,
+            draftsPerRound: Int = 7,
             log: (String) -> Unit = {},
         ): InklingModel {
             require(maxChunk > 0 && maxChunk and (maxChunk - 1) == 0) { "InklingModel: maxChunk $maxChunk is not a power of two" }
@@ -289,7 +460,8 @@ class InklingModel private constructor(
             try {
                 InklingCheckpoint(dir).use { ck ->
                     val weights = DeviceWeights(session, ck, bf16, log, quantizedExperts)
-                    return InklingModel(session, ck.config, contextLength, maxChunk, minSpan, exactF32Dots, routedExperts, weights, ownsSession = true)
+                    val draft = if (speculative) DraftModel(session, ck, weights, contextLength) else null
+                    return InklingModel(session, ck.config, contextLength, maxChunk, minSpan, exactF32Dots, routedExperts, weights, ownsSession = true, draft, if (draft == null) 0 else draftsPerRound.coerceIn(1, draft.config.block - 1))
                 }
             } catch (e: Throwable) {
                 runCatching { session.close() }
@@ -311,12 +483,16 @@ class InklingModel private constructor(
             quantizedExperts: Boolean = true,
             exactF32Dots: Boolean = true,
             routedExperts: Boolean = session.target == PjrtTarget.Tpu,
+            speculative: Boolean = false,
+            draftsPerRound: Int = 7,
             log: (String) -> Unit = {},
         ): InklingModel {
             require(maxChunk > 0 && maxChunk and (maxChunk - 1) == 0) { "InklingModel: maxChunk $maxChunk is not a power of two" }
             require(maxChunk <= contextLength) { "InklingModel: maxChunk $maxChunk past the context $contextLength" }
             require(minSpan in 1..contextLength) { "InklingModel: minSpan $minSpan outside 1..$contextLength" }
-            return InklingModel(session, ck.config, contextLength, maxChunk, minSpan, exactF32Dots, routedExperts, DeviceWeights(session, ck, bf16, log, quantizedExperts), ownsSession = false)
+            val weights = DeviceWeights(session, ck, bf16, log, quantizedExperts)
+            val draft = if (speculative) DraftModel(session, ck, weights, contextLength) else null
+            return InklingModel(session, ck.config, contextLength, maxChunk, minSpan, exactF32Dots, routedExperts, weights, ownsSession = false, draft, if (draft == null) 0 else draftsPerRound.coerceIn(1, draft.config.block - 1))
         }
     }
 }

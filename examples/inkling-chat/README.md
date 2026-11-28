@@ -20,6 +20,9 @@ streams.
 `huggingface-cli download`). Options: `--effort` (Inkling's thinking effort: `none`, `minimal`,
 `low`, `medium`, `high`, `xhigh`, `max` or a number), `--context` (cache length, default 8192),
 `--max-tokens` (per turn, default 1024), `--prompt` (a turn; repeat it for more, then exit).
+`--speculative` decodes with the snapshot's draft model (`mtp.safetensors`), `--drafts N` checking N
+of its 7 drafts per step: the same greedy tokens (up to a near tie), but on the GB10 only 19.2 tokens/s
+at `--drafts 2` against 18.1 without, since each step reads the experts of every token it checks.
 
 `serve` puts the same model behind Tlaloc's OpenAI-compatible endpoint (`OpenAiEndpoint`, the one
 `tlaloc-endpoint` runs in front of Triton) with an in-process backend, `InklingBackend`: chat

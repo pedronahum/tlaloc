@@ -34,6 +34,7 @@ package io.tlaloc.nn
 
 import io.tlaloc.autograd.Tracer
 import io.tlaloc.autograd.after
+import io.tlaloc.autograd.argmax
 import io.tlaloc.autograd.bmm
 import io.tlaloc.autograd.cast
 import io.tlaloc.autograd.broadcastTo
@@ -254,11 +255,22 @@ object InklingLoop {
     fun forward(c: InklingConfig, ids: Tracer<Shape>, w: Weights, routed: Boolean = false): Tracer<Shape> =
         run(c, ids, w, Ops(c, ids.dims[0], ids, routed = routed))
 
-    private fun run(c: InklingConfig, ids: Tracer<Shape>, w: Weights, ops: Ops, select: ((Tracer<Shape>) -> Tracer<Shape>)? = null): Tracer<Shape> {
+    /**
+     * The logits of [ids]; with [tapsOut], also the hidden state entering each layer application in
+     * [taps] (an index past the last application: the output of the final norm), `[T, H]` each.
+     */
+    private fun run(
+        c: InklingConfig, ids: Tracer<Shape>, w: Weights, ops: Ops, select: ((Tracer<Shape>) -> Tracer<Shape>)? = null,
+        taps: List<Int> = emptyList(), tapsOut: MutableList<Tracer<Shape>>? = null,
+    ): Tracer<Shape> {
         var h = ops.rmsNorm(ops.f32(w.tensor(InklingNames.EMBED).embedding<Shape>(ids)), ops.t(w, InklingNames.EMBED_NORM))
         val blocks = ArrayList<Tracer<Shape>>()
+        val tapped = HashMap<Int, Tracer<Shape>>()
+        var application = 0
 
         fun runLayer(l: Int, x: Tracer<Shape>, blk: MutableList<Tracer<Shape>>, messages: List<Tracer<Shape>>?): Tracer<Shape> {
+            if (application in taps) tapped[application] = x
+            application++
             val out = ops.layer(l, x, blk, messages, w)
             if (c.isBoundary(l)) blk += x
             return out
@@ -282,6 +294,10 @@ object InklingLoop {
         }
         for (l in c.loopEnd until c.layers) h = runLayer(l, h, cur, null)
         h = ops.blockMix(cur, h, ops.t(w, InklingNames.OUTPUT_QUERY), 1)[0]
+        if (tapsOut != null) {
+            tapped[application] = ops.rmsNorm(h, ops.t(w, InklingNames.NORM))
+            for (k in taps) tapsOut += tapped[k] ?: error("InklingLoop: no layer application $k to tap (the model has $application)")
+        }
         if (select != null) h = select(h)
         h = ops.rmsNorm(h, ops.t(w, InklingNames.NORM))
         val unembed = w.tensor(InklingNames.UNEMBED).let { if (c.unpaddedVocabSize < it.dims[0]) it.slice<Shape>(0, c.unpaddedVocabSize, 0) else it }
@@ -301,9 +317,13 @@ object InklingLoop {
         val span: Int = ctx,
         /** A batch of [rows] sequences of [per] tokens each (t = rows · per), their state in pools. */
         val batch: Batch? = null,
+        /** The histories are written after the run, as of a number of each row's tokens known only then ([Ops.keepHistories]). */
+        val rollback: Boolean = false,
     ) {
         private var next = 0
         val out = ArrayList<Tracer<Shape>>()
+        /** With [rollback]: each history pool (returned unchanged for now) and its padded rows `[rows, K − 1 + per, C]`. */
+        val deferred = ArrayList<Pair<Tracer<Shape>, Tracer<Shape>>>()
         fun take(): List<Tracer<Shape>> = state.subList(next * STATE_PER_APPLICATION, (next + 1) * STATE_PER_APPLICATION).also { next++ }
         val done: Boolean get() = next * STATE_PER_APPLICATION == state.size
     }
@@ -388,6 +408,9 @@ object InklingLoop {
      * whose first real token is at position 0 starts from empty histories, so a freed slot is
      * reused without clearing it. Returns the logits `[B, 1, V]` f32 at each row's last token, then
      * the pools written at the real tokens' slots only (so each can be donated).
+     *
+     * With [draft], the real tokens' context for the draft model ([InklingDSpark.contextKv]) is
+     * written into its pools too, which come last.
      */
     fun batchChunk(
         c: InklingConfig,
@@ -400,6 +423,7 @@ object InklingLoop {
         w: Weights,
         routed: Boolean = true,
         span: Int = ctx,
+        draft: InklingDraftInputs? = null,
     ): List<Tracer<Shape>> {
         require(ids.rank == 2) { "batchChunk: ids must be [B, T] (got ${ids.dims.toList()})" }
         val (b, per) = ids.dims[0] to ids.dims[1]
@@ -414,10 +438,87 @@ object InklingLoop {
         val step = Step(pos, ctx, pools, span, Batch(b, per, pos, live, count, first, stateSlots, numSlots))
         val flat = ids.reshape<Shape>(intArrayOf(t))
         val ops = Ops(c, t, flat, step, routed = routed)
+        val taps = if (draft != null) ArrayList<Tracer<Shape>>() else null
         // The LM head only at each row's last token.
-        val logits = run(c, flat, w, ops) { h -> h.reshape<Shape>(intArrayOf(b, per, h.dims[1])).slice<Shape>(per - 1, per, 1).reshape(intArrayOf(b, h.dims[1])) }
+        val logits = run(c, flat, w, ops, { h -> h.reshape<Shape>(intArrayOf(b, per, h.dims[1])).slice<Shape>(per - 1, per, 1).reshape(intArrayOf(b, h.dims[1])) }, draft?.config?.taps ?: emptyList(), taps)
         check(step.done) { "batchChunk: ${pools.size} pools, ${step.out.size} used" }
-        return listOf(logits.reshape<Shape>(intArrayOf(b, 1, logits.dims[1]))) + step.out
+        val drafted = if (draft == null) emptyList() else writeDraftContext(c, ops, pos, taps!!, draft)
+        return listOf(logits.reshape<Shape>(intArrayOf(b, 1, logits.dims[1]))) + step.out + drafted
+    }
+
+    /** The draft model's pools with the context of every real token of [ops]' chunk written (tokens at [pos], their [taps]). */
+    private fun writeDraftContext(c: InklingConfig, ops: Ops, pos: Tracer<Shape>, taps: List<Tracer<Shape>>, draft: InklingDraftInputs): List<Tracer<Shape>> {
+        val t = pos.dims[0]
+        val stacked = concat<Shape>(taps.map { it.reshape<Shape>(intArrayOf(t, 1, c.hidden)) }, 1) // [t, 4, H]
+        val kv = InklingDSpark.contextKv(draft.config, stacked, pos, draft.cos, draft.sin, draft.weights)
+        return draft.pools.mapIndexed { i, pool -> ops.write(pool, kv[i]) }
+    }
+
+    /**
+     * One round of speculative decoding for one sequence (greedy): [ids] `[1, B]` I32 are the last
+     * accepted token and B − 1 of the draft model's drafts after it, at [positions] `[1, B]` (all
+     * real: [slotMapping] `[B]` non-negative; [stateSlots] `[1]` the sequence's slot), B from 2 to
+     * the draft model's block. The target runs the block and accepts the drafts its own greedy tokens
+     * agree with, n of them; the state keeps the first n + 1 tokens (the caches hold the others'
+     * rows past the new position, which nothing reads before they are written again, and the
+     * convolution histories are those after token n); the draft model's context gets the kept
+     * tokens; then it drafts the next block from the target's token after them (the next anchor,
+     * at position `positions[0] + n + 1`).
+     *
+     * Returns the target's greedy token after each of the B tokens (`[B]` I32: the first n + 1 of
+     * them are the round's output, the last of those the next anchor), n (`[1]` I32), the next
+     * drafts (a block's worth less one, `[block − 1]` I32), then [pools] and the draft model's pools, written.
+     */
+    fun speculativeRound(
+        c: InklingConfig,
+        ctx: Int,
+        ids: Tracer<Shape>,
+        positions: Tracer<Shape>,
+        slotMapping: Tracer<Shape>,
+        stateSlots: Tracer<Shape>,
+        pools: List<Tracer<Shape>>,
+        w: Weights,
+        draft: InklingDraftInputs,
+        span: Int = ctx,
+    ): List<Tracer<Shape>> {
+        require(ids.rank == 2 && ids.dims[0] == 1) { "speculativeRound: ids must be [1, B] (got ${ids.dims.toList()})" }
+        val t = ids.dims[1]
+        require(t in 2..draft.config.block) { "speculativeRound: $t tokens for a block of ${draft.config.block}" }
+        require(span in t..ctx) { "speculativeRound: span $span for $t tokens and caches of $ctx" }
+        val numSlots = pools.first().dims[0]
+        val pos = positions.cast(F32).reshape<Shape>(intArrayOf(t))
+        val live = (slotMapping.cast(F32) + 0.5f).step()
+        val count = live.reshape<Shape>(intArrayOf(1, t)).sum<Shape>(intArrayOf(1))
+        val first = pos.slice<Shape>(t - 1, t, 0) - count + 1f
+        val step = Step(pos, ctx, pools, span, Batch(1, t, pos, live, count, first, stateSlots, numSlots), rollback = true)
+        val flat = ids.reshape<Shape>(intArrayOf(t))
+        val ops = Ops(c, t, flat, step, routed = false)
+        val taps = ArrayList<Tracer<Shape>>()
+        val logits = run(c, flat, w, ops, null, draft.config.taps, taps) // [B, V]
+        check(step.done) { "speculativeRound: ${pools.size} pools, ${step.out.size} used" }
+        val targ = logits.argmax(1) // [B] I32
+        // n: the leading drafts equal to the target's token before them.
+        val diff = flat.cast(F32).slice<Shape>(1, t, 0) - targ.cast(F32).slice<Shape>(0, t - 1, 0)
+        val match = ops.const(1f, intArrayOf(t - 1)) - (diff * diff - ops.const(0.25f, intArrayOf(t - 1))).step()
+        var prefix = match.slice<Shape>(0, 1, 0)
+        var n = prefix
+        for (i in 1 until t - 1) {
+            prefix = prefix * match.slice<Shape>(i, i + 1, 0)
+            n = n + prefix
+        }
+        val keep = n + 1f // [1]
+        ops.keepHistories(keep)
+        val drafted = writeDraftContext(c, ops, pos, taps, draft)
+        val nI = n.cast(I32).reshape<Shape>(intArrayOf(1, 1))
+        val anchor = targ.reshape<Shape>(intArrayOf(1, t)).takeAlong(nI).reshape<Shape>(intArrayOf(1))
+        val anchorPos = pos.slice<Shape>(0, 1, 0) + keep
+        val stacked = concat<Shape>(taps.map { it.reshape<Shape>(intArrayOf(t, 1, c.hidden)) }, 1) // [B, 4, H]
+        val prevTaps = stacked.reshape<Shape>(intArrayOf(1, t, 4 * c.hidden)).takeAlong(nI).reshape<Shape>(intArrayOf(1, 4, c.hidden))
+        val emb = ops.rmsNorm(ops.f32(w.tensor(InklingNames.EMBED).embedding<Shape>(anchor)), ops.t(w, InklingNames.EMBED_NORM))
+        val caches = drafted.map { pool -> ops.gatherRows(pool).reshape<Shape>(pool.dims.drop(1).toIntArray()).slice<Shape>(0, span, 0) }
+        val unembed = w.tensor(InklingNames.UNEMBED).let { if (c.unpaddedVocabSize < it.dims[0]) it.slice<Shape>(0, c.unpaddedVocabSize, 0) else it }
+        val drafts = InklingDSpark.draft(draft.config, anchor, anchorPos, emb, prevTaps, caches, draft.cos, draft.sin, unembed, draft.weights)
+        return listOf(targ, n.cast(I32), drafts) + step.out + drafted
     }
 
     /**
@@ -641,8 +742,29 @@ object InklingLoop {
         }
 
         /** [convInput]'s next history as the state to return: in a batch, the pool with it written. */
-        fun nextHistory(next: Tracer<Shape>, history: Tracer<Shape>?): Tracer<Shape> =
-            if (step?.batch != null) writeHistories(history!!, next) else next
+        fun nextHistory(padded: Tracer<Shape>, next: Tracer<Shape>, history: Tracer<Shape>?): Tracer<Shape> {
+            if (step?.rollback == true) {
+                step.deferred += history!! to padded
+                return history
+            }
+            return if (step?.batch != null) writeHistories(history!!, next) else next
+        }
+
+        /**
+         * With a rollback step: the history pools written as of each row's first [keep] (`[rows]`
+         * f32, 1 to per) tokens: rows `keep until keep + K − 1` of its padded rows (rows are all real).
+         */
+        fun keepHistories(keep: Tracer<Shape>) {
+            val s = step!!
+            val bt = s.batch!!
+            val k1 = c.convKernel - 1
+            val idx = (bc(keep.reshape<Shape>(intArrayOf(bt.rows, 1)), intArrayOf(bt.rows, k1)) +
+                bc(anchor.constant<Shape>(FloatArray(k1) { it.toFloat() }, intArrayOf(1, k1)), intArrayOf(bt.rows, k1))).cast(I32)
+            for (i in s.out.indices) {
+                val d = s.deferred.firstOrNull { it.first === s.out[i] } ?: continue
+                s.out[i] = writeHistories(d.first, d.second.takeAlong(idx))
+            }
+        }
 
         /** `x [T, in] @ W` for the `nn.Linear` weight [name]. */
         fun linear(x: Tracer<Shape>, w: Weights, name: String): Tracer<Shape> = mmW(x, w.linear(name))
@@ -658,7 +780,7 @@ object InklingLoop {
                 val term = rowTimes(shifted(padded, j), wk.slice<Shape>(j, j + 1, 0).reshape<Shape>(intArrayOf(ch)))
                 acc = acc?.let { it + term } ?: term
             }
-            return (acc!! + x) / sqrt((k + 1).toDouble()).toFloat() to nextHistory(next, history)
+            return (acc!! + x) / sqrt((k + 1).toDouble()).toFloat() to nextHistory(padded, next, history)
         }
 
         /**
@@ -681,7 +803,7 @@ object InklingLoop {
                 val term = s + rows * dFull
                 acc = acc?.let { it + term } ?: term
             }
-            return (acc!! + x) / sqrt((2 * k + 1).toDouble()).toFloat() to nextHistory(next, history)
+            return (acc!! + x) / sqrt((2 * k + 1).toDouble()).toFloat() to nextHistory(padded, next, history)
         }
 
         /**

@@ -228,6 +228,48 @@ entry) the same prompt's first token comes after 10.3 s, and Triton is ready aft
 first time instead of 450 s. What is left is GPU time: per application about 22 ms of the MoE
 (the dequantization and the two dense products) out of about 30 ms.
 
+## The draft model (2026-11-28)
+
+`mtp.safetensors` is a DSpark block drafter (vLLM 0.29's `InklingMTP` reads a different layout;
+the references are llama.cpp's PRs 32218 and realugbun/llama.cpp 3). Its context is four hidden
+states of the target per token: the state entering layer applications 5, 23 and 41 and the final
+norm's output, mixed per drafter layer by `softmax(fuse_weight)`. A block of the last accepted token
+and seven `mask_embed` rows runs through three dense layers (NeoX RoPE, theta 10⁶; the block
+attends itself both ways), then a recurrent Markov head chains seven greedy drafts through the
+target's unembedding.
+
+`harness/python/inkling_dspark_oracle.py` drafts from transformers' hidden states over two greedy
+continuations: 3.47 and 3.56 of 7 drafts accepted on average, the first right 83-86% of the time;
+with interleaved RoPE pairs 1.2-1.5, causal within the block 3.0-3.2. `InklingDSpark` (`:nn`) is the
+drafter; `InklingLoop.speculativeRound` is one program per round: the target runs the block, n
+drafts are accepted in the program, the convolution histories are written as of the last kept
+token (`Ops.keepHistories`; cache rows past it are rewritten before anything reads them), the
+drafter's context gets the kept tokens, and the next block is drafted. `batchChunk(draft)` gives the
+drafter the prompt's context. `InklingModel.open(speculative = true, draftsPerRound)`,
+`inkling-chat --speculative`, `--drafts N`.
+
+| Check | Result |
+|---|---|
+| Tiny checkpoint, random drafter, chosen drafts (`PjrtInklingSpeculativeTest`, CPU and GPU) | accepted counts, kept tokens and later decoding equal to one-token greedy decoding |
+| Released model, the oracle's continuation as drafts | 60 of 63 drafts equal to the oracle's, the first of each block 9 of 9 |
+| Released model, speculative greedy decoding | 24 of 24 tokens equal to transformers' |
+
+On the GB10 it is barely faster (the 34-token code prompt of `inkling-chat`, warm, to the end of the
+answer):
+
+| | Tokens/s | Drafts accepted per round |
+|---|---|---|
+| One token per step | 18.1 | |
+| 7 drafts per round | 14.1 | 2.64 |
+| 3 drafts per round | 18.1 | 1.88 |
+| 2 drafts per round | 19.2 | 1.49 |
+
+A round of k + 1 tokens gathers the FP8 codes of every (token, expert) pair, so it reads about k + 1
+times a step's expert bytes (a 3-token round costs 2.4 steps); the products themselves are at the
+speed of reading the codes (`InklingMoeBench.gatheredProducts`: 64 pairs of the gate/up stack 3.2 ms;
+one multiply-and-reduce instead, 17 ms). The speculative text leaves the one-token text at a near
+tie of its 24th token ("decide" against "answer"), the same for every block size.
+
 ## Not done
 
 - Prefill dequantizes every expert of every layer per 256-token call: under Nsight Systems two
