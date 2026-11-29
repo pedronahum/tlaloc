@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 462" width="760" height="462" role="img" aria-labelledby="t d">
+<title id="t">Brooklyn Eats pipeline</title>
+<desc id="d">Open data, a SQLite database with eight tools, checked questions; the teacher's answers, the verifier's filter, LoRA fine-tuning; evaluation, NVFP4 serving, chat.</desc>
+<style>
+  .surface { fill: #fcfcfb; }
+  .t1 { fill: #0b0b0b; } .t2 { fill: #52514e; } .t3 { fill: #6f6e69; }
+  .grid { stroke: #e4e3df; stroke-width: 1; } .axis { stroke: #c9c8c2; stroke-width: 1; }
+  .sft { fill: #2a78d6; } .teacher { fill: #eb6834; } .base { fill: #1baf7a; }
+  .sft-s { stroke: #2a78d6; } .teacher-s { stroke: #eb6834; } .base-s { stroke: #1baf7a; }
+  .box { fill: #f3f2ee; stroke: #d6d5cf; } .arrow { stroke: #8d8c86; fill: none; }
+  .arrowhead { fill: #8d8c86; } .band { fill: #2a78d6; fill-opacity: 0.10; }
+  .ring { stroke: #fcfcfb; stroke-width: 2; }
+  @media (prefers-color-scheme: dark) {
+    .surface { fill: #1a1a19; }
+    .t1 { fill: #f0efec; } .t2 { fill: #c3c2b7; } .t3 { fill: #a3a29a; }
+    .grid { stroke: #2e2e2c; } .axis { stroke: #4a4a47; }
+    .sft { fill: #3987e5; } .teacher { fill: #d95926; } .base { fill: #199e70; }
+    .sft-s { stroke: #3987e5; } .teacher-s { stroke: #d95926; } .base-s { stroke: #199e70; }
+    .box { fill: #242423; stroke: #3a3a38; } .arrow { stroke: #8a8984; } .arrowhead { fill: #8a8984; }
+    .band { fill: #3987e5; fill-opacity: 0.16; } .ring { stroke: #1a1a19; }
+  }
+</style>
+<rect class="surface" x="0" y="0" width="760" height="462" rx="8"/>
+<text x="24.0" y="34.0" class="t1" font-size="16" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">The pipeline: one run.sh, one DGX Spark</text>
+<text x="24.0" y="56.0" class="t2" font-size="13" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Every stage is Kotlin on Tlaloc; manifest.json pins each input and output</text>
+<text x="24.0" y="90.0" class="t1" font-size="12" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">1. Build the world</text>
+<rect class="box" x="24.0" y="100" width="213.3" height="74" rx="8"/>
+<text x="36.0" y="121.0" class="t1" font-size="13" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Open data</text>
+<text x="36.0" y="139.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">OSM, NYC inspections, 311,</text>
+<text x="36.0" y="153.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Google reviews, archived menus</text>
+<text x="227.3" y="166.0" class="t3" font-size="10" font-weight="400" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">ingest</text>
+<rect class="box" x="273.3" y="100" width="213.3" height="74" rx="8"/>
+<text x="285.3" y="121.0" class="t1" font-size="13" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">SQLite + 8 tools</text>
+<text x="285.3" y="139.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">search, inspections, reviews,</text>
+<text x="285.3" y="153.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">menus, complaints, geocode...</text>
+<text x="476.7" y="166.0" class="t3" font-size="10" font-weight="400" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">tools</text>
+<rect class="box" x="522.7" y="100" width="213.3" height="74" rx="8"/>
+<text x="534.7" y="121.0" class="t1" font-size="13" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">4,582 checked questions</text>
+<text x="534.7" y="139.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">train 3,825 · dev 382 · test 375</text>
+<text x="534.7" y="153.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">split by restaurant</text>
+<text x="726.0" y="166.0" class="t3" font-size="10" font-weight="400" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">tasks</text>
+<text x="24.0" y="222.0" class="t1" font-size="12" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">2. Learn from the teacher</text>
+<rect class="box" x="522.7" y="232" width="213.3" height="74" rx="8"/>
+<text x="534.7" y="253.0" class="t1" font-size="13" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Teacher answers</text>
+<text x="534.7" y="271.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Ripple-65B (NVFP4) runs the</text>
+<text x="534.7" y="285.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">agent on 300 train questions</text>
+<text x="726.0" y="298.0" class="t3" font-size="10" font-weight="400" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">teach</text>
+<rect class="box" x="273.3" y="232" width="213.3" height="74" rx="8"/>
+<text x="285.3" y="253.0" class="t1" font-size="13" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Verifier keeps correct ones</text>
+<text x="285.3" y="271.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">222 pass, 217 rendered</text>
+<text x="285.3" y="285.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">for the student's template</text>
+<text x="476.7" y="298.0" class="t3" font-size="10" font-weight="400" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">teach</text>
+<rect class="box" x="24.0" y="232" width="213.3" height="74" rx="8"/>
+<text x="36.0" y="253.0" class="t1" font-size="13" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">LoRA fine-tune TwIL-8B</text>
+<text x="36.0" y="271.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">rank 16, 2 epochs,</text>
+<text x="36.0" y="285.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">2.1 h on one GB10</text>
+<text x="227.3" y="298.0" class="t3" font-size="10" font-weight="400" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">train</text>
+<text x="24.0" y="354.0" class="t1" font-size="12" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">3. Ship the student</text>
+<rect class="box" x="24.0" y="364" width="213.3" height="74" rx="8"/>
+<text x="36.0" y="385.0" class="t1" font-size="13" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Evaluate on held-out splits</text>
+<text x="36.0" y="403.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">dev 382 · test 375,</text>
+<text x="36.0" y="417.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">offline tools, greedy</text>
+<text x="227.3" y="430.0" class="t3" font-size="10" font-weight="400" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">eval</text>
+<rect class="box" x="273.3" y="364" width="213.3" height="74" rx="8"/>
+<text x="285.3" y="385.0" class="t1" font-size="13" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Export NVFP4 + serve</text>
+<text x="285.3" y="403.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Triton + PJRT backend,</text>
+<text x="285.3" y="417.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">OpenAI-compatible endpoint</text>
+<text x="476.7" y="430.0" class="t3" font-size="10" font-weight="400" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">serve</text>
+<rect class="box" x="522.7" y="364" width="213.3" height="74" rx="8"/>
+<text x="534.7" y="385.0" class="t1" font-size="13" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Chat with live tools</text>
+<text x="534.7" y="403.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">the student answers</text>
+<text x="534.7" y="417.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">with today's data</text>
+<text x="726.0" y="430.0" class="t3" font-size="10" font-weight="400" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">chat</text>
+<line class="arrow" x1="237.3" y1="137.0" x2="272.3" y2="137.0" stroke-width="1.5"/>
+<path class="arrowhead" d="M272.3,137.0 l-7,-4 v8 Z"/>
+<line class="arrow" x1="486.7" y1="137.0" x2="521.7" y2="137.0" stroke-width="1.5"/>
+<path class="arrowhead" d="M521.7,137.0 l-7,-4 v8 Z"/>
+<line class="arrow" x1="693.3" y1="174.0" x2="693.3" y2="231.0" stroke-width="1.5"/>
+<path class="arrowhead" d="M693.3,231.0 l-4,-7 h8 Z"/>
+<line class="arrow" x1="522.7" y1="269.0" x2="487.7" y2="269.0" stroke-width="1.5"/>
+<path class="arrowhead" d="M487.7,269.0 l7,-4 v8 Z"/>
+<line class="arrow" x1="273.3" y1="269.0" x2="238.3" y2="269.0" stroke-width="1.5"/>
+<path class="arrowhead" d="M238.3,269.0 l7,-4 v8 Z"/>
+<line class="arrow" x1="194.7" y1="306.0" x2="194.7" y2="363.0" stroke-width="1.5"/>
+<path class="arrowhead" d="M194.7,363.0 l-4,-7 h8 Z"/>
+<line class="arrow" x1="237.3" y1="401.0" x2="272.3" y2="401.0" stroke-width="1.5"/>
+<path class="arrowhead" d="M272.3,401.0 l-7,-4 v8 Z"/>
+<line class="arrow" x1="486.7" y1="401.0" x2="521.7" y2="401.0" stroke-width="1.5"/>
+<path class="arrowhead" d="M521.7,401.0 l-7,-4 v8 Z"/>
+</svg>

@@ -150,7 +150,7 @@ data class MatchEntity(
 data class MatchPair(val left: String, val right: String, val nameScore: Double, val distanceM: Double?, val rule: String)
 
 /**
- * Accept rules (documented in the README):
+ * Accept rules (documented in docs/data-and-tools.md):
  *  - `near`:    name similarity >= [MatchRules.nearName] and distance <= [MatchRules.nearM]
  *  - `close`:   name similarity >= [MatchRules.closeName], distance <= [MatchRules.closeM] and
  *               distinctive-word similarity ([coreSimilarity]) >= [MatchRules.coreName]

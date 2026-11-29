@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 246" width="760" height="246" role="img" aria-labelledby="t d">
+<title id="t">Held-out task success</title>
+<desc id="d">Dev: base 67.8%, teacher 83.2%, fine-tuned 87.6%. Test: base 62.7%, teacher 82.4%, fine-tuned 84.8%.</desc>
+<style>
+  .surface { fill: #fcfcfb; }
+  .t1 { fill: #0b0b0b; } .t2 { fill: #52514e; } .t3 { fill: #6f6e69; }
+  .grid { stroke: #e4e3df; stroke-width: 1; } .axis { stroke: #c9c8c2; stroke-width: 1; }
+  .sft { fill: #2a78d6; } .teacher { fill: #eb6834; } .base { fill: #1baf7a; }
+  .sft-s { stroke: #2a78d6; } .teacher-s { stroke: #eb6834; } .base-s { stroke: #1baf7a; }
+  .box { fill: #f3f2ee; stroke: #d6d5cf; } .arrow { stroke: #8d8c86; fill: none; }
+  .arrowhead { fill: #8d8c86; } .band { fill: #2a78d6; fill-opacity: 0.10; }
+  .ring { stroke: #fcfcfb; stroke-width: 2; }
+  @media (prefers-color-scheme: dark) {
+    .surface { fill: #1a1a19; }
+    .t1 { fill: #f0efec; } .t2 { fill: #c3c2b7; } .t3 { fill: #a3a29a; }
+    .grid { stroke: #2e2e2c; } .axis { stroke: #4a4a47; }
+    .sft { fill: #3987e5; } .teacher { fill: #d95926; } .base { fill: #199e70; }
+    .sft-s { stroke: #3987e5; } .teacher-s { stroke: #d95926; } .base-s { stroke: #199e70; }
+    .box { fill: #242423; stroke: #3a3a38; } .arrow { stroke: #8a8984; } .arrowhead { fill: #8a8984; }
+    .band { fill: #3987e5; fill-opacity: 0.16; } .ring { stroke: #1a1a19; }
+  }
+</style>
+<rect class="surface" x="0" y="0" width="760" height="246" rx="8"/>
+<text x="24.0" y="34.0" class="t1" font-size="16" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">A fine-tuned 8B student beats its 65B teacher</text>
+<text x="24.0" y="56.0" class="t2" font-size="13" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Share of held-out questions answered correctly, trained on the teacher's checked answers</text>
+<text x="200.0" y="82.0" class="t1" font-size="13" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Dev (382 questions)</text>
+<line class="grid" x1="200.0" y1="96" x2="200.0" y2="192"/>
+<text x="200.0" y="208.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">0%</text>
+<line class="grid" x1="257.5" y1="96" x2="257.5" y2="192"/>
+<text x="257.5" y="208.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">25%</text>
+<line class="grid" x1="315.0" y1="96" x2="315.0" y2="192"/>
+<text x="315.0" y="208.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">50%</text>
+<line class="grid" x1="372.5" y1="96" x2="372.5" y2="192"/>
+<text x="372.5" y="208.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">75%</text>
+<line class="grid" x1="430.0" y1="96" x2="430.0" y2="192"/>
+<text x="430.0" y="208.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">100%</text>
+<text x="188.0" y="114.0" class="t2" font-size="13" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">TwIL-8B, base</text>
+<path class="base" d="M200.0,100.0 H351.9 Q355.9,100.0 355.9,104.0 V116.0 Q355.9,120.0 351.9,120.0 H200.0 Z"><title>TwIL-8B, base, dev: 67.8%</title></path>
+<text x="361.9" y="114.5" class="t2" font-size="12" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">67.8%</text>
+<text x="188.0" y="148.0" class="t2" font-size="13" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Ripple-65B, the teacher</text>
+<path class="teacher" d="M200.0,134.0 H387.5 Q391.5,134.0 391.5,138.0 V150.0 Q391.5,154.0 387.5,154.0 H200.0 Z"><title>Ripple-65B, the teacher, dev: 83.2%</title></path>
+<text x="397.5" y="148.5" class="t2" font-size="12" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">83.2%</text>
+<text x="188.0" y="182.0" class="t1" font-size="13" font-weight="600" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">TwIL-8B, fine-tuned</text>
+<path class="sft" d="M200.0,168.0 H397.4 Q401.4,168.0 401.4,172.0 V184.0 Q401.4,188.0 397.4,188.0 H200.0 Z"><title>TwIL-8B, fine-tuned, dev: 87.6%</title></path>
+<text x="407.4" y="182.5" class="t1" font-size="12" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">87.6%</text>
+<text x="490.0" y="82.0" class="t1" font-size="13" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Test (375 questions)</text>
+<line class="grid" x1="490.0" y1="96" x2="490.0" y2="192"/>
+<text x="490.0" y="208.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">0%</text>
+<line class="grid" x1="547.5" y1="96" x2="547.5" y2="192"/>
+<text x="547.5" y="208.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">25%</text>
+<line class="grid" x1="605.0" y1="96" x2="605.0" y2="192"/>
+<text x="605.0" y="208.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">50%</text>
+<line class="grid" x1="662.5" y1="96" x2="662.5" y2="192"/>
+<text x="662.5" y="208.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">75%</text>
+<line class="grid" x1="720.0" y1="96" x2="720.0" y2="192"/>
+<text x="720.0" y="208.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">100%</text>
+<path class="base" d="M490.0,100.0 H630.1 Q634.1,100.0 634.1,104.0 V116.0 Q634.1,120.0 630.1,120.0 H490.0 Z"><title>TwIL-8B, base, test: 62.7%</title></path>
+<text x="640.1" y="114.5" class="t2" font-size="12" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">62.7%</text>
+<path class="teacher" d="M490.0,134.0 H675.5 Q679.5,134.0 679.5,138.0 V150.0 Q679.5,154.0 675.5,154.0 H490.0 Z"><title>Ripple-65B, the teacher, test: 82.4%</title></path>
+<text x="685.5" y="148.5" class="t2" font-size="12" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">82.4%</text>
+<path class="sft" d="M490.0,168.0 H681.0 Q685.0,168.0 685.0,172.0 V184.0 Q685.0,188.0 681.0,188.0 H490.0 Z"><title>TwIL-8B, fine-tuned, test: 84.8%</title></path>
+<text x="691.0" y="182.5" class="t1" font-size="12" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">84.8%</text>
+<text x="24.0" y="232.0" class="t3" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Fine-tuned: mean of two runs (dev 334 and 335, test 318 and 318). Verifier at eea3403a.</text>
+</svg>

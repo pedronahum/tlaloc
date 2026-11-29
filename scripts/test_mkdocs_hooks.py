@@ -65,6 +65,14 @@ class Links(unittest.TestCase):
             self.assertEqual(render(text), text)
 
 
+class GeneratedPages(unittest.TestCase):
+    def test_an_examples_docs_pages_join_the_site_beside_its_readme(self):
+        pages = hooks._generated_pages()
+        self.assertEqual(pages["examples/brooklyn-eats.md"], "examples/brooklyn-eats/README.md")
+        self.assertEqual(pages["examples/brooklyn-eats/results.md"], "examples/brooklyn-eats/docs/results.md")
+        self.assertNotIn("examples/brooklyn-eats/charts.py", pages)
+
+
 class Callouts(unittest.TestCase):
     def test_a_github_callout_becomes_an_admonition(self):
         self.assertEqual(render("> [!WARNING]\n> Alpha.\n> Really.\n\nNext."),

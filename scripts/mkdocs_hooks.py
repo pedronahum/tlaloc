@@ -3,7 +3,9 @@
 The docs are written for GitHub, and these hooks adapt them for the site:
 
 - Pages from outside docs/ join the site: examples/README.md as examples/index.md,
-  each examples/<name>/README.md as examples/<name>.md, CHANGELOG.md as changelog.md.
+  each examples/<name>/README.md as examples/<name>.md, the pages of an example's docs/
+  folder (examples/<name>/docs/<page>.md) as examples/<name>/<page>.md, CHANGELOG.md as
+  changelog.md.
 - A relative link is resolved against the file's place in the repository. A link to a
   page of the site points at that page; a link to anything else (source files,
   scripts, the docs the site leaves out) points at the file on GitHub.
@@ -57,6 +59,11 @@ def _generated_pages():
     for name in sorted(os.listdir(examples)):
         if os.path.isfile(os.path.join(examples, name, "README.md")):
             pages[f"examples/{name}.md"] = f"examples/{name}/README.md"
+        docs = os.path.join(examples, name, "docs")
+        if os.path.isdir(docs):
+            for page in sorted(os.listdir(docs)):
+                if page.endswith(".md"):
+                    pages[f"examples/{name}/{page}"] = f"examples/{name}/docs/{page}"
     return pages
 
 

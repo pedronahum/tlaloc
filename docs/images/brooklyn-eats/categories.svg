@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 456" width="760" height="456" role="img" aria-labelledby="t d">
+<title id="t">Dev success by category</title>
+<desc id="d">Lookup: base 79, teacher 98, fine-tuned 109 of 112; Multi-hop: base 19, teacher 39, fine-tuned 44 of 48; Menu price: base 17, teacher 20, fine-tuned 21 of 21; Complaints: base 31, teacher 37, fine-tuned 36 of 40; Unanswerable: base 25, teacher 35, fine-tuned 33 of 49; Comparison: base 28, teacher 30, fine-tuned 29 of 40; Filter: base 58, teacher 57, fine-tuned 58 of 72</desc>
+<style>
+  .surface { fill: #fcfcfb; }
+  .t1 { fill: #0b0b0b; } .t2 { fill: #52514e; } .t3 { fill: #6f6e69; }
+  .grid { stroke: #e4e3df; stroke-width: 1; } .axis { stroke: #c9c8c2; stroke-width: 1; }
+  .sft { fill: #2a78d6; } .teacher { fill: #eb6834; } .base { fill: #1baf7a; }
+  .sft-s { stroke: #2a78d6; } .teacher-s { stroke: #eb6834; } .base-s { stroke: #1baf7a; }
+  .box { fill: #f3f2ee; stroke: #d6d5cf; } .arrow { stroke: #8d8c86; fill: none; }
+  .arrowhead { fill: #8d8c86; } .band { fill: #2a78d6; fill-opacity: 0.10; }
+  .ring { stroke: #fcfcfb; stroke-width: 2; }
+  @media (prefers-color-scheme: dark) {
+    .surface { fill: #1a1a19; }
+    .t1 { fill: #f0efec; } .t2 { fill: #c3c2b7; } .t3 { fill: #a3a29a; }
+    .grid { stroke: #2e2e2c; } .axis { stroke: #4a4a47; }
+    .sft { fill: #3987e5; } .teacher { fill: #d95926; } .base { fill: #199e70; }
+    .sft-s { stroke: #3987e5; } .teacher-s { stroke: #d95926; } .base-s { stroke: #199e70; }
+    .box { fill: #242423; stroke: #3a3a38; } .arrow { stroke: #8a8984; } .arrowhead { fill: #8a8984; }
+    .band { fill: #3987e5; fill-opacity: 0.16; } .ring { stroke: #1a1a19; }
+  }
+</style>
+<rect class="surface" x="0" y="0" width="760" height="456" rx="8"/>
+<text x="24.0" y="34.0" class="t1" font-size="16" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Where the student learned from the teacher</text>
+<text x="24.0" y="56.0" class="t2" font-size="13" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Dev questions passed, per category (share of the category)</text>
+<rect class="base" x="200" y="73" width="10" height="10" rx="2"/>
+<text x="215.0" y="82.0" class="t2" font-size="12" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">TwIL-8B, base</text>
+<rect class="teacher" x="328" y="73" width="10" height="10" rx="2"/>
+<text x="343.0" y="82.0" class="t2" font-size="12" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Ripple-65B, teacher</text>
+<rect class="sft" x="498" y="73" width="10" height="10" rx="2"/>
+<text x="513.0" y="82.0" class="t2" font-size="12" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">TwIL-8B, fine-tuned</text>
+<line class="grid" x1="200.0" y1="100" x2="200.0" y2="404"/>
+<text x="200.0" y="418.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">0%</text>
+<line class="grid" x1="325.0" y1="100" x2="325.0" y2="404"/>
+<text x="325.0" y="418.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">25%</text>
+<line class="grid" x1="450.0" y1="100" x2="450.0" y2="404"/>
+<text x="450.0" y="418.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">50%</text>
+<line class="grid" x1="575.0" y1="100" x2="575.0" y2="404"/>
+<text x="575.0" y="418.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">75%</text>
+<line class="grid" x1="700.0" y1="100" x2="700.0" y2="404"/>
+<text x="700.0" y="418.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">100%</text>
+<text x="188.0" y="118.0" class="t1" font-size="13" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Lookup</text>
+<text x="188.0" y="132.0" class="t3" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">112 questions</text>
+<path class="base" d="M200.0,104.0 H548.7 Q552.7,104.0 552.7,108.0 V110.0 Q552.7,114.0 548.7,114.0 H200.0 Z"><title>Lookup: 79 of 112 (71%)</title></path>
+<text x="557.7" y="113.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">71%</text>
+<path class="teacher" d="M200.0,116.0 H633.5 Q637.5,116.0 637.5,120.0 V122.0 Q637.5,126.0 633.5,126.0 H200.0 Z"><title>Lookup: 98 of 112 (88%)</title></path>
+<text x="642.5" y="125.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">88%</text>
+<path class="sft" d="M200.0,128.0 H682.6 Q686.6,128.0 686.6,132.0 V134.0 Q686.6,138.0 682.6,138.0 H200.0 Z"><title>Lookup: 109 of 112 (97%)</title></path>
+<text x="691.6" y="137.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">97%</text>
+<text x="188.0" y="162.0" class="t1" font-size="13" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Multi-hop</text>
+<text x="188.0" y="176.0" class="t3" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">48 questions</text>
+<path class="base" d="M200.0,148.0 H393.9 Q397.9,148.0 397.9,152.0 V154.0 Q397.9,158.0 393.9,158.0 H200.0 Z"><title>Multi-hop: 19 of 48 (40%)</title></path>
+<text x="402.9" y="157.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">40%</text>
+<path class="teacher" d="M200.0,160.0 H602.2 Q606.2,160.0 606.2,164.0 V166.0 Q606.2,170.0 602.2,170.0 H200.0 Z"><title>Multi-hop: 39 of 48 (81%)</title></path>
+<text x="611.2" y="169.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">81%</text>
+<path class="sft" d="M200.0,172.0 H654.3 Q658.3,172.0 658.3,176.0 V178.0 Q658.3,182.0 654.3,182.0 H200.0 Z"><title>Multi-hop: 44 of 48 (92%)</title></path>
+<text x="663.3" y="181.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">92%</text>
+<text x="188.0" y="206.0" class="t1" font-size="13" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Menu price</text>
+<text x="188.0" y="220.0" class="t3" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">21 questions</text>
+<path class="base" d="M200.0,192.0 H600.8 Q604.8,192.0 604.8,196.0 V198.0 Q604.8,202.0 600.8,202.0 H200.0 Z"><title>Menu price: 17 of 21 (81%)</title></path>
+<text x="609.8" y="201.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">81%</text>
+<path class="teacher" d="M200.0,204.0 H672.2 Q676.2,204.0 676.2,208.0 V210.0 Q676.2,214.0 672.2,214.0 H200.0 Z"><title>Menu price: 20 of 21 (95%)</title></path>
+<text x="681.2" y="213.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">95%</text>
+<path class="sft" d="M200.0,216.0 H696.0 Q700.0,216.0 700.0,220.0 V222.0 Q700.0,226.0 696.0,226.0 H200.0 Z"><title>Menu price: 21 of 21 (100%)</title></path>
+<text x="705.0" y="225.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">100%</text>
+<text x="188.0" y="250.0" class="t1" font-size="13" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Complaints</text>
+<text x="188.0" y="264.0" class="t3" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">40 questions</text>
+<path class="base" d="M200.0,236.0 H583.5 Q587.5,236.0 587.5,240.0 V242.0 Q587.5,246.0 583.5,246.0 H200.0 Z"><title>Complaints: 31 of 40 (78%)</title></path>
+<text x="592.5" y="245.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">78%</text>
+<path class="teacher" d="M200.0,248.0 H658.5 Q662.5,248.0 662.5,252.0 V254.0 Q662.5,258.0 658.5,258.0 H200.0 Z"><title>Complaints: 37 of 40 (92%)</title></path>
+<text x="667.5" y="257.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">92%</text>
+<path class="sft" d="M200.0,260.0 H646.0 Q650.0,260.0 650.0,264.0 V266.0 Q650.0,270.0 646.0,270.0 H200.0 Z"><title>Complaints: 36 of 40 (90%)</title></path>
+<text x="655.0" y="269.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">90%</text>
+<text x="188.0" y="294.0" class="t1" font-size="13" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Unanswerable</text>
+<text x="188.0" y="308.0" class="t3" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">49 questions</text>
+<path class="base" d="M200.0,280.0 H451.1 Q455.1,280.0 455.1,284.0 V286.0 Q455.1,290.0 451.1,290.0 H200.0 Z"><title>Unanswerable: 25 of 49 (51%)</title></path>
+<text x="460.1" y="289.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">51%</text>
+<path class="teacher" d="M200.0,292.0 H553.1 Q557.1,292.0 557.1,296.0 V298.0 Q557.1,302.0 553.1,302.0 H200.0 Z"><title>Unanswerable: 35 of 49 (71%)</title></path>
+<text x="562.1" y="301.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">71%</text>
+<path class="sft" d="M200.0,304.0 H532.7 Q536.7,304.0 536.7,308.0 V310.0 Q536.7,314.0 532.7,314.0 H200.0 Z"><title>Unanswerable: 33 of 49 (67%)</title></path>
+<text x="541.7" y="313.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">67%</text>
+<text x="188.0" y="338.0" class="t1" font-size="13" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Comparison</text>
+<text x="188.0" y="352.0" class="t3" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">40 questions</text>
+<path class="base" d="M200.0,324.0 H546.0 Q550.0,324.0 550.0,328.0 V330.0 Q550.0,334.0 546.0,334.0 H200.0 Z"><title>Comparison: 28 of 40 (70%)</title></path>
+<text x="555.0" y="333.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">70%</text>
+<path class="teacher" d="M200.0,336.0 H571.0 Q575.0,336.0 575.0,340.0 V342.0 Q575.0,346.0 571.0,346.0 H200.0 Z"><title>Comparison: 30 of 40 (75%)</title></path>
+<text x="580.0" y="345.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">75%</text>
+<path class="sft" d="M200.0,348.0 H558.5 Q562.5,348.0 562.5,352.0 V354.0 Q562.5,358.0 558.5,358.0 H200.0 Z"><title>Comparison: 29 of 40 (72%)</title></path>
+<text x="567.5" y="357.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">72%</text>
+<text x="188.0" y="382.0" class="t1" font-size="13" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Filter</text>
+<text x="188.0" y="396.0" class="t3" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">72 questions</text>
+<path class="base" d="M200.0,368.0 H598.8 Q602.8,368.0 602.8,372.0 V374.0 Q602.8,378.0 598.8,378.0 H200.0 Z"><title>Filter: 58 of 72 (81%)</title></path>
+<text x="607.8" y="377.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">81%</text>
+<path class="teacher" d="M200.0,380.0 H591.8 Q595.8,380.0 595.8,384.0 V386.0 Q595.8,390.0 591.8,390.0 H200.0 Z"><title>Filter: 57 of 72 (79%)</title></path>
+<text x="600.8" y="389.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">79%</text>
+<path class="sft" d="M200.0,392.0 H598.8 Q602.8,392.0 602.8,396.0 V398.0 Q602.8,402.0 598.8,402.0 H200.0 Z"><title>Filter: 58 of 72 (81%)</title></path>
+<text x="607.8" y="401.0" class="t2" font-size="10" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">81%</text>
+<text x="24.0" y="442.0" class="t3" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">One dev run each, scored by the verifier at 4ecde514 (fine-tuned: 330 of 382).</text>
+</svg>

@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 312" width="760" height="312" role="img" aria-labelledby="t d">
+<title id="t">NVFP4 serving trade-off</title>
+<desc id="d">bf16: dev 334, 335, 26.4 tokens/s, 72.0 GiB; NVFP4 MLP, FP8 attn + KV: dev 326, 325, 37.5 tokens/s, 30.7 GiB; NVFP4 MLP, FP8 KV: dev 324, 35.0 tokens/s, 35.2 GiB; NVFP4 MLP only: dev 320, 29.9 tokens/s, 59.2 GiB</desc>
+<style>
+  .surface { fill: #fcfcfb; }
+  .t1 { fill: #0b0b0b; } .t2 { fill: #52514e; } .t3 { fill: #6f6e69; }
+  .grid { stroke: #e4e3df; stroke-width: 1; } .axis { stroke: #c9c8c2; stroke-width: 1; }
+  .sft { fill: #2a78d6; } .teacher { fill: #eb6834; } .base { fill: #1baf7a; }
+  .sft-s { stroke: #2a78d6; } .teacher-s { stroke: #eb6834; } .base-s { stroke: #1baf7a; }
+  .box { fill: #f3f2ee; stroke: #d6d5cf; } .arrow { stroke: #8d8c86; fill: none; }
+  .arrowhead { fill: #8d8c86; } .band { fill: #2a78d6; fill-opacity: 0.10; }
+  .ring { stroke: #fcfcfb; stroke-width: 2; }
+  @media (prefers-color-scheme: dark) {
+    .surface { fill: #1a1a19; }
+    .t1 { fill: #f0efec; } .t2 { fill: #c3c2b7; } .t3 { fill: #a3a29a; }
+    .grid { stroke: #2e2e2c; } .axis { stroke: #4a4a47; }
+    .sft { fill: #3987e5; } .teacher { fill: #d95926; } .base { fill: #199e70; }
+    .sft-s { stroke: #3987e5; } .teacher-s { stroke: #d95926; } .base-s { stroke: #199e70; }
+    .box { fill: #242423; stroke: #3a3a38; } .arrow { stroke: #8a8984; } .arrowhead { fill: #8a8984; }
+    .band { fill: #3987e5; fill-opacity: 0.16; } .ring { stroke: #1a1a19; }
+  }
+</style>
+<rect class="surface" x="0" y="0" width="760" height="312" rx="8"/>
+<text x="24.0" y="34.0" class="t1" font-size="16" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Serving in NVFP4: 42% more throughput, 2.4 points lower</text>
+<text x="24.0" y="56.0" class="t2" font-size="13" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">The fine-tuned student exported four ways; the loss comes with the 4-bit MLP weights</text>
+<text x="210.0" y="86.0" class="t1" font-size="12" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Dev passed (of 382)</text>
+<line class="grid" x1="210.0" y1="98" x2="210.0" y2="258"/>
+<text x="210.0" y="274.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">314</text>
+<line class="grid" x1="285.0" y1="98" x2="285.0" y2="258"/>
+<text x="285.0" y="274.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">326</text>
+<line class="grid" x1="360.0" y1="98" x2="360.0" y2="258"/>
+<text x="360.0" y="274.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">338</text>
+<circle class="sft ring" cx="335.0" cy="112" r="6"><title>bf16: 334</title></circle>
+<circle class="sft ring" cx="341.2" cy="112" r="6"><title>bf16: 335</title></circle>
+<text x="325.0" y="116.0" class="t2" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">334 / 335</text>
+<circle class="sft ring" cx="285.0" cy="154" r="6"><title>NVFP4 MLP, FP8 attn + KV: 326</title></circle>
+<circle class="sft ring" cx="278.8" cy="154" r="6"><title>NVFP4 MLP, FP8 attn + KV: 325</title></circle>
+<text x="268.8" y="158.0" class="t2" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">326 / 325</text>
+<circle class="sft ring" cx="272.5" cy="196" r="6"><title>NVFP4 MLP, FP8 KV: 324</title></circle>
+<text x="262.5" y="200.0" class="t2" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">324</text>
+<circle class="sft ring" cx="247.5" cy="238" r="6"><title>NVFP4 MLP only: 320</title></circle>
+<text x="237.5" y="242.0" class="t2" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">320</text>
+<text x="388.0" y="86.0" class="t1" font-size="12" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Tokens/s, 4 streams</text>
+<line class="grid" x1="388.0" y1="98" x2="388.0" y2="258"/>
+<text x="388.0" y="274.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">0</text>
+<line class="grid" x1="463.0" y1="98" x2="463.0" y2="258"/>
+<text x="463.0" y="274.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">20</text>
+<line class="grid" x1="538.0" y1="98" x2="538.0" y2="258"/>
+<text x="538.0" y="274.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">40</text>
+<path class="sft" d="M388.0,104.0 H483.0 Q487.0,104.0 487.0,108.0 V116.0 Q487.0,120.0 483.0,120.0 H388.0 Z"><title>bf16: 26.4</title></path>
+<text x="491.0" y="116.5" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">26.4</text>
+<path class="sft" d="M388.0,146.0 H524.6 Q528.6,146.0 528.6,150.0 V158.0 Q528.6,162.0 524.6,162.0 H388.0 Z"><title>NVFP4 MLP, FP8 attn + KV: 37.5</title></path>
+<text x="532.6" y="158.5" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">37.5</text>
+<path class="sft" d="M388.0,188.0 H515.2 Q519.2,188.0 519.2,192.0 V200.0 Q519.2,204.0 515.2,204.0 H388.0 Z"><title>NVFP4 MLP, FP8 KV: 35.0</title></path>
+<text x="523.2" y="200.5" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">35.0</text>
+<path class="sft" d="M388.0,230.0 H496.1 Q500.1,230.0 500.1,234.0 V242.0 Q500.1,246.0 496.1,246.0 H388.0 Z"><title>NVFP4 MLP only: 29.9</title></path>
+<text x="504.1" y="242.5" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">29.9</text>
+<text x="566.0" y="86.0" class="t1" font-size="12" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Memory peak, GiB</text>
+<line class="grid" x1="566.0" y1="98" x2="566.0" y2="258"/>
+<text x="566.0" y="274.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">0</text>
+<line class="grid" x1="641.0" y1="98" x2="641.0" y2="258"/>
+<text x="641.0" y="274.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">40</text>
+<line class="grid" x1="716.0" y1="98" x2="716.0" y2="258"/>
+<text x="716.0" y="274.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">80</text>
+<path class="sft" d="M566.0,104.0 H697.0 Q701.0,104.0 701.0,108.0 V116.0 Q701.0,120.0 697.0,120.0 H566.0 Z"><title>bf16: 72.0</title></path>
+<text x="705.0" y="116.5" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">72.0</text>
+<path class="sft" d="M566.0,146.0 H619.6 Q623.6,146.0 623.6,150.0 V158.0 Q623.6,162.0 619.6,162.0 H566.0 Z"><title>NVFP4 MLP, FP8 attn + KV: 30.7</title></path>
+<text x="627.6" y="158.5" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">30.7</text>
+<path class="sft" d="M566.0,188.0 H628.0 Q632.0,188.0 632.0,192.0 V200.0 Q632.0,204.0 628.0,204.0 H566.0 Z"><title>NVFP4 MLP, FP8 KV: 35.2</title></path>
+<text x="636.0" y="200.5" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">35.2</text>
+<path class="sft" d="M566.0,230.0 H673.0 Q677.0,230.0 677.0,234.0 V242.0 Q677.0,246.0 673.0,246.0 H566.0 Z"><title>NVFP4 MLP only: 59.2</title></path>
+<text x="681.0" y="242.5" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">59.2</text>
+<text x="196.0" y="116.0" class="t1" font-size="12" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">bf16</text>
+<text x="196.0" y="130.0" class="t3" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">17 GiB of weights</text>
+<text x="196.0" y="158.0" class="t1" font-size="12" font-weight="600" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">NVFP4 MLP, FP8 attn + KV</text>
+<text x="196.0" y="172.0" class="t3" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">the shipped recipe, 6.4 GiB</text>
+<text x="196.0" y="200.0" class="t1" font-size="12" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">NVFP4 MLP, FP8 KV</text>
+<text x="196.0" y="214.0" class="t3" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">attention bf16</text>
+<text x="196.0" y="242.0" class="t1" font-size="12" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">NVFP4 MLP only</text>
+<text x="196.0" y="256.0" class="t3" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">attention bf16, KV f32</text>
+<text x="24.0" y="298.0" class="t3" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Dev split, verifier at eea3403a; tokens/s is completion tokens over the run's wall time; memory is the whole machine's (unified).</text>
+</svg>

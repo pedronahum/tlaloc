@@ -111,7 +111,14 @@ nav:
       - training-step-on-device: examples/training-step-on-device.md
       - fine-tune: examples/fine-tune.md
       - lora-finetune: examples/lora-finetune.md
-      - brooklyn-eats: examples/brooklyn-eats.md
+      - brooklyn-eats:
+        - Overview: examples/brooklyn-eats.md
+        - Running it: examples/brooklyn-eats/running.md
+        - Data and tools: examples/brooklyn-eats/data-and-tools.md
+        - Questions and the verifier: examples/brooklyn-eats/tasks-and-verifier.md
+        - Models, serving and training: examples/brooklyn-eats/models-and-training.md
+        - Results: examples/brooklyn-eats/results.md
+        - Reproducibility: examples/brooklyn-eats/reproducibility.md
     - Serve:
       - gpu-inference: examples/gpu-inference.md
       - java-inference: examples/java-inference.md

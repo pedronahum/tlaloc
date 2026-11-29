@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 332" width="760" height="332" role="img" aria-labelledby="t d">
+<title id="t">Training recipes compared</title>
+<desc id="d">Supervised fine-tuning (SFT): 334, 335; SFT + rejection sampling: 323; Distillation, weight 0.8: 322; Distillation, answer only: 321; Distillation, weight 0.5: 317; teacher 318; base 259.</desc>
+<style>
+  .surface { fill: #fcfcfb; }
+  .t1 { fill: #0b0b0b; } .t2 { fill: #52514e; } .t3 { fill: #6f6e69; }
+  .grid { stroke: #e4e3df; stroke-width: 1; } .axis { stroke: #c9c8c2; stroke-width: 1; }
+  .sft { fill: #2a78d6; } .teacher { fill: #eb6834; } .base { fill: #1baf7a; }
+  .sft-s { stroke: #2a78d6; } .teacher-s { stroke: #eb6834; } .base-s { stroke: #1baf7a; }
+  .box { fill: #f3f2ee; stroke: #d6d5cf; } .arrow { stroke: #8d8c86; fill: none; }
+  .arrowhead { fill: #8d8c86; } .band { fill: #2a78d6; fill-opacity: 0.10; }
+  .ring { stroke: #fcfcfb; stroke-width: 2; }
+  @media (prefers-color-scheme: dark) {
+    .surface { fill: #1a1a19; }
+    .t1 { fill: #f0efec; } .t2 { fill: #c3c2b7; } .t3 { fill: #a3a29a; }
+    .grid { stroke: #2e2e2c; } .axis { stroke: #4a4a47; }
+    .sft { fill: #3987e5; } .teacher { fill: #d95926; } .base { fill: #199e70; }
+    .sft-s { stroke: #3987e5; } .teacher-s { stroke: #d95926; } .base-s { stroke: #199e70; }
+    .box { fill: #242423; stroke: #3a3a38; } .arrow { stroke: #8a8984; } .arrowhead { fill: #8a8984; }
+    .band { fill: #3987e5; fill-opacity: 0.16; } .ring { stroke: #1a1a19; }
+  }
+</style>
+<rect class="surface" x="0" y="0" width="760" height="332" rx="8"/>
+<text x="24.0" y="34.0" class="t1" font-size="16" font-weight="600" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Plain fine-tuning on verified trajectories was the best recipe</text>
+<text x="24.0" y="56.0" class="t2" font-size="13" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Dev questions passed (of 382); each dot is one evaluation run</text>
+<line class="grid" x1="300.0" y1="84" x2="300.0" y2="278"/>
+<text x="300.0" y="294.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">300</text>
+<line class="grid" x1="405.0" y1="84" x2="405.0" y2="278"/>
+<text x="405.0" y="294.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">310</text>
+<line class="grid" x1="510.0" y1="84" x2="510.0" y2="278"/>
+<text x="510.0" y="294.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">320</text>
+<line class="grid" x1="615.0" y1="84" x2="615.0" y2="278"/>
+<text x="615.0" y="294.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">330</text>
+<line class="grid" x1="720.0" y1="84" x2="720.0" y2="278"/>
+<text x="720.0" y="294.0" class="t3" font-size="11" font-weight="400" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">340</text>
+<line class="teacher-s" x1="489.0" y1="84" x2="489.0" y2="278" stroke-width="2"/>
+<text x="494.0" y="80.0" class="t2" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Ripple-65B teacher: 318</text>
+<text x="286.0" y="101.0" class="t1" font-size="13" font-weight="600" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Supervised fine-tuning (SFT)</text>
+<text x="286.0" y="116.0" class="t3" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">217 verified teacher trajectories</text>
+<line class="grid" x1="300" y1="96" x2="720" y2="96"/>
+<circle class="sft ring" cx="657.0" cy="96" r="6"><title>Supervised fine-tuning (SFT): 334</title></circle>
+<circle class="sft ring" cx="667.5" cy="96" r="6"><title>Supervised fine-tuning (SFT): 335</title></circle>
+<text x="678.5" y="100.0" class="t2" font-size="12" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">334 / 335</text>
+<text x="286.0" y="141.0" class="t1" font-size="13" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">SFT + rejection sampling</text>
+<text x="286.0" y="156.0" class="t3" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">a round on the student's own passes</text>
+<line class="grid" x1="300" y1="136" x2="720" y2="136"/>
+<circle class="sft ring" cx="541.5" cy="136" r="6"><title>SFT + rejection sampling: 323</title></circle>
+<text x="552.5" y="140.0" class="t2" font-size="12" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">323</text>
+<text x="286.0" y="181.0" class="t1" font-size="13" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Distillation, weight 0.8</text>
+<text x="286.0" y="196.0" class="t3" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">teacher's top-16 next-token distribution</text>
+<line class="grid" x1="300" y1="176" x2="720" y2="176"/>
+<circle class="sft ring" cx="531.0" cy="176" r="6"><title>Distillation, weight 0.8: 322</title></circle>
+<text x="542.0" y="180.0" class="t2" font-size="12" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">322</text>
+<text x="286.0" y="221.0" class="t1" font-size="13" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Distillation, answer only</text>
+<text x="286.0" y="236.0" class="t3" font-size="11" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">teacher's candidates on answer text</text>
+<line class="grid" x1="300" y1="216" x2="720" y2="216"/>
+<circle class="sft ring" cx="520.5" cy="216" r="6"><title>Distillation, answer only: 321</title></circle>
+<text x="531.5" y="220.0" class="t2" font-size="12" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">321</text>
+<text x="286.0" y="261.0" class="t1" font-size="13" font-weight="400" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Distillation, weight 0.5</text>
+<line class="grid" x1="300" y1="256" x2="720" y2="256"/>
+<circle class="sft ring" cx="478.5" cy="256" r="6"><title>Distillation, weight 0.5: 317</title></circle>
+<text x="489.5" y="260.0" class="t2" font-size="12" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">317</text>
+<text x="24.0" y="318.0" class="t3" font-size="11" font-weight="400" text-anchor="start" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">The base TwIL-8B passes 259. Two runs of one model differ by up to 4 tasks.</text>
+</svg>

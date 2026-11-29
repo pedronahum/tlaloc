@@ -144,7 +144,7 @@ fun referenceMutants(t: Task, taken: (LocalDate) -> Boolean = { false }): List<P
         out += "grade" to r.replaceRange(g.range, other)
     }
     // A later date that the snapshot does not hold for the task's restaurants (a real date of theirs
-    // attached to another event is a limit of the verifier, see the README).
+    // attached to another event is a limit of the verifier, see docs/tasks-and-verifier.md).
     dateMentions(r).firstOrNull()?.let { d ->
         d.date()?.let { orig ->
             (1L..60L).map { orig.plusDays(it) }.firstOrNull { !taken(it) }?.let { out += "date" to r.replaceRange(d.start, d.end, longDate(it)) }
