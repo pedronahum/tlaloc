@@ -1,9 +1,8 @@
 # KPTX v3.4 — Glow-style native runtime: go/no-go
 
 **Decision: NO-GO today; conditional GO gated on kernel coverage.**
-(§0.4.348 closes the KPTX arc with this analysis; the gate below is
-measurable, not aspirational. Recommendation recorded for Pedro's
-ratification — reopening is one sentence in a future session.)
+Ratified by Pedro on 2026-11-29. The gate below is measurable; reopening
+the decision takes evidence that it is met.
 
 ## The question
 

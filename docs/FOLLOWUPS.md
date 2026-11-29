@@ -14,13 +14,10 @@ history is. The detailed logs of the work that produced them are in
 - **Release and CI rows still unconfirmed** in [ALPHA_PLAN.md](plans/ALPHA_PLAN.md): the
   tag-triggered release workflow (R8) ran from the `v0.1.0-alpha06` tag with the version already on
   Central, so its upload step (with the secrets) has not run on GitHub; the aarch64,
-  JDK 21 and next-Kotlin CI lanes; Symja's license (the artifact's POM says LGPL-3.0, the
-  upstream repository GPL-3.0).
+  JDK 21 and next-Kotlin CI lanes.
 - **Plugin and library versions.** Without the Gradle plugin nothing checks that the
   compiler plugin and the libraries are the same version ([COMPATIBILITY.md](COMPATIBILITY.md)).
-- **KPTX native runtime:** the NO-GO in
-  [KPTX_NATIVE_RUNTIME_DECISION.md](design/KPTX_NATIVE_RUNTIME_DECISION.md) awaits sign-off.
-- **TPU:** F64 and the serving path have not run on a TPU; a Cloud TPU VM is needed.
+- **TPU:** F64 and the serving path have not run on a TPU; a Cloud TPU VM is needed (Pedro, later).
 - **XLA:GPU overrides outside `PjrtSession`.** A CUDA `PjrtSession` compiles without v2 GEMM
   fusions, and without Triton GEMMs when a program has an FP8 dot (section 16). The Python
   serving runtime and the Triton backend compile serving artifacts with their own options and
