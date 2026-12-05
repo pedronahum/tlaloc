@@ -4,6 +4,8 @@ A tool-using agent for Brooklyn restaurants, post-trained and served on one DGX 
 121.7 GiB of unified memory), every stage in Kotlin on Tlaloc. TwIL-8B, fine-tuned with LoRA on
 217 verified trajectories of Ripple-65B, passes more held-out tasks than Ripple does. Served with
 NVFP4 MLP weights its episodes take 31% less time, for 2.4 points on dev and 1.1 on test.
+The student is published on Hugging Face: the [merged bf16 checkpoint](https://huggingface.co/pedronahum/brooklyn-eats-twil-8b-sft)
+and the [LoRA adapter](https://huggingface.co/pedronahum/brooklyn-eats-twil-8b-sft-lora).
 
 | Model | Dev (382 tasks) | Test (375 tasks) |
 |---|---|---|

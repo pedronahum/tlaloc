@@ -226,7 +226,10 @@ checkpoint to `train/merged` with `brooklyn-merge.json` (base, adapter path and 
 stamp and the evaluation key include the merge record, so a new merge exports again and makes
 earlier results stale. `run.sh eval` writes `build/data/baseline/twil-sft-bf16/<split>-r<run>.*`
 (`BROOKLYN_EVAL_SPLITS`, default `dev test`; `BROOKLYN_EVAL_RUNS`, default `1 2`, the second run
-for the run-to-run spread).
+for the run-to-run spread). The merged student and its adapter are published on Hugging Face
+([merged bf16](https://huggingface.co/pedronahum/brooklyn-eats-twil-8b-sft),
+[LoRA adapter](https://huggingface.co/pedronahum/brooklyn-eats-twil-8b-sft-lora));
+[the release page](hf-release.md) records what was verified.
 
 ## Serve and chat
 

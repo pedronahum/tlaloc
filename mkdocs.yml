@@ -119,6 +119,7 @@ nav:
         - Models, serving and training: examples/brooklyn-eats/models-and-training.md
         - Results: examples/brooklyn-eats/results.md
         - Reproducibility: examples/brooklyn-eats/reproducibility.md
+        - Hugging Face release: examples/brooklyn-eats/hf-release.md
     - Serve:
       - gpu-inference: examples/gpu-inference.md
       - java-inference: examples/java-inference.md

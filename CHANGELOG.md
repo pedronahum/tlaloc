@@ -36,6 +36,15 @@ and in [`DIFFKTX_SPEC.md`](DIFFKTX_SPEC.md).
   dropped on request when the parameters are not donated.
 - **`Tracer.kvCacheWrite`** (KV_CACHE_WRITE from a trace); `captureMulti` takes F8E4M3FN leaves and
   `Tracer.cast` widens them to f32 or bf16.
+- **Brooklyn Eats on Hugging Face**: the fine-tuned TwIL-8B student published as
+  [`pedronahum/brooklyn-eats-twil-8b-sft`](https://huggingface.co/pedronahum/brooklyn-eats-twil-8b-sft)
+  (the merged bf16 checkpoint) and
+  [`pedronahum/brooklyn-eats-twil-8b-sft-lora`](https://huggingface.co/pedronahum/brooklyn-eats-twil-8b-sft-lora)
+  (the PEFT adapter), under the inherited webAI Non-Commercial 1.0 licence. Verified before
+  publishing: the merged checkpoint loads and generates in transformers, the adapter's greedy
+  math probe is token-identical to the merged model's, and every uploaded file matches the
+  staged bytes. The model cards are kept in `examples/brooklyn-eats/hf/`, linked from the
+  example, the case study and a new release page.
 
 ### Changed
 

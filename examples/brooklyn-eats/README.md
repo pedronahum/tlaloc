@@ -18,6 +18,9 @@ Triton, LoRA training, evaluation and chat. It runs on one NVIDIA DGX Spark, and
   distributions and a rejection-sampling round both scored lower.
 - **NVFP4 serving is 42% faster and needs 6.4 GiB of weights instead of 17 GiB.** It costs 2.4
   points on dev and 1.1 on test; on dev the loss comes with the 4-bit MLP weights.
+- **Published on Hugging Face.** The [merged bf16 checkpoint](https://huggingface.co/pedronahum/brooklyn-eats-twil-8b-sft)
+  and the [LoRA adapter](https://huggingface.co/pedronahum/brooklyn-eats-twil-8b-sft-lora) are public;
+  [the release page](docs/hf-release.md) records what was verified.
 
 ## How it works
 
