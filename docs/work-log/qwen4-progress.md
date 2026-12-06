@@ -168,10 +168,27 @@ TensorFold ~2×. The gaps, named:
 
 v2 export running: prefillChunk 128, fp8 head and draft head, the rest as v1.
 
+## 2026-12-06 — v2: the cheap fixes land
+
+v2 (prefillChunk 128, fp8 head and draft head, the rest as v1), same bench:
+
+| | v1 | v2 | TensorFold MTP / DFlash2 |
+|---|---|---|---|
+| TTFT (28–30 tokens) | 1,353–1,384 ms | **431–509 ms** | 83 / 93 ms |
+| decode ×1 prose | 28.7 tok/s | **42.1 tok/s** (44.0 / 42.5 / 40.4 / 41.4) | 70.9 / 79.4 |
+
+Step time ~51 ms (was 93.1). Both remaining gaps point at one root cause: the
+fp8 path's per-expert MoE matmuls. The Flash-Next arc's precedent — the same
+family, a bigger model, 24.5 ms steps and ~92 tok/s prose ×1 on the fused
+NVFP4 kernels — says the NVFP4 branch (perf plan part 5B) is the move. The
+RadixArk NVFP4 build (ModelOpt format) is downloading; the v3 recipe carries
+the Flash-Next lessons (bf16 GDN state, attention as stored, a 32/128 chunk
+ladder — a 128-row prefill touches nearly every expert, 3 drafts for prose,
+full draft vocab, W4A4 prefill experts, sampling).
+
 ## Next
 
-- v2 serve + bench (TTFT and the head's effect on the step).
-- Profile the decode step; work the kernel gaps in measured order (perf plan
-  part 5). The DFlash2 config-schema extension (part 3) beside it.
-- The sampled comparison (temp 0.7, top_k 20) needs `-Psampling=true`.
-- Cleanup after v2 verifies: the v1 and reduced artifacts (~93 GB, regenerable).
+- v3: the NVFP4 serve + bench; quality gate (GSM8K/MATH subsets) beside it.
+- The DFlash2 config-schema extension (part 3) — worth ~2× in tokens/step.
+- A fused fp8 MoE kernel (part 5A) for the apples-to-apples FP8 parity.
+- The sampled comparison (temp 0.7, top_k 20) on the sampling export.
