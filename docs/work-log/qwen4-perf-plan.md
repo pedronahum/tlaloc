@@ -75,10 +75,20 @@ killer kills bystanders; cgroup caps do not constrain CUDA).
    endpoint; measure decode ×1 (prose, code), TTFT, prefill 4K/32K, memory.
    Compare against the MTP column (70.9 tok/s ×1). Tune cohort wait and
    prefill chunk with the November method.
-3. **The DFlash2 drafter.** Download `RadixArk/Qwen4-35B-A3B-Dflash2`
-   (~0.75 GiB), read it with the DFlash2 reader (verify the dflash_config keys
-   against Ripple's), serve with it, measure against 79.4 tok/s ×1 and the
-   concurrency ladder. Acceptance rate per prompt class recorded.
+3. **The DFlash2 drafter.** Downloaded 2026-12-06 (81 bf16 tensors, ~0.75 GiB).
+   Its tensor names are exactly the ones the DFlash2 reader already reads for
+   Ripple (`candidate_selector.*`, `attention_conv.*`, `mlp_conv.*`, the 5-tap
+   `fc` [2048, 10240]); **only the config schema differs**: a minimal spelling
+   with no root shape keys (heads, vocab, rope_theta, layer_types, …) and eight
+   `dflash_config` keys the strict parser refuses (`attention_mode: gqa`,
+   `mask_token`, `num_target_layers: null`, `output_multiplier: 1.0`,
+   `final_logit_softcapping: null`, `projector_type: null`,
+   `attention_sink_bias: false`, `attention_value_scale: null`). The work:
+   extend `DFlash2Config.parse` to take the shapes from the target where the
+   draft omits them, accept the inert-at-default keys with their values checked
+   (refuse a non-default by name, as everywhere), and cross-check `mask_token`
+   against `mask_token_id`. Then serve with it and measure against 79.4 tok/s ×1
+   and the concurrency ladder; acceptance rate per prompt class recorded.
 4. **The concurrency ladder.** ×2/×4/×8/×16 prose and code, aggregate and
    per-stream, TTFT; KV pool sized for the streams (FP8 KV, 256-token pages);
    cohort wait per the measured recommendations. Targets: 107.8 / 155.1 /
