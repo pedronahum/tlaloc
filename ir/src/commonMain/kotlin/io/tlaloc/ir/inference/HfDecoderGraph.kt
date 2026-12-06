@@ -1559,14 +1559,13 @@ object HfDecoderGraph {
                         poolOuts += vc
                         att
                     }
+                    // A DFlash tap of a gated-residual layer: SGLang captures at the layer's
+                    // attention-stage input (attn_boundary.prepare, capture_gathered) — the
+                    // GR Read's mixed hidden entering the layer, not the widened streams.
+                    if (dflash != null && l in dflash.targetLayers) draftTaps += x
                     val s1 = inject(s0, flat, lw(DecoderLayerPart.ATTN_HC_INJECT), mixed)
                     val (x2, flat2) = gatedMix(s1, lw(DecoderLayerPart.MLP_HC_NORM), lw(DecoderLayerPart.MLP_HC_DOWN), lw(DecoderLayerPart.MLP_HC_UP))
                     streams = inject(s1, flat2, lw(DecoderLayerPart.MLP_HC_INJECT), mlpOut(x2, l, layerSpec))
-                    // A DFlash tap of a gated-residual layer: the streams' mean, the
-                    // single-hidden reduction of the widened state (verified by acceptance).
-                    if (dflash != null && l in dflash.targetLayers) {
-                        draftTaps += op(OpKind.MEAN, listOf(streams!!), DxirType(F32, listOf(r, d)), attrs = mapOf("reduction_dims" to listOf(1)))
-                    }
                     continue
                 }
                 if (layerSpec.hyperConnections) {

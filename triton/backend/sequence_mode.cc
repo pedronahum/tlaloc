@@ -1013,8 +1013,14 @@ SequenceModel::ReadManifest(const std::string& text)
   }
   // Per linear layer its conv and recurrent states, with a commit the delta rule's records, and with
   // every state committed the conv's records; the MTP head's hidden states (and their records).
+  // A DFlash2 draft (its layers keep draftKeyCache pools) reads the target's tapped layers and
+  // carries no hidden states of its own.
+  bool dflash = false;
+  for (const SlotSpec& p : pools_) {
+    if (p.name.rfind("draftKeyCache", 0) == 0) { dflash = true; break; }
+  }
   const size_t per_layer = commits_all() ? 4 : commits_ ? 3 : 2;
-  const size_t head_pools = speculative() && state_slots_ > 0 ? (commits_all() ? 2 : 1) : 0;
+  const size_t head_pools = speculative() && !dflash && state_slots_ > 0 ? (commits_all() ? 2 : 1) : 0;
   if (state_pools != per_layer * static_cast<size_t>(state_layers_) + head_pools) {
     return Invalid(
         at + "the entries bind " + std::to_string(state_pools) + " STATE_POOL_IN pools; the linear "
