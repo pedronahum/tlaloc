@@ -106,15 +106,20 @@ def main():
     drafter = load_bf16_safetensors(sys.argv[2])
     fp8_dir = Path(sys.argv[3])
     greedy = json.loads(Path(sys.argv[4]).read_text())
-    meta = json.loads((taps_dir / "meta.json").read_text())
     want = greedy["generatedTokens"]
     n = len(greedy["promptTokens"])
     anchor = want[0]
     k = 7
+    # taps.npz: layer_{i} = the widened output of layer i, [tokens, hc*hidden].
+    z = np.load(taps_dir / "taps.npz")
+    hc = 4
     enter, after = {}, {}
     for l in TARGET_LAYERS:
-        enter[l] = np.fromfile(taps_dir / f"tapEnter{l}.f32", dtype=np.float32).reshape(meta["taps"][f"tapEnter{l}"]).astype(np.float64)
-        after[l] = np.fromfile(taps_dir / f"tapAfter{l}.f32", dtype=np.float32).reshape(meta["taps"][f"tapAfter{l}"]).astype(np.float64)
+        after[l] = z[f"layer_{l}"].reshape(-1, hc, HIDDEN).astype(np.float64)
+        if f"layer_{l-1}" in z:
+            enter[l] = z[f"layer_{l-1}"].reshape(-1, hc, HIDDEN).astype(np.float64)
+        else:
+            enter[l] = after[l]  # predecessor not captured; entering reductions approximate
     table = load_indexed(fp8_dir, "model.language_model.embed_tokens.weight")
     head = load_indexed(fp8_dir, "lm_head.weight")
 

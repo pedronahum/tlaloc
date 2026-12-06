@@ -51,13 +51,18 @@ def main():
         os.symlink(f, patched / f.name)
     cfg = json.loads((ckpt / "config.json").read_text())
     cfg["quantization_config"]["quant_method"] = "compressed-tensors"
+    # Shrink the PLE n-gram table so the model fits without the 41 GB table: the gated-residual
+    # stream STRUCTURE at the tap layers (19+) is what identifies the reduction, and the PLE term
+    # (layer 1) is diluted by then. The table weights random-init at the small size.
+    cfg["text_config"]["ngram_vocab_size_base"] = 50
+    cfg["text_config"]["make_ngram_vocab_size_divisible_by"] = 8
     (patched / "config.json").write_text(json.dumps(cfg))
     ckpt = patched
     from transformers import AutoModelForCausalLM, AutoTokenizer
     print(f"loading (MemAvailable {mem_gib():.1f} GiB)", flush=True)
     model = AutoModelForCausalLM.from_pretrained(
         ckpt, dtype=torch.bfloat16, attn_implementation="eager",
-        device_map="cuda:0", low_cpu_mem_usage=True)
+        device_map="cuda:0", low_cpu_mem_usage=True, ignore_mismatched_sizes=True)
     model.eval()
     print(f"loaded (MemAvailable {mem_gib():.1f} GiB)", flush=True)
     tok = AutoTokenizer.from_pretrained(ckpt / "tokenizer-compat")
