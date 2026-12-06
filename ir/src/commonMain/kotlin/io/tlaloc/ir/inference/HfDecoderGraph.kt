@@ -728,6 +728,9 @@ object HfDecoderGraph {
 
             /** HF `rotate_half` over the rotary channels: `cat(-x[..., d/2:], x[..., :d/2])`. */
             fun rotateHalf(x: DxirNode, heads: Int): DxirNode {
+                // The rotated part's own width — a draft's differs from the target's.
+                val rd = x.type.dims[2]
+                val half = rd / 2
                 val r = x.type.dims[0]
                 val t3 = DxirType(F32, listOf(r, heads, rd))
                 val tHalf = DxirType(F32, listOf(r, heads, half))
@@ -1193,11 +1196,14 @@ object HfDecoderGraph {
                 hdO: Int? = null,
                 qOutO: Int? = null,
                 kvOutO: Int? = null,
+                rdO: Int? = null,
             ): Triple<DxirNode, DxirNode, DxirNode> {
-                // A DFlash2 draft's own head dim and projection widths, when they differ.
+                // A DFlash2 draft's own head dim, projection widths and rotary width, when they differ.
                 val hd = hdO ?: hd
                 val qOut = qOutO ?: qOut
                 val kvOut = kvOutO ?: kvOut
+                val rd = rdO ?: rd
+                val attScale = config.attentionScale?.toFloat() ?: (1.0f / sqrt(hd.toFloat()))
                 val r = hn.type.dims[0]
                 val tQ3 = DxirType(F32, listOf(r, config.numHeads, hd))
                 val tKv3 = DxirType(F32, listOf(r, config.numKvHeads, hd))
@@ -1246,14 +1252,14 @@ object HfDecoderGraph {
                 }
                 if (config.queryScale != 1.0) q3 = times(q3, config.queryScale)
 
-                val qRot = if (layerSpec.rope) rope(q3, config.numHeads, rq!!) else q3
-                val kRot = if (layerSpec.rope) rope(k3, config.numKvHeads, rk!!) else k3
+                val qRot = if (layerSpec.rope) rope(q3, config.numHeads, rq!!, rd) else q3
+                val kRot = if (layerSpec.rope) rope(k3, config.numKvHeads, rk!!, rd) else k3
 
                 val kc = op(OpKind.KV_CACHE_WRITE, listOf(keyIn, kRot, slots), keyIn.type)
                 val vc = op(OpKind.KV_CACHE_WRITE, listOf(valIn, v3, slots), valIn.type)
 
                 val attAttrs = buildMap<String, Any> {
-                    put("scale", scale.toDouble())
+                    put("scale", attScale.toDouble())
                     if (layerSpec.attention == AttentionKind.SLIDING) {
                         put(io.tlaloc.ir.PagedAttentionAttrs.SLIDING_WINDOW, layerSpec.slidingWindow!!)
                     }
@@ -1556,6 +1562,11 @@ object HfDecoderGraph {
                     val s1 = inject(s0, flat, lw(DecoderLayerPart.ATTN_HC_INJECT), mixed)
                     val (x2, flat2) = gatedMix(s1, lw(DecoderLayerPart.MLP_HC_NORM), lw(DecoderLayerPart.MLP_HC_DOWN), lw(DecoderLayerPart.MLP_HC_UP))
                     streams = inject(s1, flat2, lw(DecoderLayerPart.MLP_HC_INJECT), mlpOut(x2, l, layerSpec))
+                    // A DFlash tap of a gated-residual layer: the streams' mean, the
+                    // single-hidden reduction of the widened state (verified by acceptance).
+                    if (dflash != null && l in dflash.targetLayers) {
+                        draftTaps += op(OpKind.MEAN, listOf(streams!!), DxirType(F32, listOf(r, d)), attrs = mapOf("reduction_dims" to listOf(1)))
+                    }
                     continue
                 }
                 if (layerSpec.hyperConnections) {
@@ -1592,6 +1603,7 @@ object HfDecoderGraph {
                     net.records?.let { extraOut["recurrentRecords$l"] = it }
                     net.convRecords?.let { extraOut["convRecords$l"] = it }
                     h = mlp(op(OpKind.ADD, listOf(h, net.out), h.type), l, layerSpec)
+                    if (dflash != null && l in dflash.targetLayers) draftTaps += h
                     continue
                 }
 
@@ -1920,7 +1932,7 @@ object HfDecoderGraph {
                         val (att, kc, vc) = attention(
                             l, ls, null, convolve(x, attBase, attDelta, 0), draftPools[2 * i], draftPools[2 * i + 1],
                             m.draftWindowClass(i)?.let { windowSlotsQ[it - firstDraftClass] } ?: slotsQ, draftTables(i), lensQ, rq, rk,
-                            draftRing(i) != null, hdO = dhd, qOutO = dqOut, kvOutO = dkvOut,
+                            draftRing(i) != null, hdO = dhd, qOutO = dqOut, kvOutO = dkvOut, rdO = drd,
                         )
                         draftPools[2 * i] = kc
                         draftPools[2 * i + 1] = vc

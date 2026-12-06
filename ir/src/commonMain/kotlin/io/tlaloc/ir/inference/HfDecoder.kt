@@ -2735,18 +2735,14 @@ data class DFlash2Config(
             )) {
                 if (int(root, key) != want) refuse("$key = ${int(root, key)}, the target's is $want")
             }
-            // A dense target's draft shares its intermediate and head dim (Ripple); a MoE
-            // target's draft carries its own (Qwen4: 6144, head_dim hidden/heads = 128).
+            // The draft's own head dim and MLP intermediate (Ripple happens to share the
+            // target's; Qwen4's are 128 and 6144 against 256 and 512). A MoE target's draft
+            // head_dim is hidden/heads, SGLang's own derivation.
             val draftHeadDim = int(root, "head_dim")
-            if (target.moe == null) {
-                for ((key, want) in listOf("intermediate_size" to target.intermediateSize, "head_dim" to target.headDim)) {
-                    if (int(root, key) != want) refuse("$key = ${int(root, key)}, the target's is $want")
-                }
-            } else {
-                if (int(root, "intermediate_size") < 1) refuse("intermediate_size = ${int(root, "intermediate_size")}")
-                if (draftHeadDim != target.hiddenSize / target.numHeads) {
-                    refuse("head_dim = $draftHeadDim, hidden_size / num_attention_heads is ${target.hiddenSize / target.numHeads}")
-                }
+            if (draftHeadDim < 2 || draftHeadDim % 2 != 0) refuse("head_dim = $draftHeadDim is not a positive even number")
+            if (int(root, "intermediate_size") < 1) refuse("intermediate_size = ${int(root, "intermediate_size")}")
+            if (target.moe != null && draftHeadDim != target.hiddenSize / target.numHeads) {
+                refuse("head_dim = $draftHeadDim, hidden_size / num_attention_heads is ${target.hiddenSize / target.numHeads}")
             }
             // The draft's rotary width: its own partial_rotary_factor when stated (Qwen4: 1.0),
             // else the target's rotaryDim (the spelling the Ripple draft was read with).

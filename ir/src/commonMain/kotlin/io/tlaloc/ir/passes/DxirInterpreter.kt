@@ -1299,6 +1299,15 @@ object DxirInterpreter {
                         rem %= outStrides[k]
                         src += (starts[k] + coord * strides[k]) * inStrides[k]
                     }
+                    if (src !in a.indices) {
+                        val input = op.operands[0]
+                        val producer = if (input is DxirOp) "op ${input.op}" else input::class.simpleName
+                        throw IndexOutOfBoundsException(
+                            "SLICE src $src out of ${a.size}: inDims $inDims, starts $starts, " +
+                                "limits ${op.attrs["limit_indices"]}, strides $strides, outDims $outDims; " +
+                                "input declared ${input.type.dims}, produced by $producer",
+                        )
+                    }
                     a[src]
                 }
             }

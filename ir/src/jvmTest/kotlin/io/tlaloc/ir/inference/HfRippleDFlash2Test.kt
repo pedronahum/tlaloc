@@ -41,6 +41,8 @@ class HfRippleDFlash2Test {
     private val targetDir: Path = Files.createTempDirectory("tiny-ripple")
     private val draftDir: Path = Files.createTempDirectory("tiny-ripple-draft")
     private val causalDraftDir: Path = Files.createTempDirectory("tiny-ripple-draft-causal").also { writeDraft(it, causal = true) }
+    private val ownDimsDraftDir: Path = Files.createTempDirectory("tiny-ripple-draft-owndims")
+    private val ownDimsWeights = writeDraft(ownDimsDraftDir, causal = true, headDim = HD / 2, inter = INTER * 2)
     private val targetWeights = HfRippleParityTest.writeTinyRipple(targetDir)
     private val draftWeights = writeDraft(draftDir).also {
         // TLALOC_KEEP_TINY_RIPPLE=<dir>: write the tiny_ripple and tiny_ripple_dflash2 fixtures there.
@@ -55,6 +57,7 @@ class HfRippleDFlash2Test {
         targetDir.toFile().deleteRecursively()
         draftDir.toFile().deleteRecursively()
         causalDraftDir.toFile().deleteRecursively()
+        ownDimsDraftDir.toFile().deleteRecursively()
     }
 
     private fun ints(v: FloatArray) = v.map { it.toInt() }
@@ -200,12 +203,26 @@ class HfRippleDFlash2Test {
      * each query row attends up to its own position, not the block's end.
      */
     @Test
-    fun causalDraftsMatchTheReference() {
-        val (config, staged) = HfCheckpoint.open(targetDir, draftDir = causalDraftDir).use { ckpt ->
+    fun causalDraftsMatchTheReference() = draftParity(causalDraftDir, draftWeights, causal = true)
+
+    /**
+     * A draft at its own head dim and MLP intermediate (the Qwen4 drafter's
+     * 128/6144 against a 256/512 target), its rotary width its head_dim times
+     * its partial_rotary_factor: the pools, projections, norms and rope tables
+     * are the draft's, and the drafts are the reference's at those dims.
+     */
+    @Test
+    fun aDraftOfItsOwnHeadDimMatchesTheReference() =
+        draftParity(ownDimsDraftDir, ownDimsWeights, causal = true, hd = HD / 2, inter = INTER * 2)
+
+    private fun draftParity(dir: Path, weights: Map<String, FloatArray>, causal: Boolean, hd: Int = HD, inter: Int = INTER) {
+        val (config, staged) = HfCheckpoint.open(targetDir, draftDir = dir).use { ckpt ->
             val c = ckpt.config.copy(weightDType = F32, mtpDraftTokens = K)
             c to HfStagedWeights.stage(ckpt, c)
         }
-        assertTrue(config.dflash!!.causal)
+        assertEquals(causal, config.dflash!!.causal)
+        assertEquals(hd, config.dflash!!.headDim)
+        assertEquals(inter, config.dflash!!.intermediateSize)
         val bs = 4
         val context = 36
         val model = config.toDecodeModelShape(numBlocks = 1 + context / bs, blockSize = bs)
@@ -218,7 +235,7 @@ class HfRippleDFlash2Test {
         val poolTypes = verifySpec.inputs.filter { it.role == DecodeSlotRole.KV_POOL_IN }.map { it.type }
         val tables = FloatArray(context / bs) { (1 + it).toFloat() }
         val target = HfRippleParityTest.Reference(targetWeights)
-        val draft = DraftReference(draftWeights, targetWeights, causal = true)
+        val draft = DraftReference(weights, targetWeights, causal = causal, hd = hd, inter = inter)
         var pools: List<FloatArray> = poolTypes.map { FloatArray(it.dims.fold(1) { a, b -> a * b }) }
         val pad = chunk - PROMPT.size
         val first = DxirInterpreter.evalFunction(prefill, buildList {
@@ -504,6 +521,8 @@ class HfRippleDFlash2Test {
         private val w: Map<String, FloatArray>,
         private val targetWeights: Map<String, FloatArray>,
         private val causal: Boolean = false,
+        private val hd: Int = HD,
+        private val inter: Int = INTER,
     ) {
         private val target = HfRippleParityTest.Reference(targetWeights)
 
@@ -526,7 +545,7 @@ class HfRippleDFlash2Test {
             }
         }
 
-        private fun heads(v: DoubleArray, count: Int) = List(count) { v.copyOfRange(it * HD, (it + 1) * HD) }
+        private fun heads(v: DoubleArray, count: Int) = List(count) { v.copyOfRange(it * hd, (it + 1) * hd) }
 
         /** One side of a conv over the query rows. */
         private fun convolve(x: List<DoubleArray>, base: FloatArray, delta: List<DoubleArray>, side: Int): List<DoubleArray> =
@@ -564,30 +583,30 @@ class HfRippleDFlash2Test {
                 val dA = x.map { proj(it, p + "attention_conv.kernel_projection.weight", 2 * TAPS * (HIDDEN / GROUP)) }
                 val baseA = w.getValue(p + "attention_conv.base_kernel")
                 val xc = convolve(x, baseA, dA, 0)
-                fun keyOf(v: DoubleArray, pos: Int) = heads(proj(v, p + "self_attn.k_proj.weight", KV * HD), KV)
+                fun keyOf(v: DoubleArray, pos: Int) = heads(proj(v, p + "self_attn.k_proj.weight", KV * hd), KV)
                     .map { rms(it, w.getValue(p + "self_attn.k_norm.weight")) }.map { if (nope) it else rope(it, pos) }
-                fun valueOf(v: DoubleArray) = heads(proj(v, p + "self_attn.v_proj.weight", KV * HD), KV)
+                fun valueOf(v: DoubleArray) = heads(proj(v, p + "self_attn.v_proj.weight", KV * hd), KV)
                 val keys = List(n) { keyOf(fc[it], it) } + List(k + 1) { keyOf(xc[it], positions[it]) }
                 val values = List(n) { valueOf(fc[it]) } + List(k + 1) { valueOf(xc[it]) }
                 val att = List(k + 1) { r ->
                     // Causal: each row attends up to its own position; else the block's end.
                     val end = if (causal) n + r + 1 else n + k + 1
                     val from = maxOf(0, end - window)
-                    val q = heads(proj(xc[r], p + "self_attn.q_proj.weight", HEADS * HD), HEADS)
+                    val q = heads(proj(xc[r], p + "self_attn.q_proj.weight", HEADS * hd), HEADS)
                         .map { rms(it, w.getValue(p + "self_attn.q_norm.weight")) }.map { if (nope) it else rope(it, positions[r]) }
-                    val flat = DoubleArray(HEADS * HD)
+                    val flat = DoubleArray(HEADS * hd)
                     for (head in 0 until HEADS) {
                         val kh = head / (HEADS / KV)
                         val scores = DoubleArray(end - from) { s ->
                             var dot = 0.0
-                            for (i in 0 until HD) dot += q[head][i] * keys[from + s][kh][i]
-                            dot / sqrt(HD.toDouble())
+                            for (i in 0 until hd) dot += q[head][i] * keys[from + s][kh][i]
+                            dot / sqrt(hd.toDouble())
                         }
                         val top = scores.max()
                         val sum = scores.sumOf { exp(it - top) }
                         for (s in scores.indices) {
                             val a = exp(scores[s] - top) / sum
-                            for (i in 0 until HD) flat[head * HD + i] += a * values[from + s][kh][i]
+                            for (i in 0 until hd) flat[head * hd + i] += a * values[from + s][kh][i]
                         }
                     }
                     proj(flat, p + "self_attn.o_proj.weight", HIDDEN)
@@ -597,9 +616,9 @@ class HfRippleDFlash2Test {
                 val dM = y.map { proj(it, p + "mlp_conv.kernel_projection.weight", 2 * TAPS * (HIDDEN / GROUP)) }
                 val baseM = w.getValue(p + "mlp_conv.base_kernel")
                 val out = convolve(y, baseM, dM, 0).map { m ->
-                    val g = proj(m, p + "mlp.gate_proj.weight", INTER)
-                    val u = proj(m, p + "mlp.up_proj.weight", INTER)
-                    proj(DoubleArray(INTER) { g[it] / (1.0 + exp(-g[it])) * u[it] }, p + "mlp.down_proj.weight", HIDDEN)
+                    val g = proj(m, p + "mlp.gate_proj.weight", inter)
+                    val u = proj(m, p + "mlp.up_proj.weight", inter)
+                    proj(DoubleArray(inter) { g[it] / (1.0 + exp(-g[it])) * u[it] }, p + "mlp.down_proj.weight", HIDDEN)
                 }
                 h = convolve(out, baseM, dM, 1).mapIndexed { r, m -> DoubleArray(HIDDEN) { hA[r][it] + m[it] } }
             }
@@ -653,7 +672,7 @@ class HfRippleDFlash2Test {
              "tie_word_embeddings": false, "vocab_size": $VOCAB}
         """.trimIndent()
 
-        fun writeDraft(dir: Path, causal: Boolean = false): Map<String, FloatArray> {
+        fun writeDraft(dir: Path, causal: Boolean = false, headDim: Int = HD, inter: Int = INTER): Map<String, FloatArray> {
             val rng = Random(20261106)
             val groups = HIDDEN / GROUP
             fun linear(o: Int, i: Int) = FloatArray(o * i) { (0.25 * rng.nextGaussian()).toFloat() }
@@ -669,15 +688,15 @@ class HfRippleDFlash2Test {
             put("candidate_selector.successor_codebook", FloatArray(VOCAB * RANK) { rng.nextGaussian().toFloat() }, VOCAB, RANK)
             for (l in 0 until DRAFT_LAYERS) {
                 val p = "layers.$l."
-                put(p + "self_attn.q_proj.weight", linear(HEADS * HD, HIDDEN), HEADS * HD, HIDDEN)
-                put(p + "self_attn.k_proj.weight", linear(KV * HD, HIDDEN), KV * HD, HIDDEN)
-                put(p + "self_attn.v_proj.weight", linear(KV * HD, HIDDEN), KV * HD, HIDDEN)
-                put(p + "self_attn.o_proj.weight", linear(HIDDEN, HEADS * HD), HIDDEN, HEADS * HD)
-                put(p + "self_attn.q_norm.weight", gain(HD), HD)
-                put(p + "self_attn.k_norm.weight", gain(HD), HD)
-                put(p + "mlp.gate_proj.weight", linear(INTER, HIDDEN), INTER, HIDDEN)
-                put(p + "mlp.up_proj.weight", linear(INTER, HIDDEN), INTER, HIDDEN)
-                put(p + "mlp.down_proj.weight", linear(HIDDEN, INTER), HIDDEN, INTER)
+                put(p + "self_attn.q_proj.weight", linear(HEADS * headDim, HIDDEN), HEADS * headDim, HIDDEN)
+                put(p + "self_attn.k_proj.weight", linear(KV * headDim, HIDDEN), KV * headDim, HIDDEN)
+                put(p + "self_attn.v_proj.weight", linear(KV * headDim, HIDDEN), KV * headDim, HIDDEN)
+                put(p + "self_attn.o_proj.weight", linear(HIDDEN, HEADS * headDim), HIDDEN, HEADS * headDim)
+                put(p + "self_attn.q_norm.weight", gain(headDim), headDim)
+                put(p + "self_attn.k_norm.weight", gain(headDim), headDim)
+                put(p + "mlp.gate_proj.weight", linear(inter, HIDDEN), inter, HIDDEN)
+                put(p + "mlp.up_proj.weight", linear(inter, HIDDEN), inter, HIDDEN)
+                put(p + "mlp.down_proj.weight", linear(HIDDEN, inter), HIDDEN, inter)
                 put(p + "input_layernorm.weight", gain(HIDDEN), HIDDEN)
                 put(p + "post_attention_layernorm.weight", gain(HIDDEN), HIDDEN)
                 for (c in listOf("attention_conv", "mlp_conv")) {
@@ -689,7 +708,11 @@ class HfRippleDFlash2Test {
                 dir.resolve("model.safetensors"),
                 w.map { (name, t) -> SafetensorsTensor(name, F32, t.first, HostF32Storage(t.second)) },
             )
-            Files.writeString(dir.resolve("config.json"), DRAFT_CONFIG.replace("\"is_causal\": false", "\"is_causal\": $causal"))
+            var cfg = DRAFT_CONFIG.replace("\"is_causal\": false", "\"is_causal\": $causal")
+                .replace("\"head_dim\": $HD", "\"head_dim\": $headDim")
+                .replace("\"intermediate_size\": $INTER", "\"intermediate_size\": $inter")
+            if (headDim != HD) cfg = cfg.replace("\"is_causal\": $causal", "\"is_causal\": $causal, \"partial_rotary_factor\": 1.0")
+            Files.writeString(dir.resolve("config.json"), cfg)
             return w.mapValues { it.value.second }
         }
     }
