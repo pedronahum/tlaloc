@@ -237,9 +237,33 @@ Recorded as the open DFlash2 item (~107 tok/s lever).
 ran the same kernels at 24.5 ms on a bigger model. Closing that gap (≈2.07 / 26 ms
 ≈ 80 tok/s) beats the 70.9 MTP column and reaches 79.4 without DFlash2.
 
+## 2026-12-06 — the decode step profiled
+
+`profile.sh MODE=nsys` on v3 (decode:32:48:1), per execution median:
+**2063 kernels, 30.14 ms of kernels, device span 31.69 ms** (1.55 ms idle gaps;
+host between executions 6.27 ms). Top kernels (ms, launches):
+
+| kernel | ms | launches |
+|---|---|---|
+| ExpertGemmKernel (NVFP4 MoE) | 7.81 | 86 |
+| Fp4GemmKernel (the heads) | 4.92 | 4 |
+| gemm_fusion_dot_561 | 3.46 | 29 |
+| gemm_fusion_dot_73 | 1.85 | 10 |
+| gemm_fusion_dot_560 | 1.75 | 79 |
+| gemm_fusion_dot_121 | 1.58 | 78 |
+| gemm_fusion_dot_122 | 1.10 | 29 |
+| GatedDeltaKernel | 0.79 | 30 |
+
+The step is GPU-bound (launch 1.4 ms). Two levers named: the **~2000 small XLA
+fusion kernels** (the per-layer projections fragment into many small dots — the
+fusion structure, not the custom kernels, is the gap vs Flash-Next's 24.5 ms),
+and the **full-vocab draft head** (Fp4GemmKernel 4.9 ms ×4). v5 tests the
+documented Flash-Next draft-vocab restriction (65824 = 65536 + 288).
+
 ## Next
 
-- Serve v3 (NVFP4 + MTP), profile the decode step, close the step-time gap.
-- The DFlash2 GR tap-dump experiment when budget allows.
-- Quality gate (GSM8K/MATH) on v3; the sampled (temp 0.7) comparison; the
-  concurrency ladder.
+- v5 (restricted draft vocab) result; then the fusion-structure work (the big
+  lever) and the ExpertGemm efficiency.
+- The DFlash2 GR tap-dump experiment (the ~107 tok/s acceptance lever).
+- Quality gate (GSM8K/MATH); the sampled (temp 0.7) comparison; the concurrency
+  ladder.
