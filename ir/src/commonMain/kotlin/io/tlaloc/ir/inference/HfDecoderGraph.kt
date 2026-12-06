@@ -1511,6 +1511,7 @@ object HfDecoderGraph {
             // ---- decoder layers -----------------------------------------
             val poolOuts = ArrayList<DxirNode>(2 * m.numLayers)
             val draftTaps = ArrayList<DxirNode>()
+            val debugTaps = ArrayList<DxirNode>()
             // Hyper-connected or gated residual streams: the embedding starts every stream.
             val numStreams = config.hyper?.streams ?: gr?.streams
             var streams: DxirNode? = numStreams?.let { n -> bcast(h, listOf(r, n, d), listOf(0, 2)) }
@@ -1525,6 +1526,7 @@ object HfDecoderGraph {
                         extraOut["pleConv$l"] = convOut
                         s0 = op(OpKind.ADD, listOf(s0, term), s0.type)
                     }
+                    if (l in spec.tapLayers) debugTaps += s0
                     val (x, flat) = gatedMix(s0, lw(DecoderLayerPart.ATTN_HC_NORM), lw(DecoderLayerPart.ATTN_HC_DOWN), lw(DecoderLayerPart.ATTN_HC_UP))
                     val mixed = if (layerSpec.mixer == TokenMixer.GATED_DELTA_NET) {
                         val (convIn, stateIn) = pools[l]
@@ -1566,6 +1568,7 @@ object HfDecoderGraph {
                     val s1 = inject(s0, flat, lw(DecoderLayerPart.ATTN_HC_INJECT), mixed)
                     val (x2, flat2) = gatedMix(s1, lw(DecoderLayerPart.MLP_HC_NORM), lw(DecoderLayerPart.MLP_HC_DOWN), lw(DecoderLayerPart.MLP_HC_UP))
                     streams = inject(s1, flat2, lw(DecoderLayerPart.MLP_HC_INJECT), mlpOut(x2, l, layerSpec))
+                    if (l in spec.tapLayers) debugTaps += streams!!
                     continue
                 }
                 if (layerSpec.hyperConnections) {
@@ -2006,7 +2009,7 @@ object HfDecoderGraph {
                         val base4 = listOf(const(0, iT(b, t2)), const(0, iT(b, t2)), const(1, iT(b)), const(-1, iT(n)))
                         if (spec.commitsState) base4 + listOf(const(0, iT(b)), const(0, iT(b, 3))) else base4
                     }
-                    return listOf(nextTokens, accepted, draftsOut) + chain + poolOuts + draftPools
+                    return listOf(nextTokens, accepted, draftsOut) + chain + poolOuts + draftPools + debugTaps
                 }
 
                 val nSlots = m.linearState!!.numSlots

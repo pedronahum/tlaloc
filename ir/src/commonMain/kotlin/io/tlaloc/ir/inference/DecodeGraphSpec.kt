@@ -181,6 +181,12 @@ data class DecodeGraphSpec(
      * distillation teacher hands its student, without moving `T x vocab` logits to the host.
      */
     val scoreTopK: Int? = null,
+    /**
+     * Debug only: layers whose widened gated-residual streams the graph returns as extra
+     * outputs (`tapEnter$l` entering the layer, `tapAfter$l` after it, each `[rows, streams,
+     * hidden]` F32), for settling a DFlash2 draft's tap reduction offline. Empty in serving.
+     */
+    val tapLayers: List<Int> = emptyList(),
 ) {
     init {
         require(scoreTopK == null || (kind == DecodeGraphKind.PREFILL && scoreTopK >= 1 && model.mtpDraftTokens == 0 && packedTokens == null)) {
@@ -521,6 +527,13 @@ data class DecodeGraphSpec(
             add(DecodeSlot("${name}Out", t, if (state) DecodeSlotRole.STATE_POOL_OUT else DecodeSlotRole.KV_POOL_OUT))
         }
         for ((name, t) in mtpPools) add(mtpPoolSlot(name, t, true))
+        if (tapLayers.isNotEmpty()) {
+            val tapType = DxirType(F32, listOf(rows, model.residualStreams, model.hiddenSize))
+            for (l in tapLayers) {
+                add(DecodeSlot("tapEnter$l", tapType, DecodeSlotRole.LOGITS))
+                add(DecodeSlot("tapAfter$l", tapType, DecodeSlotRole.LOGITS))
+            }
+        }
     }
 
     /** An [mtpPools] slot: a draft layer's ring pool is a window pool of its class. */
