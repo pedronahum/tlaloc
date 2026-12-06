@@ -58,11 +58,38 @@ def main():
         (patched / "config.json").write_text(json.dumps(cfg))
         ckpt = patched
     # else: a converted bf16 fused checkpoint (qwen4_convert_bf16.py) loads directly.
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+    cfg["torch_dtype"] = "bfloat16"
+    if "text_config" in cfg:
+        cfg["text_config"]["torch_dtype"] = "bfloat16"
+    (patched / "config.json").write_text(json.dumps(cfg))
+    ckpt = patched
+    from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
+    from safetensors.torch import load_file
     print(f"loading (MemAvailable {mem_gib():.1f} GiB)", flush=True)
-    model = AutoModelForCausalLM.from_pretrained(
-        ckpt, dtype=torch.bfloat16, attn_implementation="eager",
-        device_map="cuda:0", low_cpu_mem_usage=True, ignore_mismatched_sizes=True)
+    # Manual meta-device loading: transformers' from_pretrained holds ~2x memory (CPU staging
+    # + GPU) and OOMs a 67 GB model on the 121 GB pool. Build on meta, assign each shard to the
+    # GPU directly, then materialize the few missing tensors (the shrunk PLE table) in place.
+    hcfg = AutoConfig.from_pretrained(ckpt)
+    with torch.device("meta"):
+        model = AutoModelForCausalLM.from_config(hcfg, attn_implementation="eager")
+    model = model.to(torch.bfloat16)
+    idx = json.loads((ckpt / "model.safetensors.index.json").read_text())["weight_map"]
+    for shard in sorted(set(idx.values())):
+        sd = load_file(str(ckpt / shard))
+        # The CausalLM class names layers model.layers.*; the checkpoint carries language_model.
+        sd = {k.replace("model.language_model.", "model."): v.to("cuda:0", torch.bfloat16) for k, v in sd.items()}
+        model.load_state_dict(sd, strict=False, assign=True)
+        del sd
+    # Materialize remaining meta params/buffers (the shrunk PLE table) on the GPU.
+    model.to_empty(device="cuda:0")
+    with torch.no_grad():
+        for n, p in model.named_parameters():
+            if "ngram_embedding" in n and p.dim() >= 1:
+                p.normal_(0, 0.02)
+    # The PLE n-gram hash bitwise-xors integer index buffers; keep them int64.
+    for n, b in model.named_buffers():
+        if "ple" in n and any(s in n for s in ("multiplier", "offset", "vocab_size", "heads")):
+            b.data = b.data.to(torch.int64)
     model.eval()
     print(f"loaded (MemAvailable {mem_gib():.1f} GiB)", flush=True)
     tok = AutoTokenizer.from_pretrained(ckpt / "tokenizer-compat")
@@ -72,23 +99,18 @@ def main():
     ids = tok(rendered, add_special_tokens=False)["input_ids"]
     x = torch.tensor([ids], device="cuda:0")
 
-    layers = model.model.language_model.layers
-    captured = {}
-    hooks = []
+    base = model.model
+    layers = base.language_model.layers if hasattr(base, "language_model") else base.layers
     tap_ids = [19, 23, 27, 31, 35]
-    for i in tap_ids:
-        def hook(mod, inp, output, i=i):
-            h = output[0] if isinstance(output, tuple) else output
-            captured[i] = h.detach().float().cpu()
-        hooks.append(layers[i].register_forward_hook(hook))
+    # Greedy continuation first, no hooks (keeps the generate lean).
     with torch.no_grad():
-        gen = model.generate(x, attention_mask=torch.ones_like(x), max_new_tokens=24,
+        gen = model.generate(x, attention_mask=torch.ones_like(x), max_new_tokens=12,
                              do_sample=False, eos_token_id=None, pad_token_id=0)
-    for h in hooks:
-        h.remove()
     new = gen[0, len(ids):].tolist()
-    # The prompt-pass widened states (the first forward); re-run a single forward to capture them.
-    captured.clear()
+    del gen
+    torch.cuda.empty_cache()
+    # The prompt-pass widened states: a single forward with hooks.
+    captured = {}
     hooks = []
     for i in tap_ids:
         def hook(mod, inp, output, i=i):
