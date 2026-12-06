@@ -64,11 +64,34 @@ The plan is [qwen4-plan.md](qwen4-plan.md). Branch `feat/qwen4` from `main` at `
   `num_mtp_layers` first (transformers' own precedence), and accepts
   `indexed_attention` as the MTP layer's spelling of `full_attention`.
 
+## 2026-12-06 — the performance arc opens
+
+The user set the target: meet or beat the published TensorFold numbers for
+Qwen4-35B-FP8 on 1× DGX Spark (mia-ai.net/models/Qwen4-35B-FP8-DGX-Spark:
+79.4 tok/s decode ×1 with DFlash2, 70.9 with MTP, 233.2 aggregate ×16,
+5,378 tok/s prefill at 32K, FP8 KV at 14.82 KiB/token). The plan is
+[qwen4-perf-plan.md](qwen4-perf-plan.md): the target table, what our stack
+already has (W8A8 `FP8_MATMUL`, NVFP4 W4A4 MoE, FP8 KV, DFlash2 — the Qwen4
+drafter `RadixArk/Qwen4-35B-A3B-Dflash2` is the same `DFlash2DraftModel` we
+read for Ripple — GDN/indexer/paged-attention CUDA kernels, the SLO harness),
+the method (same conditions, sparkDash against our endpoint where possible),
+and the parts in order: correctness gate → baseline serve → DFlash2 →
+concurrency ladder → kernel gaps by measured size → long context → quality.
+
+- **The correctness gate** (part 4b): `harness/python/qwen4_reduced_oracle.py`
+  writes a reduced-depth copy of the released FP8 weights (first 4 layers, the
+  real PLE table, embeddings and head; the subset as stored, ~27 GB) and its
+  transformers 5.27 greedy oracle on the CPU in bf16 (the GPU pool stays free
+  for tlaloc's side), under a MemAvailable watchdog. FP8 loading needs
+  `accelerate`, installed into the overlay with `--no-deps`. tlaloc's side
+  runs the exported artifact through Triton — the export streams weights slot
+  by slot (`HfStagedWeights.writeSlot`), so the 160M-row table never becomes a
+  JVM array; the backend reads them to the device in 256 MiB pieces.
+
 ## Next
 
-- Part 4b: the released FP8 model's greedy continuation on the GB10, env-gated.
-  The full model dequantized to bf16 (~110 GB) does not fit the pool beside an
-  oracle; the check runs a reduced-depth copy (the first four layers, the real
-  PLE table, embeddings and head, ~50 GB bf16) on both sides, under a
-  MemAvailable watchdog. Reasoning budgets: 2048+/step, `finish_reason` checked.
-- Part 5: the serving export and decode/memory measurements on the GB10.
+- The gate's tlaloc side: export the reduced checkpoint (bf16 weights, batch 1,
+  a small context ladder), serve through Triton, compare greedy ids with the
+  oracle. Then the full-model baseline serve and the decode/prefill ladder.
+- Part 5 of the correctness plan is the perf plan's part 2: the serving export
+  and decode/memory measurements on the GB10.
