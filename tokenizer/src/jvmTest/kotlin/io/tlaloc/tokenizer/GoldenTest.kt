@@ -118,6 +118,7 @@ class GoldenTest {
                 clearThinking = (vars["clear_thinking"] as? JsonBool)?.value ?: false,
                 reasoningEffort = (vars["reasoning_effort"] as? JsonString)?.value,
                 truncateHistoryThinking = (vars["truncate_history_thinking"] as? JsonBool)?.value,
+                preserveThinking = (vars["preserve_thinking"] as? JsonBool)?.value,
             )
             val rendered = tok.applyChatTemplate(messages, options)
             expect("chat $messages $options", c.str("rendered"), rendered)

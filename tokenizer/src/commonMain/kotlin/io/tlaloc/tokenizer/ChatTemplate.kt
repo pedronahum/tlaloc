@@ -32,19 +32,25 @@ data class ChatToolCall(val name: String, val argumentsJson: String)
  * @property addGenerationPrompt end with the header of an assistant turn.
  * @property enableThinking Qwen3: `false` writes an empty `<think>` block after
  *   the generation prompt; `null` and `true` leave it out. TwIL: the generation
- *   prompt opens the reasoning block unless it is `false`.
+ *   prompt opens the reasoning block unless it is `false`. Qwen4: `false` sets
+ *   the effort to `off` (a conflicting [reasoningEffort] is refused); `null`
+ *   leaves the effort to [reasoningEffort].
  * @property currentDate Muse Glimmer: the `Current date:` line, `YYYY-MM-DD`;
  *   null prints today's date, as transformers' `strftime_now` does.
  * @property reasoningStrength Muse Glimmer: the `Reasoning strength:` line; null is `high`.
  * @property knowledgeCutoff Muse Glimmer: the `Knowledge cutoff:` line; null is `2026-01-04`.
- * @property tools Ripple, TwIL and Inkling: each tool's definition, a JSON object as text as Python's
- *   `json.dumps` writes it. Ripple writes it as given; TwIL writes the `function` object's keys.
+ * @property tools Ripple, TwIL, Inkling and Qwen4: each tool's definition, a JSON object as text
+ *   as Python's `json.dumps` writes it. Ripple and Qwen4 write it as given (Qwen4 wraps a bare
+ *   function spec in `{"type": "function", "function": …}`); TwIL writes the `function` object's keys.
  * @property clearThinking Ripple: earlier turns' reasoning is left out; by default it is kept.
  * @property reasoningEffort TwIL: `low` adds the low-effort note to the last user turn. Inkling:
  *   the thinking effort, a level name (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`)
- *   or a number in [0, 0.99]; null is 0.9.
+ *   or a number in [0, 0.99]; null is 0.9. Qwen4: `xhigh`, `high`, `low` or `off`, written to the
+ *   system turn's `Reasoning effort is set to …` line; null is `high`.
  * @property truncateHistoryThinking TwIL: the reasoning of turns before the last user turn is
  *   left out; null is the template's default, true.
+ * @property preserveThinking Qwen4: `false` leaves the reasoning out of assistant turns before
+ *   the last user turn; null is the template's default, true.
  */
 data class ChatOptions(
     val addGenerationPrompt: Boolean = true,
@@ -56,6 +62,7 @@ data class ChatOptions(
     val clearThinking: Boolean = false,
     val reasoningEffort: String? = null,
     val truncateHistoryThinking: Boolean? = null,
+    val preserveThinking: Boolean? = null,
 )
 
 /**
@@ -89,6 +96,14 @@ enum class ChatTemplate {
      * template has no generation prompt: the model writes its own turn header.
      */
     INKLING,
+
+    /**
+     * Qwen4-35B-A3B's compat template (`assistant\n` turns, a system turn always naming the
+     * reasoning effort, XML tool calls). Tool results render in input order: the Jinja source
+     * reorders a text-only run by `tool_call_id`, which [ChatMessage] does not carry — without
+     * ids the source keeps input order too.
+     */
+    QWEN4,
     ;
 
     /**
@@ -103,7 +118,7 @@ enum class ChatTemplate {
     }
 
     /** Whether the template renders tool definitions and calls. */
-    val rendersTools: Boolean get() = this == RIPPLE || this == TWIL || this == INKLING
+    val rendersTools: Boolean get() = this == RIPPLE || this == TWIL || this == INKLING || this == QWEN4
 
     /**
      * Whether [outputParser] reads special tokens: a generated turn must then be decoded with them
@@ -120,6 +135,7 @@ enum class ChatTemplate {
             RIPPLE -> renderRipple(messages, options)
             TWIL -> renderTwil(messages, options)
             INKLING -> renderInkling(messages, options)
+            QWEN4 -> renderQwen4(messages, options)
         }
     }
 
@@ -134,6 +150,7 @@ enum class ChatTemplate {
             0x2780B582ED5F15B2uL to RIPPLE,
             0xA6C61EC67F38BF63uL to TWIL,
             0x73916286448643C8uL to INKLING,
+            0x032C55D191C2E0F3uL to QWEN4,
         )
 
         /** The template whose Jinja source is exactly [source], or null. */
@@ -444,6 +461,79 @@ private fun renderInkling(messages: List<ChatMessage>, options: ChatOptions): St
         }
     }
     if (!effortEmitted) sb.append(effortPart)
+    return sb.toString()
+}
+
+private val QWEN4_EFFORTS = setOf("xhigh", "high", "low", "off")
+
+private fun renderQwen4(messages: List<ChatMessage>, options: ChatOptions): String {
+    val effort = options.reasoningEffort?.also {
+        require(it in QWEN4_EFFORTS) { "Unexpected reasoning effort '$it'. Supported efforts are xhigh, high, low and off." }
+    }
+    val resolved = when (options.enableThinking) {
+        null -> effort ?: "high"
+        true -> {
+            require(effort != "off") { "Conflicting thinking settings: enable_thinking=true with reasoning_effort=off." }
+            effort ?: "high"
+        }
+        false -> {
+            require(effort == null || effort == "off") {
+                "Conflicting thinking settings: enable_thinking=false with reasoning_effort=$effort."
+            }
+            "off"
+        }
+    }
+    val preserve = options.preserveThinking ?: true
+    val sb = StringBuilder()
+    sb.append("<|im_start|>system\nReasoning effort is set to ").append(resolved).append('.')
+    if (options.tools.isNotEmpty()) {
+        sb.append("\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\n")
+        sb.append("You are provided with function signatures within <tools></tools> XML tags:\n<tools>\n")
+        for (text in options.tools) {
+            val tool = parseJson(text) as? JsonObject ?: throw IllegalArgumentException("a tool definition is a JSON object: $text")
+            val normalized = when {
+                (tool["type"] as? JsonString)?.value == "function" && "function" in tool.fields -> tool
+                "function" in tool.fields -> JsonObject(linkedMapOf("type" to JsonString("function"), "function" to tool.fields.getValue("function")))
+                else -> JsonObject(linkedMapOf("type" to JsonString("function"), "function" to tool))
+            }
+            sb.append(pyJson(normalized)).append('\n')
+        }
+        sb.append("</tools>\n\nIf you choose to call a function, use exactly this format:\n")
+        sb.append("<tool_call>\n<function={function-name}>\n<parameter={parameter-name}>\n{parameter-value}\n</parameter>\n</function>\n</tool_call>")
+    }
+    sb.append("<|im_end|>\n")
+    val lastUser = if (preserve) -1 else messages.indexOfLast { it.role == "user" }
+    for ((i, m) in messages.withIndex()) {
+        val role = if (m.role == "developer") "system" else m.role
+        when (role) {
+            "system", "user" -> sb.append("<|im_start|>").append(role).append('\n').append(m.content).append("<|im_end|>\n")
+            "assistant" -> {
+                val reasoning = if (!preserve && i < lastUser) "" else m.reasoningContent?.pyTrim() ?: ""
+                sb.append("<|im_start|>assistant\n").append("<" + "think>")
+                if (resolved == "off" && reasoning.isEmpty()) sb.append("<" + "/think>") else sb.append(reasoning).append("<" + "/think>")
+                sb.append(m.content.pyTrim())
+                for (call in m.toolCalls) {
+                    sb.append("<tool_call>\n<function=").append(call.name).append(">\n")
+                    if (call.argumentsJson.pyTrim().isNotEmpty()) {
+                        val args = parseJson(call.argumentsJson) as? JsonObject
+                            ?: throw IllegalArgumentException("a tool call's arguments are a JSON object: ${call.argumentsJson}")
+                        for ((k, v) in args.fields) {
+                            sb.append("<parameter=").append(k).append(">\n")
+                                .append(if (v is JsonString) v.value else pyJson(v)).append("\n</parameter>\n")
+                        }
+                    }
+                    sb.append("</function>\n</tool_call>")
+                }
+                sb.append("<|im_end|>\n")
+            }
+            "tool" -> sb.append("<|im_start|>tool\n").append(m.content).append("\n<|im_end|>\n")
+            else -> refuseRole("Qwen4", m.role)
+        }
+    }
+    if (options.addGenerationPrompt) {
+        sb.append("<|im_start|>assistant\n").append("<" + "think>")
+        if (resolved == "off") sb.append("<" + "/think>")
+    }
     return sb.toString()
 }
 
