@@ -92,20 +92,19 @@ killer kills bystanders; cgroup caps do not constrain CUDA).
    The drafter's README (fetched 2026-12-06): 5 GQA layers (16 q / 2 kv heads,
    window 2048), verification width 8 (anchor + 7), 395M bf16 params; acceptance
    length greedy 5.80 GSM8K / 4.66 pooled (SpecForge, GB300, NVFP4 target,
-   40,960 context). **Resolved against SGLang's source (2026-12-06):**
-   `dflash.py`'s `_get_dflash_layer_attention_params` — no `layer_types` (the
-   Qwen4 config's case) gives every layer `ENCODER_ONLY`, **non-causal full
-   attention**, the graph we already read for Ripple; the README's "causal /
-   window 2048" describes training, not this config's inference path.
-   `dflash_utils.py`'s defaults: `attention_mode gqa`, `output_multiplier 1.0`,
-   `attention_sink_bias false`, `attention_value_scale null`,
-   `final_logit_softcapping null`, `projector_type null`, `mask_token
-   "<|MASK|>"`. The extension: detect the minimal spelling, take heads/kv/
-   vocab/rope from the target (the worker merges them), `head_dim =
-   hidden_size / num_attention_heads` (128, not the target's 256 — sglang's own
-   fallback), the draft's own `intermediate_size` (6144), five non-causal
-   layers bounded by TRAINING_CONTEXT, and accept the inert-at-default keys
-   with their values checked, refusing a non-default by name.
+   40,960 context). **Corrected against the downloaded config (2026-12-06):**
+   an earlier web fetch was truncated; the real config carries
+   `layer_types: 5 × sliding_attention`, `sliding_window: 2048` and
+   **`is_causal: true`** — a causal draft block, NOT the non-causal graph read
+   for Ripple. The config extension landed (the Qwen4 extras inert at SGLang's
+   defaults, value-checked; the draft's own intermediate 6144 and head_dim 128
+   for a MoE target; optional num_target_layers), and `is_causal: true` is
+   refused by name until the causal draft graph exists — the refusal pinned by
+   `HfQwen4DFlash2ConfigTest`. **The remaining work is the graph:** causal
+   masking within the draft block (row i attends to rows ≤ i) plus the
+   2048-token sliding context window, with a parity fixture. At the v3 step
+   time (39.3 ms) the published acceptance length 4.66 would give ~118 tok/s —
+   the lever that beats both columns.
    **An alternative target exists:** `RadixArk/Qwen4-35B-A3B-NVFP4` — our
    native NVFP4 W4A4 MoE path (the Ripple kernels) could serve it; the published
    comparison is FP8, so FP8 stays the apples-to-apples baseline and NVFP4 is a

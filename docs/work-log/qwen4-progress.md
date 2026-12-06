@@ -186,9 +186,38 @@ the Flash-Next lessons (bf16 GDN state, attention as stored, a 32/128 chunk
 ladder — a 128-row prefill touches nearly every expert, 3 drafts for prose,
 full draft vocab, W4A4 prefill experts, sampling).
 
+## 2026-12-06 — v3 NVFP4: TTFT met, decode closing
+
+v3 (RadixArk/Qwen4-35B-A3B-NVFP4, ModelOpt; weightQuant nvfp4, attentionQuant
+none, kvDtype fp8, stateDtype bf16, pleTableQuant nvfp4, headQuant nvfp4,
+mtpDraftHeadQuant nvfp4 full vocab, prefillChunk 32,128, prefillActQuant nvfp4,
+sampling, 3 MTP drafts, stateSlots 5; 1,327 weights, 32,803 MiB, 137 s):
+
+| | v1 fp8 | v2 fp8 | **v3 NVFP4** | TensorFold MTP / DFlash2 |
+|---|---|---|---|---|
+| TTFT | 1,353–1,384 ms | 431–509 ms | **61–99 ms** | 83 / 93 ms |
+| decode ×1 prose | 28.7 | 42.1 | **52.5 tok/s** (49.7–55.6) | 70.9 / 79.4 |
+| step | 93.1 ms | ~51 ms | **39.3 ms** | ~30 ms (implied) |
+
+**TTFT is met.** Decode: acceptance 2.07 tokens/step. The lever that beats both
+columns is DFlash2 (published AL 4.66 on this target → ~118 tok/s at our step).
+
+**DFlash2 correction:** the downloaded drafter config is `is_causal: true`,
+5 × sliding_attention, window 2048 — a causal draft block, not Ripple's
+non-causal one (an earlier web fetch was truncated; the plan record is
+corrected). The config extension landed and is tested (`HfQwen4DFlash2ConfigTest`,
+Ripple regression green): the Qwen4 extras value-checked inert, the draft's own
+intermediate/head_dim for a MoE target, optional num_target_layers;
+`is_causal: true` refused by name until the causal draft graph exists.
+`verifyInventory` also accounts for ModelOpt `input_scale` (static activation
+calibration, inert for the dynamic path).
+
 ## Next
 
-- v3: the NVFP4 serve + bench; quality gate (GSM8K/MATH subsets) beside it.
-- The DFlash2 config-schema extension (part 3) — worth ~2× in tokens/step.
+- **The causal draft graph** (causal block mask + 2048 sliding window) with a
+  parity fixture — the DFlash2 serving lever.
+- Quality gate (GSM8K/MATH subsets) on v3; the sampled comparison (temp 0.7,
+  top_k 20) on the sampling export.
+- Step-time profiling (39.3 ms vs Flash-Next's 24.5 on a bigger model) — the
+  residue may be the full-vocab draft head or a kernel gap.
 - A fused fp8 MoE kernel (part 5A) for the apples-to-apples FP8 parity.
-- The sampled comparison (temp 0.7, top_k 20) on the sampling export.

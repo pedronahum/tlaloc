@@ -2672,6 +2672,9 @@ data class DFlash2Config(
         private val DRAFT_SETTINGS = setOf(
             "block_size", "conv_group_size", "conv_kernel_size", "mask_token_id", "selector_rank",
             "selector_top_k", "target_layer_ids",
+            // The Qwen4 drafter's extras (SGLang's dflash_utils defaults), inert at these values.
+            "attention_mode", "mask_token", "num_target_layers", "output_multiplier",
+            "final_logit_softcapping", "projector_type", "attention_sink_bias", "attention_value_scale",
         )
 
         /**
@@ -2688,14 +2691,50 @@ data class DFlash2Config(
                 (o[key] as? JsonNumber)?.asInt("DFlash2Config: $key") ?: refuse("no numeric '$key'")
             val settings = root["dflash_config"] as? JsonObject ?: refuse("no dflash_config")
             (settings.fields.keys - DRAFT_SETTINGS).sorted().takeIf { it.isNotEmpty() }?.let { refuse("dflash_config has unread settings $it") }
+            // The Qwen4 drafter's extras, inert at SGLang's defaults; a non-default is refused.
+            val attentionMode = settings["attention_mode"]
+            if (attentionMode != null && attentionMode !is JsonNull && (attentionMode as? JsonString)?.value != "gqa") {
+                refuse("attention_mode = $attentionMode, only gqa is read")
+            }
+            val multiplier = (settings["output_multiplier"] as? JsonNumber)?.value ?: 1.0
+            if (multiplier != 1.0) refuse("output_multiplier = $multiplier, the drafts are not scaled")
+            for (key in listOf("final_logit_softcapping", "projector_type", "attention_value_scale")) {
+                if (settings[key].let { it != null && it !is JsonNull }) refuse("$key = ${settings[key]}, not read")
+            }
+            if ((settings["attention_sink_bias"] as? JsonBool)?.value == true) refuse("attention_sink_bias = true")
+            val maskToken = settings["mask_token"]
+            if (maskToken != null && maskToken !is JsonNull && (maskToken as? JsonString)?.value.isNullOrEmpty()) {
+                refuse("mask_token = $maskToken, not a non-empty string")
+            }
             for ((key, want) in listOf(
-                "hidden_size" to target.hiddenSize, "intermediate_size" to target.intermediateSize, "num_attention_heads" to target.numHeads,
-                "num_key_value_heads" to target.numKvHeads, "head_dim" to target.headDim, "vocab_size" to target.vocabSize,
-                "draft_vocab_size" to target.vocabSize, "num_target_layers" to target.numLayers,
+                "hidden_size" to target.hiddenSize, "num_attention_heads" to target.numHeads,
+                "num_key_value_heads" to target.numKvHeads, "vocab_size" to target.vocabSize,
+                "draft_vocab_size" to target.vocabSize,
             )) {
                 if (int(root, key) != want) refuse("$key = ${int(root, key)}, the target's is $want")
             }
-            if ((root["is_causal"] as? JsonBool)?.value != false) refuse("is_causal is not false; the query rows are read as not causal")
+            // A dense target's draft shares its intermediate and head dim (Ripple); a MoE
+            // target's draft carries its own (Qwen4: 6144, head_dim hidden/heads = 128).
+            if (target.moe == null) {
+                for ((key, want) in listOf("intermediate_size" to target.intermediateSize, "head_dim" to target.headDim)) {
+                    if (int(root, key) != want) refuse("$key = ${int(root, key)}, the target's is $want")
+                }
+            } else {
+                if (int(root, "intermediate_size") < 1) refuse("intermediate_size = ${int(root, "intermediate_size")}")
+                if (int(root, "head_dim") != target.hiddenSize / target.numHeads) {
+                    refuse("head_dim = ${int(root, "head_dim")}, hidden_size / num_attention_heads is ${target.hiddenSize / target.numHeads}")
+                }
+            }
+            // num_target_layers is optional (SGLang reads it as nullable); when given, the target's.
+            for (o in listOf(root, settings)) {
+                val ntl = o["num_target_layers"]
+                if (ntl != null && ntl !is JsonNull && (ntl as? JsonNumber)?.asInt("DFlash2Config: num_target_layers") != target.numLayers) {
+                    refuse("num_target_layers = $ntl, the target has ${target.numLayers}")
+                }
+            }
+            if ((root["is_causal"] as? JsonBool)?.value != false) {
+                refuse("is_causal is not false; the causal draft block (the Qwen4 drafter's) is not read yet — the query rows are read as not causal")
+            }
             if ((root["attention_bias"] as? JsonBool)?.value == true) refuse("attention_bias = true")
             val theta = (root["rope_theta"] as? JsonNumber)?.value ?: refuse("no rope_theta")
             if (theta != target.ropeTheta) refuse("rope_theta = $theta, the target's is ${target.ropeTheta}")

@@ -370,9 +370,11 @@ class HfCheckpoint private constructor(
             if (parts != null && parts.all { it in weights.names }) {
                 expected += parts
                 // Each part's scales are read with it (block FP8's weight_scale_inv included).
+                // input_scale is ModelOpt's static activation calibration, inert for the
+                // dynamic-activation quantization the graph runs.
                 for (p in parts) {
                     val base = p.removeSuffix(".weight")
-                    expected += listOf("$base.weight_scale", "$base.weight_scale_2", "$base.weight_scale_inv").filter { it in weights.names }
+                    expected += listOf("$base.weight_scale", "$base.weight_scale_2", "$base.weight_scale_inv", "$base.input_scale").filter { it in weights.names }
                 }
                 continue
             }
@@ -389,9 +391,9 @@ class HfCheckpoint private constructor(
                     "HfCheckpoint: $dir is missing '$name' (role $role)",
                 )
             }
-            // A quantized weight's scales are read with it.
+            // A quantized weight's scales are read with it; input_scale is inert (above).
             val base = name.removeSuffix(".weight")
-            expected += listOf("$base.weight_scale", "$base.weight_scale_2", "$base.weight_scale_inv").filter { it in weights.names }
+            expected += listOf("$base.weight_scale", "$base.weight_scale_2", "$base.weight_scale_inv", "$base.input_scale").filter { it in weights.names }
         }
         // A tied checkpoint's stored copy of the head is accounted for by
         // verifyTiedHead, not left over.
