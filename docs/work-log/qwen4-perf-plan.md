@@ -108,10 +108,22 @@ killer kills bystanders; cgroup caps do not constrain CUDA).
    **The fused MoE kernel is NVFP4-only** (`moe_fp4.cu`); the fp8 path runs
    per-expert matmuls (8 experts × 40 layers = 320/step) — the prime suspect.
    Two branches, both legitimate:
-   - **B, the NVFP4 edge (first):** serve `RadixArk/Qwen4-35B-A3B-NVFP4` with
-     the existing W4A4 fused MoE (the Ripple/Qwen3.6 path), quality-gated
-     (GSM8K/MATH subsets, the Ripple method). TensorFold's own drafter
-     evaluation used this build. Downloading.
+   - **B, the NVFP4 edge (first):** serve `RadixArk/Qwen4-35B-A3B-NVFP4`
+     (ModelOpt format, our reader's) with the existing fused MoE (the
+     Ripple/Qwen3.6 path), quality-gated (GSM8K/MATH subsets, the Ripple
+     method). TensorFold's own drafter evaluation used this build.
+     **The Flash-Next arc is the precedent** (`flash-next-plan.md`): the same
+     family on NVFP4 ran 24.5 ms steps with 3 drafts, ~92 tok/s prose ×1 —
+     above both TensorFold columns. Its lessons, applied to the v3 export:
+     `-PstateDtype=bf16` (GDN state; −2.6 ms/step at 4 streams),
+     `-PattentionQuant=none` (attention/GDN projections stay bf16 as stored —
+     vLLM's acceptance came from that), `-PprefillChunk=32,128` (a 128-row
+     prefill touches nearly every expert, ~18 GB; short prompts want short
+     chunks), 3 drafts for prose ×1 (5 and 7 cost more step than they accept
+     on prose), draft-head precision/vocab acceptance-neutral (full vocab
+     kept), `-PprefillActQuant=nvfp4` (W4A4 prefill experts, opt-in, text
+     changes slightly — quality gate), `-Psampling=true` (the temp 0.7/top_k 20
+     comparison).
    - **A, FP8 parity:** a fused fp8 MoE kernel (new CUDA), for the
      apples-to-apples FP8 comparison. After B shows where the ceiling is.
    Profile a decode step and a prefill chunk (`profile.sh`, Nsight) and close
