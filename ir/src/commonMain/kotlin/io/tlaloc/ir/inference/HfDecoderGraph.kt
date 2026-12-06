@@ -435,11 +435,15 @@ object HfDecoderGraph {
      * `theta = 500000` (Llama-3) loses bits in f32 exactly where the
      * high-frequency lanes live.
      */
-    fun ropeTables(config: HfDecoderConfig, positions: Int): Pair<FloatArray, FloatArray> {
+    fun ropeTables(config: HfDecoderConfig, positions: Int): Pair<FloatArray, FloatArray> =
+        ropeTables(config.ropeTheta, config.rotaryDim, positions)
+
+    /** The tables for an explicit theta and rotary width — a DFlash2 draft's own, when it differs from the target's. */
+    fun ropeTables(theta: Double, rotaryDim: Int, positions: Int): Pair<FloatArray, FloatArray> {
         require(positions >= 1) { "HfDecoderGraph.ropeTables: positions must be >= 1" }
         // Over the rotated channels only: a partial rotary embedding computes
         // its frequencies against the rotary width, not head_dim.
-        val hd = config.rotaryDim
+        val hd = rotaryDim
         require(hd % 2 == 0) {
             "HfDecoderGraph.ropeTables: head_dim $hd is odd — RoPE rotates PAIRS of " +
                 "channels and HF's rotate_half splits the axis in half; an odd head_dim has " +
@@ -450,7 +454,7 @@ object HfDecoderGraph {
         val sinT = FloatArray(positions * hd)
         for (p in 0 until positions) {
             for (i in 0 until half) {
-                val invFreq = config.ropeTheta.pow(-2.0 * i / hd)
+                val invFreq = theta.pow(-2.0 * i / hd)
                 val angle = p.toDouble() * invFreq
                 val c = cos(angle).toFloat()
                 val s = sin(angle).toFloat()
@@ -761,7 +765,8 @@ object HfDecoderGraph {
             val cosT by lazy { const(cosTable, DxirType(F32, listOf(ropePositions, rd))) }
             val sinT by lazy { const(sinTable, DxirType(F32, listOf(ropePositions, rd))) }
 
-            fun bcastToHeads(row: DxirNode, heads: Int): DxirNode {
+            fun bcastToHeads(row: DxirNode, heads: Int, rdO: Int? = null): DxirNode {
+                val rd = rdO ?: rd
                 val r = row.type.dims[0]
                 val unsq = op(OpKind.RESHAPE, listOf(row), DxirType(F32, listOf(r, 1, rd)))
                 return op(
@@ -770,18 +775,24 @@ object HfDecoderGraph {
                 )
             }
 
-            /** The cos and sin rows at [pos] (`[rows]`), `[rows, rd]` each. */
-            fun ropeRows(pos: DxirNode): Pair<DxirNode, DxirNode> {
+            /** The cos and sin rows at [pos] (`[rows]`), `[rows, rd]` each; a draft's own tables and width when given. */
+            fun ropeRows(pos: DxirNode, rdO: Int? = null, cos: DxirNode = cosT, sin: DxirNode = sinT): Pair<DxirNode, DxirNode> {
+                val rd = rdO ?: rd
                 val n = pos.type.dims[0]
-                return op(OpKind.EMBEDDING, listOf(cosT, pos), DxirType(F32, listOf(n, rd))) to
-                    op(OpKind.EMBEDDING, listOf(sinT, pos), DxirType(F32, listOf(n, rd)))
+                return op(OpKind.EMBEDDING, listOf(cos, pos), DxirType(F32, listOf(n, rd))) to
+                    op(OpKind.EMBEDDING, listOf(sin, pos), DxirType(F32, listOf(n, rd)))
             }
 
             /** The (cos, sin) rows of the query heads and of the KV heads at [pos] (`[rows]`). */
-            fun ropeAt(pos: DxirNode): Pair<Pair<DxirNode, DxirNode>, Pair<DxirNode, DxirNode>> {
-                val (c, sn) = ropeRows(pos)
-                return (bcastToHeads(c, config.numHeads) to bcastToHeads(sn, config.numHeads)) to
-                    (bcastToHeads(c, config.numKvHeads) to bcastToHeads(sn, config.numKvHeads))
+            fun ropeAt(
+                pos: DxirNode,
+                rdO: Int? = null,
+                cos: DxirNode = cosT,
+                sin: DxirNode = sinT,
+            ): Pair<Pair<DxirNode, DxirNode>, Pair<DxirNode, DxirNode>> {
+                val (c, sn) = ropeRows(pos, rdO, cos, sin)
+                return (bcastToHeads(c, config.numHeads, rdO) to bcastToHeads(sn, config.numHeads, rdO)) to
+                    (bcastToHeads(c, config.numKvHeads, rdO) to bcastToHeads(sn, config.numKvHeads, rdO))
             }
             val ropeQK = if (anyRope) ropeAt(posFlat) else null
             val ropeQ = ropeQK?.first
@@ -791,7 +802,8 @@ object HfDecoderGraph {
              * `x*cos + rotate_half(x)*sin`, HF's `apply_rotary_pos_emb`, on
              * the first [rd] channels of each head; the rest pass through.
              */
-            fun rope(x: DxirNode, heads: Int, cs: Pair<DxirNode, DxirNode>): DxirNode {
+            fun rope(x: DxirNode, heads: Int, cs: Pair<DxirNode, DxirNode>, rdO: Int? = null): DxirNode {
+                val rd = rdO ?: rd
                 val r = x.type.dims[0]
                 val hd = x.type.dims[2]
                 val tRot = DxirType(F32, listOf(r, heads, rd))
@@ -952,16 +964,17 @@ object HfDecoderGraph {
 
             /** The norm before the MLP, SwiGLU, down_proj, the optional output norm, and the residual add. */
             /** The MLP (or the experts) of layer [l] over its normalized input [hn2], without the residual. */
-            fun mlpOut(hn2: DxirNode, l: Int, layerSpec: DecoderLayerSpec): DxirNode {
+            fun mlpOut(hn2: DxirNode, l: Int, layerSpec: DecoderLayerSpec, interOverride: Int? = null): DxirNode {
                 val r = hn2.type.dims[0]
-                val tFf = DxirType(F32, listOf(r, config.intermediateSize))
+                val inter0 = interOverride ?: config.intermediateSize
+                val tFf = DxirType(F32, listOf(r, inter0))
                 if (layerSpec.mlp == MlpKind.MOE) {
                     return moeMlp(
                         this, config, l, layerSpec, hn2, r, ::layerWeight, ::proj, m.cudaKernels,
                         m.prefillExpertActFp4 && spec.kind == DecodeGraphKind.PREFILL, { fp4Of[it] },
                     ) { scaleOf[it] }
                 }
-                val inter = config.intermediateSize
+                val inter = inter0
                 val (gate, up) = if (fusedGroups(config)[DecoderLayerPart.GATE_PROJ] != null) {
                     val gu = proj(hn2, layerWeight(l, DecoderLayerPart.GATE_PROJ), 2 * inter)
                     fun half(i: Int) = op(
@@ -1177,7 +1190,14 @@ object HfDecoderGraph {
                 keep: DxirNode? = null,
                 coreIn: (DxirNode) -> DxirNode = { it },
                 coreOut: (DxirNode) -> DxirNode = { it },
+                hdO: Int? = null,
+                qOutO: Int? = null,
+                kvOutO: Int? = null,
             ): Triple<DxirNode, DxirNode, DxirNode> {
+                // A DFlash2 draft's own head dim and projection widths, when they differ.
+                val hd = hdO ?: hd
+                val qOut = qOutO ?: qOut
+                val kvOut = kvOutO ?: kvOut
                 val r = hn.type.dims[0]
                 val tQ3 = DxirType(F32, listOf(r, config.numHeads, hd))
                 val tKv3 = DxirType(F32, listOf(r, config.numKvHeads, hd))
@@ -1792,8 +1812,20 @@ object HfDecoderGraph {
                         proj(concat(draftTaps.map { unpackRows(it) }, 1), weight(DecoderWeightRole.Draft(DraftPart.FC)), d),
                         weight(DecoderWeightRole.Draft(DraftPart.HIDDEN_NORM)), listOf(r, d),
                     )
-                    val (_, contextRope) = ropeAt(posFlat)
-                    val tContext = DxirType(F32, listOf(r, config.numKvHeads, hd))
+                    // The draft's own head dim, rotary width and MLP intermediate
+                    // (Qwen4: 128, 128, 6144; Ripple: the target's).
+                    val dhd = if (dflash.headDim > 0) dflash.headDim else hd
+                    val drd = if (dflash.rotaryDim > 0) dflash.rotaryDim else rd
+                    val dkvOut = config.numKvHeads * dhd
+                    val dqOut = config.numHeads * dhd
+                    val dint = if (dflash.intermediateSize > 0) dflash.intermediateSize else config.intermediateSize
+                    val dRope by lazy { ropeTables(config.ropeTheta, drd, ropePositions) }
+                    val dCosT by lazy { const(dRope.first, DxirType(F32, listOf(ropePositions, drd))) }
+                    val dSinT by lazy { const(dRope.second, DxirType(F32, listOf(ropePositions, drd))) }
+                    val dCos: DxirNode = if (drd == rd) cosT else dCosT
+                    val dSin: DxirNode = if (drd == rd) sinT else dSinT
+                    val (_, contextRope) = ropeAt(posFlat, drd, dCos, dSin)
+                    val tContext = DxirType(F32, listOf(r, config.numKvHeads, dhd))
                     val draftPools = ArrayList<DxirNode>(mtpPools)
                     // A draft layer with a ring (DecodeModelShape.draftWindowedKv) writes and reads
                     // its class's pages; the others the full-history pages.
@@ -1802,9 +1834,9 @@ object HfDecoderGraph {
                     fun draftRing(i: Int) = m.draftWindowClass(i)?.let { m.windowClasses[it].ringPages }?.takeIf { it < maxBlocks }
                     for ((i, ls) in dflash.layers.withIndex()) {
                         val l = mtpLayer + i
-                        var key = rmsNorm(reshape(proj(context, layerWeight(l, DecoderLayerPart.K_PROJ), kvOut), r, config.numKvHeads, hd), layerWeight(l, DecoderLayerPart.K_NORM), tContext.dims)
-                        if (ls.rope) key = rope(key, config.numKvHeads, contextRope)
-                        val value = reshape(proj(context, layerWeight(l, DecoderLayerPart.V_PROJ), kvOut), r, config.numKvHeads, hd)
+                        var key = rmsNorm(reshape(proj(context, layerWeight(l, DecoderLayerPart.K_PROJ), dkvOut), r, config.numKvHeads, dhd), layerWeight(l, DecoderLayerPart.K_NORM), tContext.dims)
+                        if (ls.rope) key = rope(key, config.numKvHeads, contextRope, drd)
+                        val value = reshape(proj(context, layerWeight(l, DecoderLayerPart.V_PROJ), dkvOut), r, config.numKvHeads, dhd)
                         val contextSlots = draftWindow(i)?.second ?: slotMapping
                         draftPools[2 * i] = op(OpKind.KV_CACHE_WRITE, listOf(draftPools[2 * i], key, contextSlots), draftPools[2 * i].type)
                         draftPools[2 * i + 1] = op(OpKind.KV_CACHE_WRITE, listOf(draftPools[2 * i + 1], value, contextSlots), draftPools[2 * i + 1].type)
@@ -1850,7 +1882,7 @@ object HfDecoderGraph {
                     val endB = endQ
                     val lensQ = reshape(where(cmp(endB, const(lastCap + 1, iT(b, t2)), "GT"), const(lastCap + 1, iT(b, t2)), endB), n)
                     val tokensQ = concat(listOf(anchor, const(dflash.maskTokenId, iT(b, k))), 1)
-                    val (rq, rk) = ropeAt(posQFlat)
+                    val (rq, rk) = ropeAt(posQFlat, drd, dCos, dSin)
 
                     // 5. The layers, each sublayer inside its dynamic convolution.
                     val groups = d / dflash.convGroupSize
@@ -1888,7 +1920,7 @@ object HfDecoderGraph {
                         val (att, kc, vc) = attention(
                             l, ls, null, convolve(x, attBase, attDelta, 0), draftPools[2 * i], draftPools[2 * i + 1],
                             m.draftWindowClass(i)?.let { windowSlotsQ[it - firstDraftClass] } ?: slotsQ, draftTables(i), lensQ, rq, rk,
-                            draftRing(i) != null,
+                            draftRing(i) != null, hdO = dhd, qOutO = dqOut, kvOutO = dkvOut,
                         )
                         draftPools[2 * i] = kc
                         draftPools[2 * i + 1] = vc
@@ -1896,7 +1928,7 @@ object HfDecoderGraph {
                         val y = rmsNorm(hA, layerWeight(l, DecoderLayerPart.POST_ATTENTION_LAYERNORM), listOf(n, d))
                         val mlpDelta = convDelta(y, layerWeight(l, DecoderLayerPart.MLP_CONV_PROJ))
                         val mlpBase = layerWeight(l, DecoderLayerPart.MLP_CONV_BASE)
-                        q = add(hA, convolve(mlpOut(convolve(y, mlpBase, mlpDelta, 0), l, ls), mlpBase, mlpDelta, 1))
+                        q = add(hA, convolve(mlpOut(convolve(y, mlpBase, mlpDelta, 0), l, ls, interOverride = dint), mlpBase, mlpDelta, 1))
                     }
 
                     // 6. Each mask row's top candidates through the head, and a walk through the selector.

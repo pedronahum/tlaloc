@@ -2008,6 +2008,7 @@ data class HfDecoderConfig(
             numHeads = numHeads,
             numKvHeads = numKvHeads,
             headDim = headDim,
+            draftHeadDim = dflash?.headDim ?: 0,
             numLayers = numLayers,
             numBlocks = numBlocks,
             blockSize = blockSize,
@@ -2421,10 +2422,20 @@ object HfDecoderNames {
         }
         is DecoderWeightRole.DraftLayer -> {
             val dr = config.dflash ?: throw JsonException("HfDecoderNames: $role needs the config's DFlash2 draft")
+            // The draft's own head dim and MLP intermediate (Qwen4: 128, 6144); a draft
+            // config that states neither is read at the target's (the Ripple spelling).
+            val dhd = if (dr.headDim > 0) dr.headDim else config.headDim
+            val dint = if (dr.intermediateSize > 0) dr.intermediateSize else config.intermediateSize
             when (role.part) {
                 DecoderLayerPart.ATTN_CONV_BASE, DecoderLayerPart.MLP_CONV_BASE -> intArrayOf(2, dr.convTaps, config.hiddenSize)
                 DecoderLayerPart.ATTN_CONV_PROJ, DecoderLayerPart.MLP_CONV_PROJ ->
                     intArrayOf(2 * dr.convTaps * (config.hiddenSize / dr.convGroupSize), config.hiddenSize)
+                DecoderLayerPart.Q_PROJ -> intArrayOf(config.numHeads * dhd, config.hiddenSize)
+                DecoderLayerPart.K_PROJ, DecoderLayerPart.V_PROJ -> intArrayOf(config.numKvHeads * dhd, config.hiddenSize)
+                DecoderLayerPart.O_PROJ -> intArrayOf(config.hiddenSize, config.numHeads * dhd)
+                DecoderLayerPart.Q_NORM, DecoderLayerPart.K_NORM -> intArrayOf(dhd)
+                DecoderLayerPart.GATE_PROJ, DecoderLayerPart.UP_PROJ -> intArrayOf(dint, config.hiddenSize)
+                DecoderLayerPart.DOWN_PROJ -> intArrayOf(config.hiddenSize, dint)
                 else -> layerDims(role.part, dr.layers[role.layer], config)
             }
         }
@@ -2657,6 +2668,12 @@ data class DFlash2Config(
      * drafter), not to the block's end (Ripple's non-causal block).
      */
     val causal: Boolean = false,
+    /** The draft's own head_dim (Qwen4: 128, the target's is 256; Ripple: the target's). */
+    val headDim: Int = 0,
+    /** The draft's rotary width: its head_dim times its partial_rotary_factor, or the target's rotaryDim when the draft states none. */
+    val rotaryDim: Int = 0,
+    /** The draft's own MLP intermediate (Qwen4: 6144; Ripple: the target's). */
+    val intermediateSize: Int = 0,
 ) {
     init {
         require(targetLayers.isNotEmpty() && layers.isNotEmpty() && convTaps >= 1 && convGroupSize >= 1 && selectorRank >= 1 && selectorTopK >= 1) {
@@ -2720,16 +2737,23 @@ data class DFlash2Config(
             }
             // A dense target's draft shares its intermediate and head dim (Ripple); a MoE
             // target's draft carries its own (Qwen4: 6144, head_dim hidden/heads = 128).
+            val draftHeadDim = int(root, "head_dim")
             if (target.moe == null) {
                 for ((key, want) in listOf("intermediate_size" to target.intermediateSize, "head_dim" to target.headDim)) {
                     if (int(root, key) != want) refuse("$key = ${int(root, key)}, the target's is $want")
                 }
             } else {
                 if (int(root, "intermediate_size") < 1) refuse("intermediate_size = ${int(root, "intermediate_size")}")
-                if (int(root, "head_dim") != target.hiddenSize / target.numHeads) {
-                    refuse("head_dim = ${int(root, "head_dim")}, hidden_size / num_attention_heads is ${target.hiddenSize / target.numHeads}")
+                if (draftHeadDim != target.hiddenSize / target.numHeads) {
+                    refuse("head_dim = $draftHeadDim, hidden_size / num_attention_heads is ${target.hiddenSize / target.numHeads}")
                 }
             }
+            // The draft's rotary width: its own partial_rotary_factor when stated (Qwen4: 1.0),
+            // else the target's rotaryDim (the spelling the Ripple draft was read with).
+            val partial = (root["partial_rotary_factor"] as? JsonNumber)?.value
+            if (partial != null && (partial <= 0.0 || partial > 1.0)) refuse("partial_rotary_factor = $partial")
+            val draftRotaryDim = if (partial != null) (draftHeadDim * partial).toInt() else target.rotaryDim
+            if (draftRotaryDim < 2 || draftRotaryDim % 2 != 0) refuse("the draft's rotary width $draftRotaryDim is not a positive even number")
             // num_target_layers is optional (SGLang reads it as nullable); when given, the target's.
             for (o in listOf(root, settings)) {
                 val ntl = o["num_target_layers"]
@@ -2773,6 +2797,9 @@ data class DFlash2Config(
                 selectorTopK = int(settings, "selector_top_k"),
                 layers = layers,
                 causal = causal,
+                headDim = draftHeadDim,
+                rotaryDim = draftRotaryDim,
+                intermediateSize = int(root, "intermediate_size"),
             )
         }
     }

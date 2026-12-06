@@ -230,7 +230,11 @@ data class DecodeGraphSpec(
         DxirType(model.kvDtype, listOf(model.windowClasses[c].numBlocks, model.blockSize, model.numKvHeads, model.headDim))
 
     /** Draft layer [i]'s pool type: its ring class's, or [poolType]. */
-    fun draftPoolTypeOf(i: Int): DxirType = model.draftWindowClass(i)?.let { windowClassPoolType(it) } ?: poolType
+    fun draftPoolTypeOf(i: Int): DxirType {
+        val hd = if (model.draftHeadDim > 0) model.draftHeadDim else model.headDim
+        val blocks = model.draftWindowClass(i)?.let { model.windowClasses[it].numBlocks } ?: model.numBlocks
+        return DxirType(model.kvDtype, listOf(blocks, model.blockSize, model.numKvHeads, hd))
+    }
 
     /** Whether layer [l] keeps its KV in the windowed pool class. */
     fun isWindowed(l: Int): Boolean = model.windowedKv?.layers?.contains(l) == true
@@ -781,6 +785,8 @@ data class DecodeModelShape(
     val numHeads: Int,
     val numKvHeads: Int,
     val headDim: Int,
+    /** The DFlash2 draft's own head dim, or 0 when it shares the target's. */
+    val draftHeadDim: Int = 0,
     val numLayers: Int,
     val numBlocks: Int,
     val blockSize: Int,
