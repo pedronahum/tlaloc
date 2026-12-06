@@ -1559,14 +1559,13 @@ object HfDecoderGraph {
                         poolOuts += vc
                         att
                     }
+                    // A DFlash tap of a gated-residual layer: the GR Read's mixed hidden
+                    // entering the layer (SGLang's attn_boundary.prepare output), with the
+                    // draft's 1+w layer norms (variant under test).
+                    if (dflash != null && l in dflash.targetLayers) draftTaps += x
                     val s1 = inject(s0, flat, lw(DecoderLayerPart.ATTN_HC_INJECT), mixed)
                     val (x2, flat2) = gatedMix(s1, lw(DecoderLayerPart.MLP_HC_NORM), lw(DecoderLayerPart.MLP_HC_DOWN), lw(DecoderLayerPart.MLP_HC_UP))
                     streams = inject(s1, flat2, lw(DecoderLayerPart.MLP_HC_INJECT), mlpOut(x2, l, layerSpec))
-                    // A DFlash tap of a gated-residual layer: the layer's output streams,
-                    // mean-reduced to one hidden (variant under test, with the draft norms fixed).
-                    if (dflash != null && l in dflash.targetLayers) {
-                        draftTaps += op(OpKind.MEAN, listOf(streams!!), DxirType(F32, listOf(r, d)), attrs = mapOf("reduction_dims" to listOf(1)))
-                    }
                     continue
                 }
                 if (layerSpec.hyperConnections) {
