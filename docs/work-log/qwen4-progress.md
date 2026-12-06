@@ -138,10 +138,40 @@ The verdict (`triton/qwen4_reduced_checks.py`, over HTTP and gRPC):
   median ~70 ms for a 27–30-token prompt. The full model's MoE active cost is
   the same 3B; the per-layer attention/GDN cost scales with depth.
 
+## 2026-12-06 — the full-model baseline: behind, and the gaps are named
+
+The full Qwen4-35B-A3B-FP8 served through Triton (40 layers, fp8 W8A8
+projections, NVFP4 PLE table, fp8 KV, 3 MTP drafts, bf16 head, context 2048,
+batch 1; 1,202 weights, 46,770 MiB, upload 71 s; the first serve refused
+`stateSlots=1` — a speculative sequence needs 5). `triton/qwen4_prose_bench.py`,
+four prose prompts, thinking on, effort high, greedy, 256 new tokens:
+
+| | tlaloc v1 | TensorFold MTP | TensorFold DFlash2 |
+|---|---|---|---|
+| decode ×1 prose | **28.7 tok/s** (30.6 / 32.2 / 22.3 / 29.7) | 70.9 | 79.4 |
+| TTFT (28–30 tokens) | **1,353–1,384 ms** (first call 4,389 ms, compiles) | 83 ms | 93 ms |
+
+Model stats: 482 executions, 44.88 s compute → **93.1 ms/execution**, ~2.16
+tokens/step (MTP acceptance ≈ 1.16 of 3 drafts). The weight traffic per step
+(~3–4 GB) puts the GB10 bandwidth floor at ~12–15 ms: we are ~7× off it,
+TensorFold ~2×. The gaps, named:
+
+1. **TTFT**: the prefill entry is `prefill_b1_c2048` — a 30-token prompt
+   computes 2048 padded positions. Fix: `-PprefillChunk=128`.
+2. **The head**: bf16, 1 GB read per step. Fix: `-PheadQuant=fp8
+   -PmtpDraftHeadQuant=fp8` (TensorFold quantizes the head too, HEAD_FP8=1).
+3. **Decode kernel efficiency**: 93 ms/step vs the ~15 ms floor — profile
+   (`profile.sh`, Nsight) and rank: the per-expert fp8 MoE GEMMs (8 experts ×
+   40 layers), the GDN recurrence, hyper-connections, the indexer.
+4. **Tokens per step**: DFlash2's acceptance length (4.66 pooled greedy) vs
+   our MTP's ~2.16 — the drafter arc (part 3) is worth ~2× on its own.
+
+v2 export running: prefillChunk 128, fp8 head and draft head, the rest as v1.
+
 ## Next
 
-- The full-model baseline serve and the decode/prefill ladder (perf plan
-  part 2): fp8 weights, fp8 KV, MTP drafts, against TensorFold's MTP column
-  (70.9 tok/s ×1, TTFT 83 ms).
-- Part 5 of the correctness plan is the perf plan's part 2: the serving export
-  and decode/memory measurements on the GB10.
+- v2 serve + bench (TTFT and the head's effect on the step).
+- Profile the decode step; work the kernel gaps in measured order (perf plan
+  part 5). The DFlash2 config-schema extension (part 3) beside it.
+- The sampled comparison (temp 0.7, top_k 20) needs `-Psampling=true`.
+- Cleanup after v2 verifies: the v1 and reduced artifacts (~93 GB, regenerable).
