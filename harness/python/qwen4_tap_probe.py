@@ -50,14 +50,14 @@ def main():
             continue
         os.symlink(f, patched / f.name)
     cfg = json.loads((ckpt / "config.json").read_text())
-    cfg["quantization_config"]["quant_method"] = "compressed-tensors"
-    # Shrink the PLE n-gram table so the model fits without the 41 GB table: the gated-residual
-    # stream STRUCTURE at the tap layers (19+) is what identifies the reduction, and the PLE term
-    # (layer 1) is diluted by then. The table weights random-init at the small size.
-    cfg["text_config"]["ngram_vocab_size_base"] = 50
-    cfg["text_config"]["make_ngram_vocab_size_divisible_by"] = 8
-    (patched / "config.json").write_text(json.dumps(cfg))
-    ckpt = patched
+    if "quantization_config" in cfg:
+        # Raw NVFP4: present a recognized quant_method (weights stay packed where matched).
+        cfg["quantization_config"]["quant_method"] = "compressed-tensors"
+        cfg["text_config"]["ngram_vocab_size_base"] = 50
+        cfg["text_config"]["make_ngram_vocab_size_divisible_by"] = 8
+        (patched / "config.json").write_text(json.dumps(cfg))
+        ckpt = patched
+    # else: a converted bf16 fused checkpoint (qwen4_convert_bf16.py) loads directly.
     from transformers import AutoModelForCausalLM, AutoTokenizer
     print(f"loading (MemAvailable {mem_gib():.1f} GiB)", flush=True)
     model = AutoModelForCausalLM.from_pretrained(
