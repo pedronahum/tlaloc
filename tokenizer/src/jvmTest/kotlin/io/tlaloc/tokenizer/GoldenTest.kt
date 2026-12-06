@@ -46,6 +46,9 @@ class GoldenTest {
     /** Thinking Machines' Inkling-2-Mini: an o200k-style split regex, byte-level BPE, 60 added tokens. */
     @Test fun inkling() = check("inkling")
 
+    /** Qwen4-35B-A3B's tokenizer-compat/: TokenizersBackend, the file's own pipeline, 33 added tokens. */
+    @Test fun qwen4() = check("qwen4")
+
     private fun ints(v: JsonValue?): IntArray = (v as JsonArray).asIntList("ids").toIntArray()
 
     private fun check(family: String) {

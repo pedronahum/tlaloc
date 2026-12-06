@@ -47,7 +47,13 @@ FAMILIES = {
     "twil": ("hub", "webAI-Official/TwIL-8B"),
     # Thinking Machines' Inkling-2-Mini (o200k-style byte-level BPE, 60 added tokens).
     "inkling": ("hub", "thinkingmachines/Inkling-2-Mini"),
+    # Qwen4-35B-A3B: no root tokenizer.json (the native path is tiktoken); the
+    # conventional tokenizer lives in tokenizer-compat/ (TokenizersBackend).
+    "qwen4": ("hub", "Qwen/Qwen4-35B-A3B-FP8"),
 }
+
+# A family's tokenizer files in a subdirectory of the snapshot, not its root.
+SUBDIRS = {"qwen4": "tokenizer-compat"}
 
 SPECIALS = {
     "qwen3": ["<|im_start|>", "<|im_end|>", "<|endoftext|>", "<think>", "</think>"],
@@ -61,6 +67,7 @@ SPECIALS = {
     "ripple_base": ["<|im_start|>", "<|im_end|>", "<|endoftext|>", "<|pad|>"],
     "twil": ["<|im_start|>", "<|im_end|>", "<s>", "<think>", "</think>", "<tool_call>"],
     "inkling": ["<|message_user|>", "<|content_text|>", "<|end_message|>", "<|message_model|>", "<|endoftext|>"],
+    "qwen4": ["<|im_start|>", "<|im_end|>", "<|endoftext|>", "<think>", "</think>"],
 }
 
 CORPUS = [
@@ -157,15 +164,19 @@ def random_strings(seed: int, n: int) -> list[str]:
     return out
 
 
-def resolve(kind: str, where: str) -> Path | None:
+def resolve(kind: str, where: str, subdir: str | None = None) -> Path | None:
     if kind == "dir":
         p = Path(os.path.expanduser(where))
+        if subdir:
+            p = p / subdir
         return p if (p / "tokenizer.json").is_file() else None
     repo = HUB / ("models--" + where.replace("/", "--"))
     ref = repo / "refs" / "main"
     if not ref.is_file():
         return None
     snap = repo / "snapshots" / ref.read_text().strip()
+    if subdir:
+        snap = snap / subdir
     return snap if (snap / "tokenizer.json").is_file() else None
 
 
@@ -339,7 +350,8 @@ def main() -> int:
     for family, (kind, where) in FAMILIES.items():
         if only is not None and family not in only:
             continue
-        ckpt = resolve(kind, where)
+        subdir = SUBDIRS.get(family)
+        ckpt = resolve(kind, where, subdir)
         if ckpt is None:
             print(f"skip {family}: no tokenizer.json for {where}", file=sys.stderr)
             continue
@@ -402,7 +414,8 @@ def main() -> int:
         golden = {
             "family": family,
             "checkpoint": where if kind == "hub" else Path(where).name,
-            "revision": ckpt.name if kind == "hub" else None,
+            "revision": ckpt.parent.name if subdir else ckpt.name if kind == "hub" else None,
+            "subdir": subdir,
             "tokenizerClass": type(tok).__name__,
             "transformers": transformers.__version__,
             "tokenizers": tokenizers.__version__,

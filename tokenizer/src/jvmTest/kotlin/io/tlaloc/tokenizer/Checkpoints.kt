@@ -20,11 +20,13 @@ internal object Checkpoints {
     fun directory(golden: JsonObject): Path? {
         val checkpoint = golden.str("checkpoint")
         val revision = (golden["revision"] as? io.tlaloc.core.io.JsonString)?.value
-        val dir = if (revision != null) {
+        var dir = if (revision != null) {
             home.resolve(".cache/huggingface/hub/models--${checkpoint.replace("/", "--")}/snapshots/$revision")
         } else {
             home.resolve(".cache/tlaloc-checkpoints/$checkpoint")
         }
+        // A family whose tokenizer files sit in a subdirectory (Qwen4's tokenizer-compat/).
+        (golden["subdir"] as? io.tlaloc.core.io.JsonString)?.value?.let { dir = dir.resolve(it) }
         return dir.takeIf { Files.isRegularFile(it.resolve("tokenizer.json")) }
     }
 
