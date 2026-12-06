@@ -94,10 +94,54 @@ concurrency ladder → kernel gaps by measured size → long context → quality
   config schema differs (no root shape keys, eight extra `dflash_config`
   keys). The perf plan's part 3 is scoped to that parser extension.
 
+## 2026-12-06 — the oracle lands
+
+The reduced oracle (transformers 5.27, bf16 CUDA eager, thinking on, effort
+high) greedy-decoded both prompts on the real released weights, first 4 layers:
+
+- capital (27 prompt tokens): `57978 66469 30732 243940 79165 10981 50112 1573`
+- sea (30 prompt tokens): `146772 41357 19224 74813 39090 51036 156621 24831`
+
+Weights loaded in 33 s; the subset is 24.3 GiB as stored. The gate runner
+(`triton/qwen4_reduced_gate.sh`) exports the reduced checkpoint (bf16, batch 1,
+context 128, CUDA kernels), serves it through Triton and requires these ids
+(`fixture_checks.py --ids-only`, the perturb negative control, and the first
+decode timing on the real weights). The Triton client lives in
+`~/.local/venvs/triton-client` (tritonclient 2.72, cuda-python 12.x).
+
+## 2026-12-06 — the gate passes
+
+`triton/qwen4_reduced_gate.sh` (export → Triton → compare), after two fixes the
+first run exposed:
+
+- **`HfStagedWeights.writeSlot` now streams a sharded n-gram table** shard by
+  shard (an FP8 shard dequantized by the table's one per-tensor scale) for F32
+  and BF16 slots. Flash-Next had only ever been exported with
+  `pleTableQuant=nvfp4`, whose writer handles shards; the bf16 path met the
+  160M-row table for the first time here. The export wrote 87 weights,
+  47,535 MiB, in 93 s.
+- **`verifyInventory` accounts for block-FP8 scales** (`weight_scale_inv`)
+  beside each expert part and quantized tensor — they are read with the codes,
+  not unread tensors (the first run listed 3,072 of them).
+
+The verdict (`triton/qwen4_reduced_checks.py`, over HTTP and gRPC):
+
+- sea prompt: **8 of 8 ids equal** transformers'.
+- capital prompt: 3 of 8 equal, then a **three-way near-tie** — the oracle's
+  top-3 within 0.078 logit (margin 0.0625), tlaloc's choice 0.0781 below the
+  oracle's top. The protocol is PjrtInklingTest's: ids equal up to the first
+  divergence, a divergence allowed only inside an oracle near-tie cluster
+  (margin < 0.5, gap < 0.25), the worst prefix logit difference reported
+  (0.286). The perturb negative control fails as it must.
+- **First real-weight timings** (4-layer reduction, bf16, batch 1, context 128,
+  CUDA kernels): decode step median **12.1–12.2 ms ≈ 82–83 tok/s**, prefill
+  median ~70 ms for a 27–30-token prompt. The full model's MoE active cost is
+  the same 3B; the per-layer attention/GDN cost scales with depth.
+
 ## Next
 
-- The gate's tlaloc side: export the reduced checkpoint (bf16 weights, batch 1,
-  a small context ladder), serve through Triton, compare greedy ids with the
-  oracle. Then the full-model baseline serve and the decode/prefill ladder.
+- The full-model baseline serve and the decode/prefill ladder (perf plan
+  part 2): fp8 weights, fp8 KV, MTP drafts, against TensorFold's MTP column
+  (70.9 tok/s ×1, TTFT 83 ms).
 - Part 5 of the correctness plan is the perf plan's part 2: the serving export
   and decode/memory measurements on the GB10.

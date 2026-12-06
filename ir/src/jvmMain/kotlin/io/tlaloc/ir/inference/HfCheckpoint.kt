@@ -369,6 +369,11 @@ class HfCheckpoint private constructor(
             val parts = expertParts(role)
             if (parts != null && parts.all { it in weights.names }) {
                 expected += parts
+                // Each part's scales are read with it (block FP8's weight_scale_inv included).
+                for (p in parts) {
+                    val base = p.removeSuffix(".weight")
+                    expected += listOf("$base.weight_scale", "$base.weight_scale_2", "$base.weight_scale_inv").filter { it in weights.names }
+                }
                 continue
             }
             val shards = tableShards(role)
@@ -386,7 +391,7 @@ class HfCheckpoint private constructor(
             }
             // A quantized weight's scales are read with it.
             val base = name.removeSuffix(".weight")
-            expected += listOf("$base.weight_scale", "$base.weight_scale_2").filter { it in weights.names }
+            expected += listOf("$base.weight_scale", "$base.weight_scale_2", "$base.weight_scale_inv").filter { it in weights.names }
         }
         // A tied checkpoint's stored copy of the head is accounted for by
         // verifyTiedHead, not left over.

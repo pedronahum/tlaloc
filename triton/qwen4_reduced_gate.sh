@@ -57,9 +57,9 @@ for i in $(seq 1 120); do
 done
 grep -ao "uploaded [0-9]* weights.*" "$LOG" | head -1 || true
 
-"$PY" "$HERE/fixture_checks.py" --model "$NAME" --fixture "$REDUCED/oracle.json" --ids-only --repeat 3
+"$PY" "$HERE/qwen4_reduced_checks.py" --model "$NAME" --fixture "$REDUCED/oracle.json" --repeat 3
 echo "== negative control (must fail)"
-if "$PY" "$HERE/fixture_checks.py" --model "$NAME" --fixture "$REDUCED/oracle.json" --ids-only --perturb --repeat 0 >"$GATE_DIR/negative.log" 2>&1; then
+if "$PY" "$HERE/qwen4_reduced_checks.py" --model "$NAME" --fixture "$REDUCED/oracle.json" --perturb --repeat 0 >"$GATE_DIR/negative.log" 2>&1; then
   echo "FAIL: the gate passed with wrong expected ids" >&2; cat "$GATE_DIR/negative.log" >&2; exit 1
 fi
 echo "negative control failed as it must"

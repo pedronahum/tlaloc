@@ -277,6 +277,12 @@ object HfStagedWeights {
                 HfDecoderGraph.Fp4Slot.SCALE2 -> 4L * p.scale2.size
             }
         }
+        // An n-gram table stored in row shards: stream shard by shard, an FP8
+        // shard dequantized by the table's one per-tensor scale. The whole table
+        // is larger than a JVM array (Qwen4-35B-A3B: 160M rows x 128).
+        ckpt.tableShards(role)?.let { shards ->
+            return writeTableShards(ckpt, role, shards, slot.type.dtype, out)
+        }
         when (slot.type.dtype) {
             I8, io.tlaloc.core.F8E4M3FN -> {
                 val q = if (isExperts(role)) quantizeExperts(ckpt, config, role) else quantize(ckpt, config, sources[index], blockBytes)
@@ -364,6 +370,49 @@ object HfStagedWeights {
                     "staged as F32, BF16 or (quantized) I8",
             )
         }
+    }
+
+    /** One n-gram table shard at a time: [writeSlot]'s streaming path for a sharded table. */
+    private fun writeTableShards(
+        ckpt: HfCheckpoint,
+        role: DecoderWeightRole,
+        shards: List<String>,
+        dtype: io.tlaloc.core.DType,
+        out: OutputStream,
+    ): Long {
+        val scale = ckpt.tableScale(role)
+        var written = 0L
+        for (name in shards) {
+            val pe = ckpt.entryNamed(name)
+            require(pe.dims.size == 2) { "HfStagedWeights: table shard '$name' is ${pe.dims.toList()}, not [rows, dim]" }
+            val n = pe.dims[0] * pe.dims[1]
+            val values = FloatArray(n)
+            if (pe.wireDType == "F8_E4M3") {
+                val sc = scale ?: throw JsonException("HfStagedWeights: '$name' is fp8 with no weight_scale for its table")
+                val codes = ByteArray(n)
+                ckpt.readBytesNamed(name, 0, codes, 0, n)
+                for (i in 0 until n) values[i] = io.tlaloc.core.f8e4m3fnToFloat(codes[i]) * sc
+            } else {
+                ckpt.loadNamed(name).toF32Array().copyInto(values)
+            }
+            written += when (dtype) {
+                BF16 -> writeBf16(values, out)
+                F32 -> {
+                    val buf = java.nio.ByteBuffer.allocate(4 * 65536).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    var i = 0
+                    while (i < values.size) {
+                        buf.clear()
+                        val k = minOf(65536, values.size - i)
+                        for (j in 0 until k) buf.putFloat(values[i + j])
+                        out.write(buf.array(), 0, 4 * k)
+                        i += k
+                    }
+                    4L * values.size
+                }
+                else -> throw JsonException("HfStagedWeights: table slot is $dtype; weights are staged as F32 or BF16")
+            }
+        }
+        return written
     }
 
     /**
