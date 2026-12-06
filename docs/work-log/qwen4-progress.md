@@ -212,12 +212,34 @@ intermediate/head_dim for a MoE target, optional num_target_layers;
 `verifyInventory` also accounts for ModelOpt `input_scale` (static activation
 calibration, inert for the dynamic path).
 
+## 2026-12-06 — DFlash2 integrated; the GR tap semantics open; pivot to MTP step time
+
+The causal draft graph landed and is certified (own-dims fixture: half the
+target's head_dim, double the intermediate, causal, own rotary — matches the
+doubles reference; the rotateHalf width, the attention softmax scale and rope
+width, the draft KV pool dims, the GDN state chaining and the manifest/C++
+state-pool contracts all fixed along the way). A real norm bug was found: the
+draft's layer norms use the target's 1+w gain (drafter input_layernorm weights
+average 0.14, target q_norm 0.30 — both 1+w); its hidden_norm/final norm stay
+plain (~0.95).
+
+But acceptance stays ~0.1 of 7 across four tap reductions (mean-after, GR-read
+mix-entering, mean-entering, mean-after with the norm fix) — the tap CONTENT for
+a gated-residual target is still wrong. SGLang keeps the streams widened between
+layers and captures at the attention-stage entry; the reduction to the single
+hidden the fc expects (5 × 2048) is in a capture path not yet pinned down. Two
+transformers probes to dump the real widened states failed cleanly under the
+watchdog (modelopt quant skipped → ~110 GB; compressed-tensors cannot match the
+per-expert modules). The decisive experiment left is a graph-side tap dump.
+Recorded as the open DFlash2 item (~107 tok/s lever).
+
+**Pivot:** the certified MTP path (v3) is 52.5 tok/s at a 39.3 ms step; Flash-Next
+ran the same kernels at 24.5 ms on a bigger model. Closing that gap (≈2.07 / 26 ms
+≈ 80 tok/s) beats the 70.9 MTP column and reaches 79.4 without DFlash2.
+
 ## Next
 
-- **The causal draft graph** (causal block mask + 2048 sliding window) with a
-  parity fixture — the DFlash2 serving lever.
-- Quality gate (GSM8K/MATH subsets) on v3; the sampled comparison (temp 0.7,
-  top_k 20) on the sampling export.
-- Step-time profiling (39.3 ms vs Flash-Next's 24.5 on a bigger model) — the
-  residue may be the full-vocab draft head or a kernel gap.
-- A fused fp8 MoE kernel (part 5A) for the apples-to-apples FP8 parity.
+- Serve v3 (NVFP4 + MTP), profile the decode step, close the step-time gap.
+- The DFlash2 GR tap-dump experiment when budget allows.
+- Quality gate (GSM8K/MATH) on v3; the sampled (temp 0.7) comparison; the
+  concurrency ladder.

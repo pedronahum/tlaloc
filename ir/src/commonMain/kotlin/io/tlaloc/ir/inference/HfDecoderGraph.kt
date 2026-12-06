@@ -1559,13 +1559,14 @@ object HfDecoderGraph {
                         poolOuts += vc
                         att
                     }
-                    // A DFlash tap of a gated-residual layer: SGLang captures at the layer's
-                    // attention-stage input (attn_boundary.prepare, capture_gathered) — the
-                    // GR Read's mixed hidden entering the layer, not the widened streams.
-                    if (dflash != null && l in dflash.targetLayers) draftTaps += x
                     val s1 = inject(s0, flat, lw(DecoderLayerPart.ATTN_HC_INJECT), mixed)
                     val (x2, flat2) = gatedMix(s1, lw(DecoderLayerPart.MLP_HC_NORM), lw(DecoderLayerPart.MLP_HC_DOWN), lw(DecoderLayerPart.MLP_HC_UP))
                     streams = inject(s1, flat2, lw(DecoderLayerPart.MLP_HC_INJECT), mlpOut(x2, l, layerSpec))
+                    // A DFlash tap of a gated-residual layer: the layer's output streams,
+                    // mean-reduced to one hidden (variant under test, with the draft norms fixed).
+                    if (dflash != null && l in dflash.targetLayers) {
+                        draftTaps += op(OpKind.MEAN, listOf(streams!!), DxirType(F32, listOf(r, d)), attrs = mapOf("reduction_dims" to listOf(1)))
+                    }
                     continue
                 }
                 if (layerSpec.hyperConnections) {
@@ -1925,7 +1926,9 @@ object HfDecoderGraph {
                     var q: DxirNode = f32(op(OpKind.EMBEDDING, listOf(weight(DecoderWeightRole.EmbedTokens), reshape(tokensQ, n)), DxirType(wdt, listOf(n, d))))
                     for ((i, ls) in dflash.layers.withIndex()) {
                         val l = mtpLayer + i
-                        val x = rmsNorm(q, layerWeight(l, DecoderLayerPart.INPUT_LAYERNORM), listOf(n, d))
+                        // The draft is trained in the target's framework: its layer norms carry
+                        // the target's gain convention (Qwen4's are 1+w, weights ~0.14).
+                        val x = rmsNorm(q, layerWeight(l, DecoderLayerPart.INPUT_LAYERNORM), listOf(n, d), plusOne = config.layerNormGainPlusOne)
                         val attDelta = convDelta(x, layerWeight(l, DecoderLayerPart.ATTN_CONV_PROJ))
                         val attBase = layerWeight(l, DecoderLayerPart.ATTN_CONV_BASE)
                         val (att, kc, vc) = attention(
@@ -1936,7 +1939,7 @@ object HfDecoderGraph {
                         draftPools[2 * i] = kc
                         draftPools[2 * i + 1] = vc
                         val hA = add(q, convolve(att, attBase, attDelta, 1))
-                        val y = rmsNorm(hA, layerWeight(l, DecoderLayerPart.POST_ATTENTION_LAYERNORM), listOf(n, d))
+                        val y = rmsNorm(hA, layerWeight(l, DecoderLayerPart.POST_ATTENTION_LAYERNORM), listOf(n, d), plusOne = config.layerNormGainPlusOne)
                         val mlpDelta = convDelta(y, layerWeight(l, DecoderLayerPart.MLP_CONV_PROJ))
                         val mlpBase = layerWeight(l, DecoderLayerPart.MLP_CONV_BASE)
                         q = add(hA, convolve(mlpOut(convolve(y, mlpBase, mlpDelta, 0), l, ls, interOverride = dint), mlpBase, mlpDelta, 1))
