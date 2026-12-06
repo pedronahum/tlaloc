@@ -89,6 +89,16 @@ killer kills bystanders; cgroup caps do not constrain CUDA).
    (refuse a non-default by name, as everywhere), and cross-check `mask_token`
    against `mask_token_id`. Then serve with it and measure against 79.4 tok/s ×1
    and the concurrency ladder; acceptance rate per prompt class recorded.
+   The drafter's README (fetched 2026-12-06): 5 GQA layers (16 q / 2 kv heads,
+   window 2048), verification width 8 (anchor + 7), 395M bf16 params; acceptance
+   length greedy 5.80 GSM8K / 4.66 pooled (SpecForge, GB300, NVFP4 target,
+   40,960 context). **Open question:** it says "causal" layers where Ripple's
+   draft is read non-causal (`is_causal: false` required) — resolve against
+   SGLang's dflash2 modeling before assuming the draft graph is unchanged.
+   **An alternative target exists:** `RadixArk/Qwen4-35B-A3B-NVFP4` — our
+   native NVFP4 W4A4 MoE path (the Ripple kernels) could serve it; the published
+   comparison is FP8, so FP8 stays the apples-to-apples baseline and NVFP4 is a
+   candidate edge, quality-gated.
 4. **The concurrency ladder.** ×2/×4/×8/×16 prose and code, aggregate and
    per-stream, TTFT; KV pool sized for the streams (FP8 KV, 256-token pages);
    cohort wait per the measured recommendations. Targets: 107.8 / 155.1 /
