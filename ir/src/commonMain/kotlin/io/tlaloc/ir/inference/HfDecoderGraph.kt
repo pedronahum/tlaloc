@@ -1983,14 +1983,27 @@ object HfDecoderGraph {
                     val nextTokens = if (verify) g else concat(listOf(g, const(0, iT(b, k))), 1)
                     val chain: List<DxirNode> = if (verify) {
                         val liveNext = isOne(liveQ)
-                        listOf(
+                        val base4 = listOf(
                             where(liveNext, concat(listOf(anchor, draftsOut), 1), tokenIds),
                             where(liveNext, posQ, positions),
                             where(isOne(liveB), add(pos0, const(t2, iT(b))), seqLens),
                             where(isOne(reshape(liveQ, n)), slotsQ, slotMapping),
                         )
+                        // A target with linear state (Qwen4's GDN) chains its state slots and commit too.
+                        if (spec.commitsState) {
+                            fun col(j: Int) = slice(stateCommit!!, listOf(0, j), listOf(b, j + 1))
+                            val commit2 = concat(listOf(col(1), col(0), reshape(add(accepted, const(1, iT(b))), b, 1)), 1)
+                            val live3 = op(
+                                OpKind.BROADCAST, listOf(reshape(isOne(liveB), b, 1)), DxirType(boolType, listOf(b, 3)),
+                                attrs = mapOf("broadcast_dimensions" to listOf(0, 1)),
+                            )
+                            base4 + listOf(where(isOne(liveB), col(1), stateSlots!!), where(live3, commit2, stateCommit!!))
+                        } else {
+                            base4
+                        }
                     } else {
-                        listOf(const(0, iT(b, t2)), const(0, iT(b, t2)), const(1, iT(b)), const(-1, iT(n)))
+                        val base4 = listOf(const(0, iT(b, t2)), const(0, iT(b, t2)), const(1, iT(b)), const(-1, iT(n)))
+                        if (spec.commitsState) base4 + listOf(const(0, iT(b)), const(0, iT(b, 3))) else base4
                     }
                     return listOf(nextTokens, accepted, draftsOut) + chain + poolOuts + draftPools
                 }
