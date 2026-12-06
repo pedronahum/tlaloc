@@ -92,9 +92,20 @@ killer kills bystanders; cgroup caps do not constrain CUDA).
    The drafter's README (fetched 2026-12-06): 5 GQA layers (16 q / 2 kv heads,
    window 2048), verification width 8 (anchor + 7), 395M bf16 params; acceptance
    length greedy 5.80 GSM8K / 4.66 pooled (SpecForge, GB300, NVFP4 target,
-   40,960 context). **Open question:** it says "causal" layers where Ripple's
-   draft is read non-causal (`is_causal: false` required) — resolve against
-   SGLang's dflash2 modeling before assuming the draft graph is unchanged.
+   40,960 context). **Resolved against SGLang's source (2026-12-06):**
+   `dflash.py`'s `_get_dflash_layer_attention_params` — no `layer_types` (the
+   Qwen4 config's case) gives every layer `ENCODER_ONLY`, **non-causal full
+   attention**, the graph we already read for Ripple; the README's "causal /
+   window 2048" describes training, not this config's inference path.
+   `dflash_utils.py`'s defaults: `attention_mode gqa`, `output_multiplier 1.0`,
+   `attention_sink_bias false`, `attention_value_scale null`,
+   `final_logit_softcapping null`, `projector_type null`, `mask_token
+   "<|MASK|>"`. The extension: detect the minimal spelling, take heads/kv/
+   vocab/rope from the target (the worker merges them), `head_dim =
+   hidden_size / num_attention_heads` (128, not the target's 256 — sglang's own
+   fallback), the draft's own `intermediate_size` (6144), five non-causal
+   layers bounded by TRAINING_CONTEXT, and accept the inert-at-default keys
+   with their values checked, refusing a non-default by name.
    **An alternative target exists:** `RadixArk/Qwen4-35B-A3B-NVFP4` — our
    native NVFP4 W4A4 MoE path (the Ripple kernels) could serve it; the published
    comparison is FP8, so FP8 stays the apples-to-apples baseline and NVFP4 is a
