@@ -40,6 +40,7 @@ class HfRippleDFlash2Test {
 
     private val targetDir: Path = Files.createTempDirectory("tiny-ripple")
     private val draftDir: Path = Files.createTempDirectory("tiny-ripple-draft")
+    private val causalDraftDir: Path = Files.createTempDirectory("tiny-ripple-draft-causal").also { writeDraft(it, causal = true) }
     private val targetWeights = HfRippleParityTest.writeTinyRipple(targetDir)
     private val draftWeights = writeDraft(draftDir).also {
         // TLALOC_KEEP_TINY_RIPPLE=<dir>: write the tiny_ripple and tiny_ripple_dflash2 fixtures there.
@@ -53,6 +54,7 @@ class HfRippleDFlash2Test {
     fun remove() {
         targetDir.toFile().deleteRecursively()
         draftDir.toFile().deleteRecursively()
+        causalDraftDir.toFile().deleteRecursively()
     }
 
     private fun ints(v: FloatArray) = v.map { it.toInt() }
@@ -190,6 +192,81 @@ class HfRippleDFlash2Test {
             assertEquals(List(K + 1) { bs + next + it }, ints(step[6]), "step $s, chained slots")
         }
         assertTrue(seen.containsAll(listOf(0, 1, 2, K)), "accepted counts seen: $seen")
+    }
+
+    /**
+     * The causal draft block (the Qwen4 drafter's `is_causal: true`): the same
+     * verify-step parity against the reference with per-row attention lengths —
+     * each query row attends up to its own position, not the block's end.
+     */
+    @Test
+    fun causalDraftsMatchTheReference() {
+        val (config, staged) = HfCheckpoint.open(targetDir, draftDir = causalDraftDir).use { ckpt ->
+            val c = ckpt.config.copy(weightDType = F32, mtpDraftTokens = K)
+            c to HfStagedWeights.stage(ckpt, c)
+        }
+        assertTrue(config.dflash!!.causal)
+        val bs = 4
+        val context = 36
+        val model = config.toDecodeModelShape(numBlocks = 1 + context / bs, blockSize = bs)
+        val bucket = DecodeBucket(1, context)
+        val chunk = 8
+        val prefill = HfDecoderGraph.build(HfDecoderGraph.spec(config, model, bucket, DecodeGraphKind.PREFILL, prefillChunk = chunk), config)
+        val verifySpec = HfDecoderGraph.spec(config, model, bucket)
+        val verify = HfDecoderGraph.build(verifySpec, config)
+        val lead = verifySpec.leadingOutputs
+        val poolTypes = verifySpec.inputs.filter { it.role == DecodeSlotRole.KV_POOL_IN }.map { it.type }
+        val tables = FloatArray(context / bs) { (1 + it).toFloat() }
+        val target = HfRippleParityTest.Reference(targetWeights)
+        val draft = DraftReference(draftWeights, targetWeights, causal = true)
+        var pools: List<FloatArray> = poolTypes.map { FloatArray(it.dims.fold(1) { a, b -> a * b }) }
+        val pad = chunk - PROMPT.size
+        val first = DxirInterpreter.evalFunction(prefill, buildList {
+            add(FloatArray(chunk) { if (it < pad) 0f else PROMPT[it - pad].toFloat() })
+            add(FloatArray(chunk) { if (it < pad) 0f else (it - pad).toFloat() })
+            add(tables)
+            add(floatArrayOf(PROMPT.size.toFloat()))
+            add(FloatArray(chunk) { if (it < pad) -1f else (bs + it - pad).toFloat() })
+            addAll(pools)
+            addAll(staged)
+        })
+        pools = first.drop(lead)
+        fun best(ids: List<Int>) = target.logits(ids).last().let { l -> l.indices.maxByOrNull { l[it] }!! }
+        var context0 = PROMPT
+        var pending = ints(first[0])[0]
+        var drafts = ints(first[2])
+        assertEquals(draft.drafts(context0, pending, K), drafts, "the prefill's causal drafts")
+        for ((s, wantAccepted) in listOf(-1, K, 0, 1).withIndex()) {
+            val given = ArrayList(drafts)
+            if (wantAccepted >= 0) {
+                var seq = context0 + pending
+                for (j in 0 until K) {
+                    val truth = best(seq)
+                    given[j] = if (j < wantAccepted) truth else (truth + 1) % VOCAB
+                    seq = seq + given[j]
+                }
+            }
+            val n = context0.size
+            val tokens = listOf(pending) + given
+            val step = DxirInterpreter.evalFunction(verify, buildList {
+                add(FloatArray(K + 1) { tokens[it].toFloat() })
+                add(FloatArray(K + 1) { (n + it).toFloat() })
+                add(tables)
+                add(floatArrayOf((n + K + 1).toFloat()))
+                add(FloatArray(K + 1) { (bs + n + it).toFloat() })
+                addAll(pools)
+                addAll(staged)
+            })
+            pools = step.drop(lead)
+            val g = ints(step[0])
+            val accepted = ints(step[1])[0]
+            if (wantAccepted >= 0) assertEquals(wantAccepted, accepted, "step $s")
+            for (j in 0..K) assertEquals(best(context0 + tokens.take(j + 1)), g[j], "step $s, token $j")
+            context0 = context0 + tokens.take(accepted + 1)
+            pending = g[accepted]
+            drafts = ints(step[2])
+            assertEquals(draft.drafts(context0, pending, K), drafts, "step $s's causal drafts, $accepted accepted")
+        }
     }
 
     /**
@@ -423,7 +500,11 @@ class HfRippleDFlash2Test {
     }
 
     /** The draft from the target's reference: context K/V from the taps, then the query block. */
-    private class DraftReference(private val w: Map<String, FloatArray>, private val targetWeights: Map<String, FloatArray>) {
+    private class DraftReference(
+        private val w: Map<String, FloatArray>,
+        private val targetWeights: Map<String, FloatArray>,
+        private val causal: Boolean = false,
+    ) {
         private val target = HfRippleParityTest.Reference(targetWeights)
 
         private fun rms(x: DoubleArray, gain: FloatArray): DoubleArray {
@@ -488,9 +569,10 @@ class HfRippleDFlash2Test {
                 fun valueOf(v: DoubleArray) = heads(proj(v, p + "self_attn.v_proj.weight", KV * HD), KV)
                 val keys = List(n) { keyOf(fc[it], it) } + List(k + 1) { keyOf(xc[it], positions[it]) }
                 val values = List(n) { valueOf(fc[it]) } + List(k + 1) { valueOf(xc[it]) }
-                val end = n + k + 1
-                val from = maxOf(0, end - window)
                 val att = List(k + 1) { r ->
+                    // Causal: each row attends up to its own position; else the block's end.
+                    val end = if (causal) n + r + 1 else n + k + 1
+                    val from = maxOf(0, end - window)
                     val q = heads(proj(xc[r], p + "self_attn.q_proj.weight", HEADS * HD), HEADS)
                         .map { rms(it, w.getValue(p + "self_attn.q_norm.weight")) }.map { if (nope) it else rope(it, positions[r]) }
                     val flat = DoubleArray(HEADS * HD)
@@ -571,7 +653,7 @@ class HfRippleDFlash2Test {
              "tie_word_embeddings": false, "vocab_size": $VOCAB}
         """.trimIndent()
 
-        fun writeDraft(dir: Path): Map<String, FloatArray> {
+        fun writeDraft(dir: Path, causal: Boolean = false): Map<String, FloatArray> {
             val rng = Random(20261106)
             val groups = HIDDEN / GROUP
             fun linear(o: Int, i: Int) = FloatArray(o * i) { (0.25 * rng.nextGaussian()).toFloat() }
@@ -607,7 +689,7 @@ class HfRippleDFlash2Test {
                 dir.resolve("model.safetensors"),
                 w.map { (name, t) -> SafetensorsTensor(name, F32, t.first, HostF32Storage(t.second)) },
             )
-            Files.writeString(dir.resolve("config.json"), DRAFT_CONFIG)
+            Files.writeString(dir.resolve("config.json"), DRAFT_CONFIG.replace("\"is_causal\": false", "\"is_causal\": $causal"))
             return w.mapValues { it.value.second }
         }
     }
