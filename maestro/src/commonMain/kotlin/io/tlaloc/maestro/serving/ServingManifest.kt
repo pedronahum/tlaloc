@@ -193,13 +193,16 @@ data class ServingManifest(
                 val (_, hv, dk, dv) = ls.recurrentStateDims
                 val records = 1 + model.mtpDraftTokens
                 val full = committed && !perToken
+                val dflash = e.inputs.any { it.name.startsWith("draftKeyCache") }
                 val want = ls.poolDims ?: ls.layers.flatMap { listOf(ls.convStateDims, ls.recurrentStateDims) } +
                     // A committed delta rule's records, a committed conv's, then the MTP head's carried
                     // hidden states (and their records), one per state slot.
                     (if (committed) ls.layers.map { listOf(ls.numSlots, records, hv, dk + dv + 4) } else emptyList()) +
                     (if (full) ls.layers.map { listOf(ls.numSlots, records, ls.convStateDims[2]) } else emptyList()) +
-                    (if (speculative) listOf(listOf(ls.numSlots, 1, 1, headWidth)) else emptyList()) +
-                    (if (full) listOf(listOf(ls.numSlots, records, 1, headWidth)) else emptyList())
+                    // The MTP head's carried hidden states; a DFlash2 draft (its layers keep
+                    // draftKeyCache pools) reads the target's tapped layers instead and carries none.
+                    (if (speculative && !dflash) listOf(listOf(ls.numSlots, 1, 1, headWidth)) else emptyList()) +
+                    (if (full && !dflash) listOf(listOf(ls.numSlots, records, 1, headWidth)) else emptyList())
                 require(pools == want) {
                     "ServingManifest: entry ${e.entryId} has STATE_POOL_IN slots $pools; the linear layers " +
                         "${ls.layers} have $want"
