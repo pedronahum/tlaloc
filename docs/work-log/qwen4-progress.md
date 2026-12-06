@@ -80,13 +80,19 @@ concurrency ladder → kernel gaps by measured size → long context → quality
 
 - **The correctness gate** (part 4b): `harness/python/qwen4_reduced_oracle.py`
   writes a reduced-depth copy of the released FP8 weights (first 4 layers, the
-  real PLE table, embeddings and head; the subset as stored, ~27 GB) and its
-  transformers 5.27 greedy oracle on the CPU in bf16 (the GPU pool stays free
-  for tlaloc's side), under a MemAvailable watchdog. FP8 loading needs
-  `accelerate`, installed into the overlay with `--no-deps`. tlaloc's side
-  runs the exported artifact through Triton — the export streams weights slot
-  by slot (`HfStagedWeights.writeSlot`), so the 160M-row table never becomes a
-  JVM array; the backend reads them to the device in 256 MiB pieces.
+  real PLE table, embeddings and head; the subset as stored, 24.3 GiB) and its
+  transformers 5.27 greedy oracle in bf16 on the GPU, under a MemAvailable
+  watchdog, serial with tlaloc's side. Two findings on the way: FP8 loading
+  needs `accelerate` (installed into the overlay with `--no-deps`), and the
+  qwen4_moe modeling launches Triton kernels that refuse CPU tensors — a
+  CPU-only oracle is not possible for this family. tlaloc's side runs the
+  exported artifact through Triton — the export streams weights slot by slot
+  (`HfStagedWeights.writeSlot`), so the 160M-row table never becomes a JVM
+  array; the backend reads them to the device in 256 MiB pieces.
+- **The DFlash2 drafter** (`RadixArk/Qwen4-35B-A3B-Dflash2`, downloaded): its
+  81 tensors carry exactly the names the reader reads for Ripple; only the
+  config schema differs (no root shape keys, eight extra `dflash_config`
+  keys). The perf plan's part 3 is scoped to that parser extension.
 
 ## Next
 

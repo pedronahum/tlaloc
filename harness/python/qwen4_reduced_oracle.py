@@ -9,12 +9,12 @@ the default 4), the real PLE n-gram table, embeddings, final norm and head —
 Writes:
   <out>/checkpoint/   the reduced config + the selected tensors AS STORED
                       (FP8 codes and scales), for tlaloc's own dequantization
-  <out>/oracle.json   transformers 5.27 greedy ids and f32 logits, CPU bf16
+  <out>/oracle.json   transformers 5.27 greedy ids and f32 logits, CUDA bf16
                       eager, thinking on, the compat chat template
 
-The oracle runs on the CPU so the GPU pool stays free for tlaloc's side; a
-watchdog thread exits if MemAvailable falls below 6 GiB (the GB10's OOM killer
-kills bystanders). Run with the qwen4 overlay:
+The oracle runs on the GPU (the modeling's Triton kernels refuse CPU tensors),
+serial with tlaloc's side; a watchdog thread exits if MemAvailable falls below
+6 GiB (the GB10's OOM killer kills bystanders). Run with the qwen4 overlay:
 
     PYTHONPATH=~/.local/venvs/qwen4-overlay ~/.local/venvs/vllm/bin/python \
         harness/python/qwen4_reduced_oracle.py <fp8-snapshot-dir> <out> [--layers 4] [--tokens 8]
@@ -125,11 +125,14 @@ def main():
         elif src.is_file():
             dst.write_bytes(src.read_bytes())
 
-    # The oracle: transformers loads the reduced checkpoint, dequantizing FP8.
+    # The oracle: transformers loads the reduced checkpoint, dequantizing FP8,
+    # straight onto the GPU (the qwen4_moe modeling launches Triton kernels that
+    # refuse CPU tensors). Serial with tlaloc's side, so the pool is free.
     from transformers import AutoModelForCausalLM, AutoTokenizer
     print(f"loading the reduced model (MemAvailable {mem_available_gib():.1f} GiB)", flush=True)
     model = AutoModelForCausalLM.from_pretrained(
-        out / "checkpoint", dtype=torch.bfloat16, attn_implementation="eager", low_cpu_mem_usage=True)
+        out / "checkpoint", dtype=torch.bfloat16, attn_implementation="eager",
+        device_map="cuda:0", low_cpu_mem_usage=True)
     model.eval()
     tok = AutoTokenizer.from_pretrained(ckpt / "tokenizer-compat")
     prompts = [
@@ -137,7 +140,7 @@ def main():
         ("sea", "Write a short paragraph about the sea."),
     ]
     fixture = {"oracle": "transformers Qwen4MoeForConditionalGeneration, reduced to the first "
-                         f"{k} layers, bf16 CPU eager, greedy, thinking on",
+                         f"{k} layers, bf16 CUDA eager, greedy, thinking on",
                "layers": k, "maxNew": args.tokens, "prompts": []}
     for kind, text in prompts:
         msgs = [{"role": "user", "content": text}]
