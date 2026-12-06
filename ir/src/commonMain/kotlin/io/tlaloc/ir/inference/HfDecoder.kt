@@ -2652,6 +2652,11 @@ data class DFlash2Config(
     val selectorTopK: Int,
     /** One spec per draft layer. */
     val layers: List<DecoderLayerSpec>,
+    /**
+     * `is_causal`: each query row attends up to its own position (the Qwen4
+     * drafter), not to the block's end (Ripple's non-causal block).
+     */
+    val causal: Boolean = false,
 ) {
     init {
         require(targetLayers.isNotEmpty() && layers.isNotEmpty() && convTaps >= 1 && convGroupSize >= 1 && selectorRank >= 1 && selectorTopK >= 1) {
@@ -2732,9 +2737,7 @@ data class DFlash2Config(
                     refuse("num_target_layers = $ntl, the target has ${target.numLayers}")
                 }
             }
-            if ((root["is_causal"] as? JsonBool)?.value != false) {
-                refuse("is_causal is not false; the causal draft block (the Qwen4 drafter's) is not read yet — the query rows are read as not causal")
-            }
+            val causal = (root["is_causal"] as? JsonBool)?.value ?: refuse("no is_causal")
             if ((root["attention_bias"] as? JsonBool)?.value == true) refuse("attention_bias = true")
             val theta = (root["rope_theta"] as? JsonNumber)?.value ?: refuse("no rope_theta")
             if (theta != target.ropeTheta) refuse("rope_theta = $theta, the target's is ${target.ropeTheta}")
@@ -2769,6 +2772,7 @@ data class DFlash2Config(
                 selectorRank = int(settings, "selector_rank"),
                 selectorTopK = int(settings, "selector_top_k"),
                 layers = layers,
+                causal = causal,
             )
         }
     }

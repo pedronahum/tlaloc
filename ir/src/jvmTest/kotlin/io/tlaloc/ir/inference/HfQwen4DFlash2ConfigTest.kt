@@ -13,12 +13,11 @@ import kotlin.test.assertTrue
  * `qwen4_dflash2_config.json`) against the released Qwen4 target config.
  *
  * The real config is `is_causal: true` with five sliding_attention layers
- * (window 2048): a causal draft block, which the draft graph does not read yet
- * — the parse refuses it by name, and that refusal is pinned here. With
- * `is_causal` flipped to false (the graph's spelling) the rest reads: the
- * draft's own intermediate (6144) and head_dim (128 = hidden/heads, not the
- * target's 256), the optional num_target_layers, and the Qwen4 extras inert at
- * SGLang's defaults, value-checked.
+ * (window 2048): a causal draft block — each query row attends up to its own
+ * position, where Ripple's non-causal block attends to the block's end. Both
+ * spellings read; the draft's own intermediate (6144) and head_dim (128 =
+ * hidden/heads, not the target's 256), the optional num_target_layers, and the
+ * Qwen4 extras inert at SGLang's defaults, value-checked.
  */
 class HfQwen4DFlash2ConfigTest {
 
@@ -30,15 +29,18 @@ class HfQwen4DFlash2ConfigTest {
     private val nonCausal = draftJson.replace("\"is_causal\": true", "\"is_causal\": false")
 
     @Test
-    fun theCausalDraftIsRefusedByName() {
+    fun theCausalDraftReads() {
         assertTrue("\"is_causal\": true" in draftJson)
-        val e = assertFailsWith<JsonException> { DFlash2Config.parse(draftJson, target) }
-        assertTrue("is_causal" in e.message!!, e.message)
+        val d = DFlash2Config.parse(draftJson, target)
+        assertTrue(d.causal)
+        assertEquals(5, d.layers.size)
+        for (l in d.layers) assertEquals(2048, l.slidingWindow)
     }
 
     @Test
     fun theQwen4SpellingReads() {
         val d = DFlash2Config.parse(nonCausal, target)
+        assertTrue(!d.causal)
         assertEquals(listOf(19, 23, 27, 31, 35), d.targetLayers)
         assertEquals(2, d.convTaps)
         assertEquals(16, d.convGroupSize)

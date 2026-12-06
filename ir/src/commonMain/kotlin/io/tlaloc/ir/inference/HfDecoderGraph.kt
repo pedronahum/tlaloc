@@ -1839,9 +1839,15 @@ object HfDecoderGraph {
                             attrs = mapOf("start_indices" to listOf(0, 0), "limit_indices" to listOf(b, ring), "strides" to listOf(1, 1)),
                         )
                     }
-                    // Not causal: every row attends up to the block's end.
-                    val endQ = add(reshape(slice(posQ, listOf(0, k), listOf(b, t2)), b), const(1, iT(b)))
-                    val endB = op(OpKind.BROADCAST, listOf(reshape(endQ, b, 1)), iT(b, t2), attrs = mapOf("broadcast_dimensions" to listOf(0, 1)))
+                    // Causal (the Qwen4 drafter): each row attends up to its own position.
+                    // Not causal (Ripple): every row attends up to the block's end.
+                    val endQ = if (dflash.causal) {
+                        add(posQ, const(1, iT(b, t2)))
+                    } else {
+                        val end = add(reshape(slice(posQ, listOf(0, k), listOf(b, t2)), b), const(1, iT(b)))
+                        op(OpKind.BROADCAST, listOf(reshape(end, b, 1)), iT(b, t2), attrs = mapOf("broadcast_dimensions" to listOf(0, 1)))
+                    }
+                    val endB = endQ
                     val lensQ = reshape(where(cmp(endB, const(lastCap + 1, iT(b, t2)), "GT"), const(lastCap + 1, iT(b, t2)), endB), n)
                     val tokensQ = concat(listOf(anchor, const(dflash.maskTokenId, iT(b, k))), 1)
                     val (rq, rk) = ropeAt(posQFlat)

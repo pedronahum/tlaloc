@@ -75,7 +75,8 @@ class HfRippleDFlash2Test {
             assertTrue(what in m, m)
         }
         refused("\"block_size\"", "\"input_embedding_scale\": 2.0, \"block_size\"", "input_embedding_scale")
-        refused("\"is_causal\": false", "\"is_causal\": true", "is_causal")
+        // is_causal true is the Qwen4 drafter's causal block, read now.
+        assertTrue(DFlash2Config.parse(DRAFT_CONFIG.replace("\"is_causal\": false", "\"is_causal\": true"), target).causal)
         refused("\"num_target_layers\": 5", "\"num_target_layers\": 6", "num_target_layers")
         refused("\"target_layer_ids\": [1, 4]", "\"target_layer_ids\": [1, 9]", "target_layer_ids")
     }
