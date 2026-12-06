@@ -1274,7 +1274,10 @@ sealed class HfModelFamily(
     }
 
     /**
-     * `Qwen4ExpForConditionalGeneration` (`qwen4_exp`: Qwen3.8-Flash-Next),
+     * `Qwen4ExpForConditionalGeneration` (`qwen4_exp`: Qwen3.8-Flash-Next) and
+     * `Qwen4MoeForConditionalGeneration` (`qwen4_moe`: Qwen4-35B-A3B, the same
+     * architecture at other sizes, its config omitting `seed` and
+     * `norm_topk_prob` at transformers' defaults of 1234 and true),
      * text only: [Qwen3_5Moe]'s Gated DeltaNet and gated attention layers with
      * a mixture of experts, carried in `hc_count` residual streams
      * ([GatedResidualConfig]) instead of one, so no layer has an input or
@@ -1285,7 +1288,11 @@ sealed class HfModelFamily(
      * Gated DeltaNet's gated norm multiplies by `sigmoid(z)`
      * (`output_gate_type`). The MTP head (`mtp.*`) is not read.
      */
-    data object Qwen4Exp : HfModelFamily("qwen4_exp", setOf("Qwen4ExpForConditionalGeneration"), setOf("qwen4_exp")) {
+    data object Qwen4Exp : HfModelFamily(
+        "qwen4_exp",
+        setOf("Qwen4ExpForConditionalGeneration", "Qwen4MoeForConditionalGeneration"),
+        setOf("qwen4_exp", "qwen4_moe"),
+    ) {
         override val extraKeys: Set<String> = Qwen3_5Moe.extraKeys + setOf(
             "hc_count", "hc_lowrank", "ple_layer_ids", "ple_embed_dim", "ple_conv_kernel_size", "ngram_size",
             "heads_per_ngram", "ngram_vocab_size_base", "make_ngram_vocab_size_divisible_by", "seed",
