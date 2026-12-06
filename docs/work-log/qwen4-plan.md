@@ -68,10 +68,12 @@ expert, one MTP layer. Verified against the released `config.json` (2026-12-06):
    the disk). A header-only test like `HfQwen4ExpCheckpointTest`: every text and
    MTP tensor mapped to a role, the expert storage layout (stacked vs per-expert)
    as the file actually writes it, the n-gram table's shards and hash buffers.
-   **Open risk:** `loadTable` reads an FP8 table with a *per-tensor*
-   `weight_scale`; Qwen4-FP8 quantizes the table with *block* FP8. If the shards
-   carry `weight_scale_inv`, the table reader needs a block-FP8 arm. This is the
-   one piece of reader work the survey could not settle from the config alone.
+   **Resolved (2026-12-06):** the released index stores the table as 128 FP8
+   shards under one *per-tensor* `weight_scale` — the `loadTable` path that
+   exists — and the routed experts as per-expert *block* FP8 (`weight_scale_inv`),
+   which `expertParts` + `loadNamed` already read. No reader change was needed;
+   `HfQwen4MoeCheckpointTest` pins the inventory, and the stored PLE hash
+   constants equal the ones computed at the default seed.
 3. **Tokenizer and chat template.** The repo ships no root `tokenizer.json`
    (native path: `tiktoken.model` + custom code); `tokenizer-compat/` holds a
    standard `tokenizer.json`, `vocab.json`, `merges.txt` and `chat_template.jinja`.
