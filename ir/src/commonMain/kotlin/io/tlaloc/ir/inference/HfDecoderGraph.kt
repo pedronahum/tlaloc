@@ -1997,7 +1997,7 @@ object HfDecoderGraph {
                                 OpKind.BROADCAST, listOf(reshape(isOne(liveB), b, 1)), DxirType(boolType, listOf(b, 3)),
                                 attrs = mapOf("broadcast_dimensions" to listOf(0, 1)),
                             )
-                            base4 + listOf(where(isOne(liveB), col(1), stateSlots!!), where(live3, commit2, stateCommit!!))
+                            base4 + listOf(where(isOne(liveB), reshape(col(1), b), stateSlots!!), where(live3, commit2, stateCommit!!))
                         } else {
                             base4
                         }
