@@ -103,8 +103,19 @@ killer kills bystanders; cgroup caps do not constrain CUDA).
    per-stream, TTFT; KV pool sized for the streams (FP8 KV, 256-token pages);
    cohort wait per the measured recommendations. Targets: 107.8 / 155.1 /
    231.4 / 233.2 aggregate.
-5. **The kernel gaps, in measured order.** Profile a decode step and a prefill
-   chunk (`profile.sh`, Nsight) and close the largest gaps first:
+5. **The kernel gaps, in measured order.** The v1 baseline (2026-12-06) named
+   them: 93.1 ms/execution vs a ~12–15 ms bandwidth floor, ~2.16 tokens/step.
+   **The fused MoE kernel is NVFP4-only** (`moe_fp4.cu`); the fp8 path runs
+   per-expert matmuls (8 experts × 40 layers = 320/step) — the prime suspect.
+   Two branches, both legitimate:
+   - **B, the NVFP4 edge (first):** serve `RadixArk/Qwen4-35B-A3B-NVFP4` with
+     the existing W4A4 fused MoE (the Ripple/Qwen3.6 path), quality-gated
+     (GSM8K/MATH subsets, the Ripple method). TensorFold's own drafter
+     evaluation used this build. Downloading.
+   - **A, FP8 parity:** a fused fp8 MoE kernel (new CUDA), for the
+     apples-to-apples FP8 comparison. After B shows where the ceiling is.
+   Profile a decode step and a prefill chunk (`profile.sh`, Nsight) and close
+   the largest gaps first:
    - GDN prefill: chunked WY tensor-core form (their 2.14× claim) vs our
      `gated_delta.cu` prefill path.
    - MoE prefill: W8A8 tiling (their BM=128/BK=64 3-stage) vs our fp8/fp4 MoE.
