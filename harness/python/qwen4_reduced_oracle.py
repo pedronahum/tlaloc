@@ -133,16 +133,17 @@ def main():
     model.eval()
     tok = AutoTokenizer.from_pretrained(ckpt / "tokenizer-compat")
     prompts = [
-        "The capital of France is",
-        "Write a short paragraph about the sea.",
+        ("capital", "The capital of France is"),
+        ("sea", "Write a short paragraph about the sea."),
     ]
     fixture = {"oracle": "transformers Qwen4MoeForConditionalGeneration, reduced to the first "
                          f"{k} layers, bf16 CPU eager, greedy, thinking on",
                "layers": k, "maxNew": args.tokens, "prompts": []}
-    for text in prompts:
+    for kind, text in prompts:
         msgs = [{"role": "user", "content": text}]
-        ids = tok.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True,
-                                      reasoning_effort="high")
+        rendered = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True,
+                                           reasoning_effort="high")
+        ids = tok(rendered, add_special_tokens=False)["input_ids"]
         x = torch.tensor([ids])
         with torch.no_grad():
             gen = model.generate(x, attention_mask=torch.ones_like(x), max_new_tokens=args.tokens,
@@ -150,7 +151,7 @@ def main():
                                  output_logits=True, return_dict_in_generate=True)
         new = gen.sequences[0, len(ids):].tolist()
         fixture["prompts"].append({
-            "promptTokens": ids, "generatedTokens": new,
+            "kind": kind, "promptTokens": ids, "generatedTokens": new,
             "logits": [lg[0].float().tolist() for lg in gen.logits],
         })
         print(f"  {text!r}: {new}", flush=True)
