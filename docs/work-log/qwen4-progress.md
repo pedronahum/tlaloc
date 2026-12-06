@@ -42,10 +42,33 @@ The plan is [qwen4-plan.md](qwen4-plan.md). Branch `feat/qwen4` from `main` at `
   goldens, 1181 checks, 0 mismatches. The full `:tokenizer` suite green, all 11
   families.
 
+## 2026-12-06 — the inventory and the tiny parity
+
+- **Part 2, the inventory** (`ed14d196`): `HfQwen4MoeCheckpointTest` maps every
+  text and MTP tensor of the released FP8 repo to a role; 31,821 tensors unread,
+  exactly the vision tower and the block scales. The stored PLE hash constants
+  equal the computed ones — the omitted `seed` confirmed against the released
+  weights themselves.
+- **Part 4a, the tiny parity**: `harness/python/tiny_qwen4_moe_fixture.py` writes
+  `tiny_qwen4_moe/` — the exp fixture's four layers under the `qwen4_moe` names,
+  `seed`/`norm_topk_prob`/`number_of_conv_states` stripped from the saved config
+  as the released one omits them (the weights were built at the defaults).
+  `HfQwen4MoeParityTest`: greedy ids exact, every logit within 2.2e-8 of
+  transformers 5.27's, both prompts (the 22-token one crosses the indexer's
+  selection and the eos n-gram reset). The exp parity, checkpoint and MTP tests
+  re-ran green beside it.
+- **A forward-compat gap the fixture caught**: transformers 5.27's
+  `save_pretrained` writes the normalized MTP spellings `num_mtp_layers` and
+  `mtp_layer_types` beside the originals the released 5.26 config carries; the
+  parser refused them by name. The family now knows both keys, reads
+  `num_mtp_layers` first (transformers' own precedence), and accepts
+  `indexed_attention` as the MTP layer's spelling of `full_attention`.
+
 ## Next
 
-- Part 2: the checkpoint inventory test (`HfQwen4MoeCheckpointTest`, header-only).
-- Part 4: a tiny random `qwen4_moe` fixture against the modeling code (host
-  interpreter and PJRT), then the released FP8 model's greedy continuation on the
-  GB10, env-gated. Reasoning budgets: 2048+/step, `finish_reason` checked.
+- Part 4b: the released FP8 model's greedy continuation on the GB10, env-gated.
+  The full model dequantized to bf16 (~110 GB) does not fit the pool beside an
+  oracle; the check runs a reduced-depth copy (the first four layers, the real
+  PLE table, embeddings and head, ~50 GB bf16) on both sides, under a
+  MemAvailable watchdog. Reasoning budgets: 2048+/step, `finish_reason` checked.
 - Part 5: the serving export and decode/memory measurements on the GB10.

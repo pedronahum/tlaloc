@@ -1300,8 +1300,9 @@ sealed class HfModelFamily(
             "norm_topk_prob",
             // How the checkpoint shards the n-gram table, and how many conv states the cache keeps: inert.
             "split_ngram_parts", "number_of_conv_states",
-            // The MTP head's own config, read with the head.
-            "mtp",
+            // The MTP head's own config, read with the head. transformers 5.27 also writes the
+            // normalized spellings num_mtp_layers and mtp_layer_types beside the originals.
+            "mtp", "num_mtp_layers", "mtp_layer_types",
         )
         override val textConfigKey: String = "text_config"
         override val outerKeys: Set<String> get() = Qwen3_5.outerKeys
@@ -1389,11 +1390,13 @@ sealed class HfModelFamily(
          * target's last hidden state, at the target's RoPE base. Anything else is refused by name.
          */
         private fun checkMtp(root: JsonObject) {
-            val mtp = root["mtp"] as? JsonObject ?: return
-            val types = (mtp["layer_types"] as? JsonArray)?.elements?.map { (it as? JsonString)?.value }
-            if (types != null && types != listOf(FULL_ATTENTION)) {
-                throw JsonException("HfDecoderConfig: mtp.layer_types = $types; the $id MTP head is read as one '$FULL_ATTENTION' layer. Refused by name")
+            val mtp = root["mtp"] as? JsonObject
+            val types = ((mtp?.get("layer_types")) ?: root["mtp_layer_types"]) as? JsonArray
+            val spellings = types?.elements?.map { (it as? JsonString)?.value }
+            if (spellings != null && spellings != listOf(FULL_ATTENTION) && spellings != listOf("indexed_attention")) {
+                throw JsonException("HfDecoderConfig: mtp layer types = $spellings; the $id MTP head is read as one '$FULL_ATTENTION' layer. Refused by name")
             }
+            if (mtp == null) return
             if (mtp["mtp_use_hidden_state_from_layer"].let { it != null && it !is JsonNull }) {
                 throw JsonException("HfDecoderConfig: mtp.mtp_use_hidden_state_from_layer is set; the $id MTP head reads the last layer's streams. Refused by name")
             }
@@ -1446,9 +1449,9 @@ sealed class HfModelFamily(
             }
         }
 
-        /** `mtp_num_hidden_layers`: at most one layer, sharing the target's embeddings. */
+        /** `mtp_num_hidden_layers` (or transformers 5.27's `num_mtp_layers`): at most one layer, sharing the target's embeddings. */
         private fun mtpLayers(root: JsonObject): Int {
-            val n = root.optIntKey("mtp_num_hidden_layers") ?: 0
+            val n = root.optIntKey("num_mtp_layers") ?: root.optIntKey("mtp_num_hidden_layers") ?: 0
             if (n > 1) throw JsonException("HfDecoderConfig: mtp_num_hidden_layers = $n; one MTP layer is read. Refused by name")
             if ((root["mtp_use_dedicated_embeddings"] as? JsonBool)?.value == true) {
                 throw JsonException(
