@@ -112,6 +112,15 @@ triton/build_backend.sh
   tokenizer=<qwen4-tokenizer-compat-dir> suite=prose,code tokens=256 \
   concurrency=1,2,4,8,16 effort=high temperature=0.7 topK=20 \
   prefill=4096,8192,16384,32700 warmup=1"
+
+# 4. Break the model down into its kernels with the interactive Kotlin visualizer
+#    (works offline on any artifact alone, or with Nsight .sqlite + optional XLA HLO dumps;
+#     append serve=8765 to browse locally at http://127.0.0.1:8765/)
+./gradlew :maestro:visualizeModel --args="artifact=<out>/artifact \
+  profile=v17-Prefill-8K-chunk:triton/build/profile/qwen4-dflash2-v17-nsys/prefill_p4096_n1.sqlite@tokens=4096 \
+  profile=v17-Prefill-28K-chunk:triton/build/profile/qwen4-dflash2-v17-nsys/prefill_p24576_n1.sqlite@tokens=4096 \
+  profile=v17-Decode-x1:triton/build/profile/qwen4-dflash2-v17-nsys/decode_p64_n4.sqlite \
+  out=triton/build/viz/qwen4-v17-kernels.html"
 ```
 
 Full engineering history and intermediate experiment logs live in [docs/work-log/qwen4-progress.md](work-log/qwen4-progress.md).

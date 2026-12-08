@@ -130,3 +130,29 @@ against 239 ms, of its 62,291 MiB of weights, whether it drafts 3 tokens (318 ms
 bound by compute: Ripple's 512-token call is 3.4 s with its NVFP4 projections on bf16 rows and
 1.84 s with the rows quantized to NVFP4 too (W4A4, `-PprefillActQuant=projections`), whose kernel
 reaches 46 to 67 TFLOPS.
+
+## Model Kernel Visualizer
+
+`:maestro:visualizeModel` breaks any Tlaloc serving artifact (`tlaloc-serving.json` and its
+StableHLO MLIR bodies) and optional Nsight Systems `.sqlite` captures (plus optional
+`XLA_DUMP=1` HLO dumps from `triton/profile.sh`) into an offline, self-contained HTML
+visualizer showing where every kernel goes:
+
+- **Model Map & Layer Inspector:** end-to-end architectural pipeline flow, stacked per-layer
+  latency chart (`Embed`, `L0..L{N-1}`, `LM Head`, `Draft`), and click-to-zoom layer
+  kernel waterfall.
+- **GPU Timeline:** 60 FPS zoomable/pannable HTML5 canvas waterfall with minimap, layer
+  brackets, stream/subsystem/origin lanes, search highlight, and launch geometry/register/smem
+  inspector.
+- **Kernels & Bottlenecks:** subsystem donut, proportional treemap, and sortable kernel table
+  with variance and register-pressure flags.
+- **Blueprint & Weights:** static weight inventory, compiled serving entry ladder, and
+  per-layer StableHLO `@tlaloc_*` / `dot_general` op browser (works without a GPU).
+- **Compare / Diff:** side-by-side before/after comparison when two or more profiles are passed.
+
+```bash
+./gradlew :maestro:visualizeModel --args="artifact=/path/to/artifact \
+  profile=prefill-8k:/path/prefill_p4096_n1.sqlite@tokens=4096 \
+  profile=decode-x1:/path/decode_p64_n4.sqlite \
+  out=build/viz/model-kernels.html serve=8765"
+```

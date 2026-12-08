@@ -1,0 +1,1566 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>__TLALOC_VIZ_PAGE_TITLE__ — Tlaloc Model Kernel Visualizer</title>
+<style>
+:root {
+  --bg: #0b1120;
+  --bg-elev: #111827;
+  --bg-card: #151e31;
+  --bg-hover: #1e293b;
+  --border: #24324a;
+  --text: #e2e8f0;
+  --text-muted: #94a3b8;
+  --text-dim: #64748b;
+  --accent: #38bdf8;
+  --accent-soft: rgba(56, 189, 248, 0.14);
+  --good: #22c55e;
+  --warn: #f59e0b;
+  --bad: #ef4444;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+[data-theme="light"] {
+  --bg: #f8fafc;
+  --bg-elev: #ffffff;
+  --bg-card: #ffffff;
+  --bg-hover: #f1f5f9;
+  --border: #e2e8f0;
+  --text: #0f172a;
+  --text-muted: #475569;
+  --text-dim: #64748b;
+  --accent: #0284c7;
+  --accent-soft: rgba(2, 132, 199, 0.10);
+  --shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 13px; line-height: 1.45; }
+a { color: var(--accent); text-decoration: none; }
+button, select, input { font-family: inherit; font-size: 12px; color: var(--text); background: var(--bg-elev); border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; }
+button { cursor: pointer; transition: background 0.12s, border-color 0.12s; }
+button:hover { background: var(--bg-hover); border-color: var(--accent); }
+button.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+header {
+  position: sticky; top: 0; z-index: 40;
+  background: var(--bg-elev); border-bottom: 1px solid var(--border);
+  padding: 10px 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; justify-content: space-between;
+}
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand-logo {
+  width: 28px; height: 28px; border-radius: 7px;
+  background: linear-gradient(135deg, #0ea5e9, #a855f7);
+  display: grid; place-items: center; font-weight: 800; color: #fff; font-size: 15px;
+}
+.brand-title { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+.brand-sub { font-size: 11px; color: var(--text-muted); font-family: var(--mono); }
+.header-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 500;
+  background: var(--bg-card); border: 1px solid var(--border); color: var(--text-muted);
+  font-family: var(--mono);
+}
+.profile-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+main { max-width: 1560px; margin: 0 auto; padding: 14px 18px 40px; }
+
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.kpi {
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px;
+  padding: 11px 14px; display: flex; flex-direction: column; gap: 3px;
+}
+.kpi-label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.kpi-val { font-size: 20px; font-weight: 700; font-family: var(--mono); letter-spacing: -0.02em; }
+.kpi-sub { font-size: 11px; color: var(--text-muted); font-family: var(--mono); }
+.mini-bar { height: 6px; border-radius: 999px; overflow: hidden; display: flex; background: var(--bg-hover); margin-top: 4px; }
+
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+.tab-btn { padding: 7px 14px; font-size: 13px; border-radius: 8px; background: transparent; border: 1px solid transparent; color: var(--text-muted); font-weight: 500; }
+.tab-btn:hover { background: var(--bg-hover); color: var(--text); }
+.tab-btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.tab-pane { display: none; }
+.tab-pane.active { display: block; }
+
+.card {
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px;
+  padding: 14px 16px; margin-bottom: 14px;
+}
+.card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+.card-title { font-size: 14px; font-weight: 600; }
+.card-sub { font-size: 11px; color: var(--text-muted); }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 1024px) { .grid-2 { grid-template-columns: 1fr; } }
+
+.legend { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 11px; }
+.legend-item { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; padding: 2px 7px; border-radius: 5px; border: 1px solid transparent; }
+.legend-item:hover { background: var(--bg-hover); }
+.legend-item.selected { border-color: var(--accent); background: var(--accent-soft); }
+.swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex-shrink: 0; }
+
+.badge {
+  display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 600;
+  font-family: var(--mono); white-space: nowrap;
+}
+.badge-tlaloc { background: rgba(34, 197, 94, 0.16); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.35); }
+.badge-cublas { background: rgba(59, 130, 246, 0.16); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.35); }
+.badge-xla { background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
+.badge-other { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
+[data-theme="light"] .badge-tlaloc { color: #15803d; }
+[data-theme="light"] .badge-cublas { color: #1d4ed8; }
+[data-theme="light"] .badge-xla { color: #b45309; }
+[data-theme="light"] .badge-other { color: #475569; }
+.badge-warn { background: rgba(239, 68, 68, 0.16); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.35); }
+.badge-good { background: rgba(34, 197, 94, 0.16); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.35); }
+
+.table-wrap { overflow-x: auto; max-height: 540px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+thead th {
+  position: sticky; top: 0; z-index: 5; background: var(--bg-elev);
+  text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--border);
+  font-size: 11px; color: var(--text-muted); font-weight: 600; white-space: nowrap;
+  cursor: pointer; user-select: none;
+}
+thead th:hover { color: var(--text); }
+thead th.num, tbody td.num { text-align: right; font-family: var(--mono); }
+tbody td { padding: 6px 9px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+tbody tr:hover { background: var(--bg-hover); }
+.kname { font-family: var(--mono); font-size: 11.5px; word-break: break-all; max-width: 340px; }
+.ksub { font-size: 10.5px; color: var(--text-muted); }
+.share-bar { display: inline-flex; align-items: center; gap: 6px; min-width: 90px; justify-content: flex-end; }
+.share-track { width: 46px; height: 6px; background: var(--bg-hover); border-radius: 3px; overflow: hidden; }
+.share-fill { height: 100%; border-radius: 3px; }
+
+.svg-scroll { width: 100%; overflow-x: auto; }
+.layer-waterfall { display: flex; width: 100%; height: 28px; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); margin: 8px 0 12px; }
+.lw-seg { height: 100%; cursor: pointer; position: relative; transition: opacity 0.1s; border-right: 1px solid rgba(0,0,0,0.22); }
+.lw-seg:hover { opacity: 0.82; outline: 1px solid #fff; z-index: 2; }
+
+.tl-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.tl-canvas-wrap { position: relative; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--bg); }
+canvas { display: block; width: 100%; }
+#tl-minimap { height: 42px; border-bottom: 1px solid var(--border); cursor: crosshair; }
+#tl-main { height: 390px; cursor: grab; }
+#tl-main:active { cursor: grabbing; }
+.tl-inspector {
+  margin-top: 10px; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--bg-elev); font-family: var(--mono); font-size: 11.5px;
+}
+.tl-insp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin-top: 6px; }
+.tl-insp-kv span { display: block; font-size: 10px; color: var(--text-muted); font-family: var(--sans); }
+
+#tooltip {
+  position: fixed; pointer-events: none; z-index: 100; display: none;
+  max-width: 420px; padding: 8px 10px; border-radius: 8px;
+  background: rgba(15, 23, 42, 0.96); color: #f8fafc; border: 1px solid #334155;
+  box-shadow: var(--shadow); font-size: 11.5px; line-height: 1.4;
+}
+#tooltip .tt-title { font-family: var(--mono); font-weight: 700; word-break: break-all; margin-bottom: 3px; }
+#tooltip .tt-row { display: flex; justify-content: space-between; gap: 14px; font-family: var(--mono); font-size: 11px; color: #cbd5e1; }
+
+.treemap { position: relative; width: 100%; height: 240px; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); background: var(--bg); }
+.tm-cell {
+  position: absolute; overflow: hidden; padding: 4px 6px; border: 1px solid rgba(11,17,32,0.75);
+  color: #fff; font-size: 11px; cursor: pointer; transition: filter 0.12s;
+  display: flex; flex-direction: column; justify-content: space-between;
+}
+.tm-cell:hover { filter: brightness(1.15); z-index: 3; }
+.tm-label { font-weight: 600; font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px rgba(0,0,0,0.65); }
+.tm-val { font-size: 10px; opacity: 0.92; font-family: var(--mono); text-shadow: 0 1px 2px rgba(0,0,0,0.65); }
+
+.filter-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.filter-row input[type="text"] { min-width: 240px; }
+.empty-note { padding: 26px; text-align: center; color: var(--text-muted); }
+
+.delta-good { color: var(--good); font-weight: 600; }
+.delta-bad { color: var(--bad); font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="tooltip"></div>
+<header>
+  <div class="brand">
+    <div class="brand-logo">T</div>
+    <div>
+      <div class="brand-title" id="hdr-title">Tlaloc Model Kernel Visualizer</div>
+      <div class="brand-sub" id="hdr-sub">Loading model bundle…</div>
+    </div>
+  </div>
+  <div class="header-right">
+    <div class="profile-bar" id="profile-bar"></div>
+    <span class="pill" id="hdr-hw" style="display:none"></span>
+    <button id="btn-theme" title="Toggle dark/light theme">☀ Light</button>
+  </div>
+</header>
+
+<main>
+  <section class="kpi-grid" id="kpi-grid"></section>
+
+  <nav class="tabs" id="nav-tabs">
+    <button class="tab-btn active" data-tab="map">1. Model Map &amp; Layers</button>
+    <button class="tab-btn" data-tab="timeline">2. GPU Timeline</button>
+    <button class="tab-btn" data-tab="kernels">3. Kernels &amp; Bottlenecks</button>
+    <button class="tab-btn" data-tab="blueprint">4. Blueprint &amp; Weights</button>
+    <button class="tab-btn" data-tab="diff" id="tab-diff-btn" style="display:none">5. Compare / Diff</button>
+  </nav>
+
+  <!-- TAB 1: MODEL MAP & LAYERS -->
+  <section class="tab-pane active" id="pane-map">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Where All the Kernels Go — End-to-End Model Flow</div>
+          <div class="card-sub">Measured GPU time and kernel launches mapped onto every architectural stage. Click any stage to inspect its kernels.</div>
+        </div>
+        <div class="legend" id="map-legend"></div>
+      </div>
+      <div class="svg-scroll" id="pipeline-svg-wrap"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Per-Layer Breakdown (Stacked by Subsystem)</div>
+          <div class="card-sub" id="layer-chart-sub">Click any bar to zoom into that layer's exact kernel sequence below.</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap" id="layer-quick-btns"></div>
+      </div>
+      <div class="svg-scroll" id="layer-chart-wrap"></div>
+    </div>
+
+    <div class="card" id="layer-inspector-card">
+      <div class="card-head">
+        <div>
+          <div class="card-title" id="layer-insp-title">Layer Kernel Inspector</div>
+          <div class="card-sub" id="layer-insp-sub">Select a layer above to trace its kernel-by-kernel execution order.</div>
+        </div>
+        <button id="btn-zoom-layer-tl" style="display:none">Zoom GPU Timeline to Layer →</button>
+      </div>
+      <div id="layer-insp-body"></div>
+    </div>
+  </section>
+
+  <!-- TAB 2: GPU TIMELINE -->
+  <section class="tab-pane" id="pane-timeline">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Interactive GPU Execution Timeline</div>
+          <div class="card-sub">Scroll to zoom · Drag to pan · Click any kernel bar to inspect launch geometry, registers, shared memory, and attribution.</div>
+        </div>
+      </div>
+      <div class="tl-toolbar">
+        <button id="tl-zoom-in">+ Zoom In</button>
+        <button id="tl-zoom-out">− Zoom Out</button>
+        <button id="tl-reset">Reset View</button>
+        <select id="tl-group">
+          <option value="stream">Lane: GPU Stream + Layer Brackets</option>
+          <option value="subsystem">Lane: Grouped by Subsystem</option>
+          <option value="origin">Lane: Grouped by Origin (Tlaloc / cuBLAS / XLA)</option>
+        </select>
+        <select id="tl-layer-jump"><option value="">Jump to Layer…</option></select>
+        <input type="text" id="tl-search" placeholder="Highlight kernel name…">
+        <span class="pill" id="tl-window-info">0 – 0 ms</span>
+      </div>
+      <div class="tl-canvas-wrap">
+        <canvas id="tl-minimap"></canvas>
+        <canvas id="tl-main"></canvas>
+      </div>
+      <div class="tl-inspector" id="tl-inspector">
+        Click any kernel on the timeline to inspect full CUDA launch details, layer attribution, and neighboring GPU gaps.
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: KERNELS & BOTTLENECKS -->
+  <section class="tab-pane" id="pane-kernels">
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">Time by Subsystem</div>
+          <div class="card-sub">Click a slice or legend item to filter the kernel table</div>
+        </div>
+        <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+          <div id="donut-wrap"></div>
+          <div id="donut-legend" style="flex:1;min-width:180px"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">Kernel Time Treemap</div>
+          <div class="card-sub">Area proportional to GPU time; click any kernel to filter</div>
+        </div>
+        <div class="treemap" id="kernel-treemap"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">All GPU Kernels (Aggregated per Execution)</div>
+        <div class="card-sub" id="ktable-count"></div>
+      </div>
+      <div class="filter-row">
+        <input type="text" id="k-search" placeholder="Filter kernel, sublayer, source file, weight…">
+        <select id="k-sub-filter"><option value="">All Subsystems</option></select>
+        <select id="k-org-filter"><option value="">All Origins</option></select>
+        <button id="k-clear">Clear Filters</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th data-sort="shortName">Kernel</th>
+              <th data-sort="subsystem">Subsystem</th>
+              <th data-sort="origin">Origin</th>
+              <th data-sort="count" class="num">Count</th>
+              <th data-sort="totalMs" class="num">Total ms</th>
+              <th data-sort="sharePct" class="num">Share</th>
+              <th data-sort="meanUs" class="num">Mean µs</th>
+              <th data-sort="maxUs" class="num">Min / Max µs</th>
+              <th>Grid × Block</th>
+              <th data-sort="registersPerThread" class="num">Regs</th>
+              <th data-sort="sharedMemoryBytes" class="num">Smem</th>
+            </tr>
+          </thead>
+          <tbody id="ktable-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: STATIC BLUEPRINT & WEIGHTS -->
+  <section class="tab-pane" id="pane-blueprint">
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">Weight Memory Breakdown</div>
+          <div class="card-sub" id="weight-sub">From tlaloc-serving.json</div>
+        </div>
+        <div class="treemap" id="weight-treemap" style="height:200px;margin-bottom:12px"></div>
+        <div class="table-wrap" style="max-height:280px">
+          <table>
+            <thead>
+              <tr>
+                <th>Subsystem</th>
+                <th class="num">Tensors</th>
+                <th class="num">Size</th>
+                <th class="num">Share</th>
+                <th>Dtypes / Largest Weights</th>
+              </tr>
+            </thead>
+            <tbody id="weight-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">Compiled Serving Entry Ladder</div>
+          <div class="card-sub" id="entry-sub">StableHLO programs in artifact</div>
+        </div>
+        <div class="table-wrap" style="max-height:492px">
+          <table>
+            <thead>
+              <tr>
+                <th>Entry</th>
+                <th>Kind</th>
+                <th class="num">B / Ctx / T</th>
+                <th class="num">Dots</th>
+                <th class="num">Est. GFLOPs</th>
+                <th>Custom Calls (@tlaloc_*)</th>
+              </tr>
+            </thead>
+            <tbody id="entry-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Static StableHLO Layer Op Inspector</div>
+          <div class="card-sub">Every @tlaloc_* custom call and stablehlo.dot_general traced from bodies/*.mlir</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <select id="bp-entry-sel"></select>
+          <select id="bp-layer-sel"></select>
+        </div>
+      </div>
+      <div class="table-wrap" style="max-height:400px">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Op / Target</th>
+              <th>Subsystem</th>
+              <th>Sublayer</th>
+              <th>Shapes</th>
+              <th class="num">Est. GFLOPs</th>
+              <th>Weights</th>
+            </tr>
+          </thead>
+          <tbody id="bp-ops-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 5: COMPARE / DIFF -->
+  <section class="tab-pane" id="pane-diff">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Profile Comparison — Before vs After</div>
+          <div class="card-sub">Compare two measured profiles kernel-by-kernel and subsystem-by-subsystem.</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <label>Baseline: <select id="diff-base"></select></label>
+          <label>Candidate: <select id="diff-cand"></select></label>
+        </div>
+      </div>
+      <div class="kpi-grid" id="diff-kpis"></div>
+      <div class="svg-scroll" id="diff-sub-svg"></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">Kernel-by-Kernel Delta Table</div>
+        <div class="card-sub">Sorted by largest absolute ms impact; highlights eliminated fusions and newly fused kernels.</div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Kernel</th>
+              <th>Subsystem</th>
+              <th>Status</th>
+              <th class="num">Baseline ms</th>
+              <th class="num">Candidate ms</th>
+              <th class="num">Delta ms</th>
+              <th class="num">Delta %</th>
+              <th class="num">Launches (B → C)</th>
+            </tr>
+          </thead>
+          <tbody id="diff-table-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script id="viz-data" type="application/json">__TLALOC_VIZ_JSON_PAYLOAD__</script>
+<script>
+(function() {
+  const DATA = JSON.parse(document.getElementById('viz-data').textContent);
+  const SUB_MAP = Object.fromEntries(DATA.subsystems.map(s => [s.id, s]));
+  const ORG_MAP = Object.fromEntries(DATA.origins.map(o => [o.id, o]));
+
+  let activeProfileIdx = 0;
+  let activeTab = DATA.profiles.length > 0 ? 'map' : 'blueprint';
+  let selectedLayerIdx = null;
+  let kSortCol = 'totalMs';
+  let kSortDir = -1;
+  let kSubFilter = '';
+  let kOrgFilter = '';
+  let kSearchText = '';
+
+  let tlViewStart = 0;
+  let tlViewEnd = 1;
+  let tlGroupMode = 'stream';
+  let tlSearchText = '';
+  let tlSelectedLaunch = null;
+  let tlHoverLaunch = null;
+  let tlRects = [];
+  let tlDragging = false;
+  let tlDragStartX = 0;
+  let tlDragOrigStart = 0;
+  let tlDragOrigEnd = 0;
+
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const fmtMs = v => v == null ? '—' : (v >= 100 ? v.toFixed(1) : v >= 10 ? v.toFixed(2) : v.toFixed(3)) + ' ms';
+  const fmtUs = v => v == null ? '—' : (v >= 1000 ? (v / 1000).toFixed(2) + ' ms' : v.toFixed(1) + ' µs');
+  const fmtBytes = b => {
+    if (!b) return '—';
+    if (b >= 1e9) return (b / 1073741824).toFixed(2) + ' GiB';
+    if (b >= 1e6) return (b / 1048576).toFixed(1) + ' MiB';
+    if (b >= 1e3) return (b / 1024).toFixed(1) + ' KiB';
+    return b + ' B';
+  };
+  const fmtFlops = f => {
+    if (!f) return '—';
+    if (f >= 1e12) return (f / 1e12).toFixed(2) + ' TFLOP';
+    if (f >= 1e9) return (f / 1e9).toFixed(1) + ' GFLOP';
+    return (f / 1e6).toFixed(1) + ' MFLOP';
+  };
+  const originBadge = orgId => {
+    const o = ORG_MAP[orgId] || { label: orgId };
+    const cls = orgId === 'tlaloc' ? 'badge-tlaloc' : orgId === 'cublas' ? 'badge-cublas' : orgId === 'xla' ? 'badge-xla' : 'badge-other';
+    return `<span class="badge ${cls}">${esc(o.label)}</span>`;
+  };
+  const subPill = subId => {
+    const s = SUB_MAP[subId] || { label: subId, color: '#64748b' };
+    return `<span style="display:inline-flex;align-items:center;gap:5px"><span class="swatch" style="background:${s.color}"></span>${esc(s.shortLabel || s.label)}</span>`;
+  };
+
+  const tip = $('tooltip');
+  function showTip(ev, html) {
+    tip.innerHTML = html;
+    tip.style.display = 'block';
+    const pad = 14;
+    let x = ev.clientX + pad, y = ev.clientY + pad;
+    const r = tip.getBoundingClientRect();
+    if (x + r.width > window.innerWidth - 8) x = Math.max(8, ev.clientX - r.width - pad);
+    if (y + r.height > window.innerHeight - 8) y = Math.max(8, ev.clientY - r.height - pad);
+    tip.style.left = x + 'px';
+    tip.style.top = y + 'px';
+  }
+  function hideTip() { tip.style.display = 'none'; }
+
+  function curProfile() { return DATA.profiles[activeProfileIdx] || null; }
+
+  function initHeader() {
+    $('hdr-title').textContent = DATA.title;
+    const a = DATA.artifact;
+    if (a) {
+      const lin = a.linearLayers.length;
+      const attn = a.numLayers - lin;
+      const archStr = lin > 0 ? `${a.numLayers}L (${lin} GDN + ${attn} Attn)` : `${a.numLayers}L`;
+      $('hdr-sub').textContent = `${a.modelName} · ${archStr} · H=${a.hiddenSize} · KV=${a.kvDtype} · ${fmtBytes(a.totalWeightBytes)}${a.mtpDraftTokens > 0 ? ' · ' + a.mtpDraftTokens + ' drafts' : ''}`;
+    } else {
+      $('hdr-sub').textContent = `Generated ${DATA.generatedAtIso} · ${DATA.profiles.length} profile(s)`;
+    }
+    const hw = DATA.hardwareName || (curProfile() && curProfile().hardwareName);
+    if (hw) {
+      $('hdr-hw').textContent = hw;
+      $('hdr-hw').style.display = 'inline-flex';
+    }
+
+    const pbar = $('profile-bar');
+    pbar.innerHTML = '';
+    DATA.profiles.forEach((p, idx) => {
+      const btn = document.createElement('button');
+      btn.textContent = p.label + ` (${p.gpuKernelTimeMs.toFixed(1)} ms)`;
+      if (idx === activeProfileIdx) btn.classList.add('active');
+      btn.onclick = () => {
+        activeProfileIdx = idx;
+        selectedLayerIdx = null;
+        tlSelectedLaunch = null;
+        initHeader();
+        renderAll();
+      };
+      pbar.appendChild(btn);
+    });
+
+    if (DATA.profiles.length >= 2) {
+      $('tab-diff-btn').style.display = 'inline-block';
+    }
+  }
+
+  $('btn-theme').onclick = () => {
+    const html = document.documentElement;
+    const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    html.setAttribute('data-theme', next);
+    $('btn-theme').textContent = next === 'dark' ? '☀ Light' : '☾ Dark';
+    if (activeTab === 'timeline') drawTimeline();
+  };
+
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.onclick = () => switchTab(btn.dataset.tab);
+  });
+  function switchTab(tab) {
+    activeTab = tab;
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + tab));
+    if (tab === 'timeline') {
+      requestAnimationFrame(() => { resizeTimelineCanvases(); drawTimeline(); });
+    } else if (tab === 'kernels') {
+      renderKernelTreemap();
+    } else if (tab === 'blueprint') {
+      renderWeightTreemap();
+    } else if (tab === 'diff') {
+      renderDiff();
+    }
+  }
+
+  function renderKpis() {
+    const grid = $('kpi-grid');
+    const p = curProfile();
+    const a = DATA.artifact;
+    if (!p) {
+      if (!a) { grid.innerHTML = ''; return; }
+      const topEntry = DATA.entries[0];
+      grid.innerHTML = `
+        <div class="kpi"><div class="kpi-label">Model Layers</div><div class="kpi-val">${a.numLayers}</div><div class="kpi-sub">${a.linearLayers.length} GDN · ${a.numLayers - a.linearLayers.length} Attention</div></div>
+        <div class="kpi"><div class="kpi-label">Staged Weights</div><div class="kpi-val">${fmtBytes(a.totalWeightBytes)}</div><div class="kpi-sub">${a.totalWeightTensors} tensors · KV ${a.kvDtype}</div></div>
+        <div class="kpi"><div class="kpi-label">Compiled Entries</div><div class="kpi-val">${DATA.entries.length}</div><div class="kpi-sub">StableHLO programs in artifact</div></div>
+        <div class="kpi"><div class="kpi-label">Largest Entry Ops</div><div class="kpi-val">${topEntry ? topEntry.dotGeneralCount : 0} dots</div><div class="kpi-sub">${topEntry ? topEntry.entryId : '—'}</div></div>
+      `;
+      return;
+    }
+
+    const tlalocOrg = p.byOrigin.find(o => o.origin === 'tlaloc') || { sharePct: 0, totalMs: 0, launches: 0 };
+    const cublasOrg = p.byOrigin.find(o => o.origin === 'cublas') || { sharePct: 0, totalMs: 0, launches: 0 };
+    const xlaOrg = p.byOrigin.find(o => o.origin === 'xla') || { sharePct: 0, totalMs: 0, launches: 0 };
+    const tpStr = p.throughputTokPerSec ? `${Math.round(p.throughputTokPerSec).toLocaleString()} tok/s` : `${p.launchCount.toLocaleString()} launches`;
+    const tpSub = p.tokensProcessed ? `${p.tokensProcessed.toLocaleString()} tok / ${p.deviceSpanMs.toFixed(1)} ms span` : `exec ${p.executionIndex + 1} of ${p.totalExecutions} (${p.workloadType})`;
+
+    grid.innerHTML = `
+      <div class="kpi">
+        <div class="kpi-label">GPU Kernel Time</div>
+        <div class="kpi-val">${fmtMs(p.gpuKernelTimeMs)}</div>
+        <div class="kpi-sub">Span ${fmtMs(p.deviceSpanMs)} · Busy ${p.gpuBusyPct.toFixed(1)}% · Idle ${fmtMs(p.idleGapMs)}</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">${p.throughputTokPerSec ? 'Measured Throughput' : 'Execution Profile'}</div>
+        <div class="kpi-val">${tpStr}</div>
+        <div class="kpi-sub">${tpSub}</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Kernel Origin Split</div>
+        <div class="kpi-val">${tlalocOrg.sharePct.toFixed(1)}% Tlaloc</div>
+        <div class="kpi-sub">cuBLAS ${cublasOrg.sharePct.toFixed(1)}% · XLA ${xlaOrg.sharePct.toFixed(1)}%</div>
+        <div class="mini-bar">
+          <div style="width:${tlalocOrg.sharePct}%;background:#22c55e" title="Tlaloc CUDA ${tlalocOrg.sharePct.toFixed(1)}%"></div>
+          <div style="width:${cublasOrg.sharePct}%;background:#3b82f6" title="cuBLAS/nvjet ${cublasOrg.sharePct.toFixed(1)}%"></div>
+          <div style="width:${xlaOrg.sharePct}%;background:#f59e0b" title="XLA Fusion ${xlaOrg.sharePct.toFixed(1)}%"></div>
+        </div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">CUDA Launches &amp; Graphs</div>
+        <div class="kpi-val">${p.launchCount.toLocaleString()}</div>
+        <div class="kpi-sub">${p.distinctGraphIds} graph(s) · ${p.graphCapturedPct.toFixed(0)}% graph-captured</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Peak GPU Resources</div>
+        <div class="kpi-val">${p.peakRegistersPerThread} regs</div>
+        <div class="kpi-sub">Max smem ${(p.maxSharedMemoryBytes / 1024).toFixed(1)} KiB${p.impliedBandwidthGbs ? ' · ' + p.impliedBandwidthGbs.toFixed(0) + ' GB/s' : ''}</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">${p.impliedTflops ? 'Estimated Compute' : 'Top Bottleneck'}</div>
+        <div class="kpi-val">${p.impliedTflops ? p.impliedTflops.toFixed(1) + ' TFLOPS' : (p.bySubsystem[0] ? (SUB_MAP[p.bySubsystem[0].subsystem]?.shortLabel || p.bySubsystem[0].subsystem) + ' ' + p.bySubsystem[0].sharePct.toFixed(1) + '%' : '—')}</div>
+        <div class="kpi-sub">${p.bySubsystem[0] ? fmtMs(p.bySubsystem[0].totalMs) + ' across ' + p.bySubsystem[0].launches + ' launches' : ''}</div>
+      </div>
+    `;
+  }
+
+  function renderModelMap() {
+    const p = curProfile();
+    if (!p) {
+      $('pipeline-svg-wrap').innerHTML = '<div class="empty-note">No Nsight GPU profile attached — open Tab 4 (Blueprint &amp; Weights) to inspect the static model architecture and StableHLO graph.</div>';
+      $('layer-chart-wrap').innerHTML = '';
+      $('layer-insp-body').innerHTML = '';
+      return;
+    }
+
+    $('map-legend').innerHTML = p.bySubsystem.map(s => {
+      const m = SUB_MAP[s.subsystem] || { label: s.subsystem, color: '#64748b' };
+      return `<span class="legend-item" data-sub="${s.subsystem}"><span class="swatch" style="background:${m.color}"></span>${esc(m.shortLabel)} <b>${s.sharePct.toFixed(1)}%</b></span>`;
+    }).join('');
+    $('map-legend').querySelectorAll('.legend-item').forEach(el => {
+      el.onclick = () => {
+        kSubFilter = el.dataset.sub;
+        $('k-sub-filter').value = kSubFilter;
+        switchTab('kernels');
+        renderKernelTable();
+      };
+    });
+
+    const subMs = Object.fromEntries(p.bySubsystem.map(s => [s.subsystem, s]));
+    const getS = id => subMs[id] || { totalMs: 0, sharePct: 0, launches: 0 };
+    const embedLayer = p.layers.find(l => l.layerIndex === -1);
+    const numL = DATA.artifact ? DATA.artifact.numLayers : p.layers.filter(l => l.layerIndex >= 0).length;
+    const headLayer = p.layers.find(l => l.layerIndex === numL);
+    const draftLayer = p.layers.find(l => l.layerIndex > numL);
+
+    const linCount = DATA.artifact ? DATA.artifact.linearLayers.length : 0;
+    const attnCount = DATA.artifact ? (DATA.artifact.numLayers - linCount) : 0;
+
+    const stages = [
+      { id: 'head', title: 'Input & Embed', ms: embedLayer ? embedLayer.totalMs : 0, launches: embedLayer ? embedLayer.launchCount : 0, color: '#10b981', layerJump: -1 },
+      { id: 'hc', title: 'Gated Residual (HC)', ms: getS('hc').totalMs, launches: getS('hc').launches, color: '#eab308', subFilter: 'hc' },
+      { id: 'gemm', title: 'Dense FP8/BF16 GEMM', ms: getS('gemm').totalMs, launches: getS('gemm').launches, color: '#3b82f6', subFilter: 'gemm' },
+      { id: 'gdn', title: linCount ? `Gated DeltaNet (${linCount}L)` : 'Gated DeltaNet', ms: getS('gdn').totalMs, launches: getS('gdn').launches, color: '#a855f7', subFilter: 'gdn' },
+      { id: 'indexer', title: attnCount ? `Indexer Top-K (${attnCount}L)` : 'Indexer Top-K', ms: getS('indexer').totalMs, launches: getS('indexer').launches, color: '#06b6d4', subFilter: 'indexer' },
+      { id: 'attention', title: attnCount ? `Attention (${attnCount}L)` : 'Attention', ms: getS('attention').totalMs, launches: getS('attention').launches, color: '#38bdf8', subFilter: 'attention' },
+      { id: 'moe', title: `MoE NVFP4 (${numL}L)`, ms: getS('moe').totalMs, launches: getS('moe').launches, color: '#f97316', subFilter: 'moe' },
+      { id: 'glue', title: 'XLA Glue / PLE', ms: getS('glue').totalMs + getS('ple').totalMs, launches: getS('glue').launches + getS('ple').launches, color: '#94a3b8', subFilter: 'glue' },
+      { id: 'draft', title: 'LM Head & Draft', ms: (headLayer ? headLayer.totalMs : 0) + (draftLayer ? draftLayer.totalMs : 0), launches: (headLayer ? headLayer.launchCount : 0) + (draftLayer ? draftLayer.launchCount : 0), color: '#14b8a6', layerJump: headLayer ? headLayer.layerIndex : (draftLayer ? draftLayer.layerIndex : null) },
+    ].filter(st => st.ms > 0.001 || st.launches > 0);
+
+    const bw = 154, bh = 86, gap = 22, padX = 12, padY = 14;
+    const totalW = padX * 2 + stages.length * bw + (stages.length - 1) * gap;
+    const svgH = bh + padY * 2 + 10;
+    const maxStageMs = Math.max(1e-6, ...stages.map(s => s.ms));
+
+    let svg = `<svg width="${totalW}" height="${svgH}" viewBox="0 0 ${totalW} ${svgH}" style="display:block">`;
+    svg += `<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/></marker></defs>`;
+    stages.forEach((st, i) => {
+      const x = padX + i * (bw + gap);
+      const y = padY;
+      const pct = p.gpuKernelTimeMs > 0 ? (st.ms * 100 / p.gpuKernelTimeMs) : 0;
+      const fillW = Math.max(4, (bw - 20) * (st.ms / maxStageMs));
+      if (i > 0) {
+        svg += `<line x1="${x - gap + 2}" y1="${y + bh / 2}" x2="${x - 3}" y2="${y + bh / 2}" stroke="#64748b" stroke-width="1.6" marker-end="url(#arr)"/>`;
+      }
+      svg += `<g class="pipe-node" data-idx="${i}" style="cursor:pointer">`;
+      svg += `<rect x="${x}" y="${y}" width="${bw}" height="${bh}" rx="9" fill="var(--bg-elev)" stroke="${st.color}" stroke-width="1.6"/>`;
+      svg += `<rect x="${x}" y="${y}" width="${bw}" height="6" rx="3" fill="${st.color}"/>`;
+      svg += `<text x="${x + 10}" y="${y + 24}" fill="var(--text)" font-size="11.5" font-weight="600">${esc(st.title)}</text>`;
+      svg += `<text x="${x + 10}" y="${y + 44}" fill="${st.color}" font-size="15" font-weight="700" font-family="var(--mono)">${fmtMs(st.ms)}</text>`;
+      svg += `<text x="${x + 10}" y="${y + 60}" fill="var(--text-muted)" font-size="10.5" font-family="var(--mono)">${pct.toFixed(1)}% · ${st.launches} launches</text>`;
+      svg += `<rect x="${x + 10}" y="${y + 69}" width="${bw - 20}" height="6" rx="3" fill="var(--bg-hover)"/>`;
+      svg += `<rect x="${x + 10}" y="${y + 69}" width="${fillW}" height="6" rx="3" fill="${st.color}"/>`;
+      svg += `</g>`;
+    });
+    svg += `</svg>`;
+    $('pipeline-svg-wrap').innerHTML = svg;
+    $('pipeline-svg-wrap').querySelectorAll('.pipe-node').forEach(g => {
+      const st = stages[+g.dataset.idx];
+      g.onclick = () => {
+        if (st.subFilter) {
+          kSubFilter = st.subFilter;
+          $('k-sub-filter').value = kSubFilter;
+          switchTab('kernels');
+          renderKernelTable();
+        } else if (st.layerJump != null) {
+          selectLayer(st.layerJump);
+        }
+      };
+    });
+
+    const layers = p.layers;
+    const maxLMs = Math.max(1e-6, ...layers.map(l => l.totalMs));
+    const colW = Math.max(24, Math.min(34, Math.floor(1420 / Math.max(1, layers.length))));
+    const chartH = 220, topPad = 18, botPad = 52, leftPad = 48, rightPad = 16;
+    const svgW = Math.max(760, leftPad + rightPad + layers.length * colW);
+    const orderedSubs = DATA.subsystems.map(s => s.id);
+
+    const qbtns = $('layer-quick-btns');
+    qbtns.innerHTML = '';
+    const picks = [
+      layers.find(l => l.layerIndex === 0),
+      layers.find(l => l.layerIndex === 1),
+      layers.find(l => l.kind.includes('Attn')),
+      layers.find(l => l.layerIndex === numL),
+      layers.find(l => l.layerIndex > numL),
+    ].filter(Boolean);
+    const seenPick = new Set();
+    picks.forEach(l => {
+      if (seenPick.has(l.layerIndex)) return;
+      seenPick.add(l.layerIndex);
+      const b = document.createElement('button');
+      b.textContent = l.label;
+      if (selectedLayerIdx === l.layerIndex) b.classList.add('active');
+      b.onclick = () => selectLayer(l.layerIndex);
+      qbtns.appendChild(b);
+    });
+
+    let lsvg = `<svg width="${svgW}" height="${chartH + topPad + botPad}" viewBox="0 0 ${svgW} ${chartH + topPad + botPad}" style="display:block">`;
+    for (let g = 0; g <= 4; g++) {
+      const y = topPad + chartH - (chartH * g / 4);
+      const val = (maxLMs * g / 4);
+      lsvg += `<line x1="${leftPad}" y1="${y}" x2="${svgW - rightPad}" y2="${y}" stroke="var(--border)" stroke-dasharray="${g === 0 ? '' : '3,3'}"/>`;
+      lsvg += `<text x="${leftPad - 6}" y="${y + 4}" text-anchor="end" fill="var(--text-dim)" font-size="10" font-family="var(--mono)">${val.toFixed(1)}</text>`;
+    }
+    lsvg += `<text x="12" y="${topPad + chartH / 2}" transform="rotate(-90 12 ${topPad + chartH / 2})" text-anchor="middle" fill="var(--text-dim)" font-size="10">ms / layer</text>`;
+
+    layers.forEach((l, i) => {
+      const x = leftPad + i * colW + 3;
+      const bw2 = colW - 6;
+      const isSel = selectedLayerIdx === l.layerIndex;
+      if (isSel) {
+        lsvg += `<rect x="${x - 2}" y="${topPad - 4}" width="${bw2 + 4}" height="${chartH + 8}" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.2"/>`;
+      }
+      let curY = topPad + chartH;
+      orderedSubs.forEach(subId => {
+        const ms = l.bySubsystem[subId] || 0;
+        if (ms <= 0) return;
+        const h = (ms / maxLMs) * chartH;
+        curY -= h;
+        const col = (SUB_MAP[subId] || { color: '#64748b' }).color;
+        lsvg += `<rect x="${x}" y="${curY}" width="${bw2}" height="${Math.max(0.8, h)}" fill="${col}" class="layer-seg" data-lidx="${l.layerIndex}"/>`;
+      });
+      lsvg += `<rect x="${x - 2}" y="${topPad}" width="${bw2 + 4}" height="${chartH}" fill="transparent" class="layer-hit" data-lidx="${l.layerIndex}" style="cursor:pointer"/>`;
+      const shortL = l.layerIndex === -1 ? 'Emb' : l.layerIndex === numL ? 'Head' : l.layerIndex > numL ? 'Drft' : l.layerIndex === -2 ? 'Glob' : 'L' + l.layerIndex;
+      const isAttn = l.kind.includes('Attn');
+      lsvg += `<text x="${x + bw2 / 2}" y="${topPad + chartH + 14}" text-anchor="middle" fill="${isSel ? 'var(--accent)' : isAttn ? '#38bdf8' : 'var(--text-muted)'}" font-size="10" font-weight="${isSel || isAttn ? '700' : '400'}" font-family="var(--mono)">${shortL}</text>`;
+      if (isAttn || l.kind.includes('PLE')) {
+        const tag = l.kind.includes('PLE') ? 'PLE' : 'ATN';
+        lsvg += `<text x="${x + bw2 / 2}" y="${topPad + chartH + 26}" text-anchor="middle" fill="${l.kind.includes('PLE') ? '#ec4899' : '#38bdf8'}" font-size="8.5" font-family="var(--mono)">${tag}</text>`;
+      }
+    });
+    lsvg += `</svg>`;
+    $('layer-chart-wrap').innerHTML = lsvg;
+
+    $('layer-chart-wrap').querySelectorAll('.layer-hit').forEach(el => {
+      const lidx = +el.dataset.lidx;
+      const l = layers.find(x => x.layerIndex === lidx);
+      el.onmousemove = ev => {
+        const rows = Object.entries(l.bySubsystem).sort((a, b) => b[1] - a[1]).slice(0, 6)
+          .map(([sid, ms]) => `<div class="tt-row"><span>${esc(SUB_MAP[sid]?.shortLabel || sid)}</span><span>${fmtMs(ms)}</span></div>`).join('');
+        showTip(ev, `<div class="tt-title">${esc(l.label)} — ${esc(l.kind)}</div><div class="tt-row"><span>Total</span><span>${fmtMs(l.totalMs)} (${l.sharePct.toFixed(2)}%)</span></div><div class="tt-row"><span>Launches</span><span>${l.launchCount}</span></div>${rows}`);
+      };
+      el.onmouseleave = hideTip;
+      el.onclick = () => selectLayer(lidx);
+    });
+
+    if (selectedLayerIdx == null && layers.length > 0) {
+      const def = layers.find(l => l.kind.includes('Attn')) || layers.find(l => l.layerIndex === 0) || layers[0];
+      selectedLayerIdx = def.layerIndex;
+    }
+    renderLayerInspector();
+  }
+
+  function selectLayer(lidx) {
+    selectedLayerIdx = lidx;
+    renderModelMap();
+  }
+
+  function renderLayerInspector() {
+    const p = curProfile();
+    if (!p || selectedLayerIdx == null) return;
+    const l = p.layers.find(x => x.layerIndex === selectedLayerIdx);
+    if (!l) return;
+
+    $('layer-insp-title').textContent = `Layer Inspector: ${l.label} — ${l.kind}`;
+    $('layer-insp-sub').textContent = `${fmtMs(l.totalMs)} (${l.sharePct.toFixed(2)}% of step) · ${l.launchCount} GPU kernel launches · window ${(l.startUs / 1000).toFixed(2)}–${(l.endUs / 1000).toFixed(2)} ms`;
+    const zbtn = $('btn-zoom-layer-tl');
+    zbtn.style.display = 'inline-block';
+    zbtn.onclick = () => {
+      const span = Math.max(50, l.endUs - l.startUs);
+      tlViewStart = Math.max(0, l.startUs - span * 0.08);
+      tlViewEnd = l.endUs + span * 0.08;
+      switchTab('timeline');
+    };
+
+    const launches = l.launchIndices.map(i => p.timeline[i]).filter(Boolean);
+    const totalUs = Math.max(1e-3, launches.reduce((a, b) => a + b.d, 0));
+
+    let strip = '<div class="layer-waterfall">';
+    launches.forEach(k => {
+      const pct = (k.d / totalUs) * 100;
+      const col = (SUB_MAP[k.sub] || { color: '#64748b' }).color;
+      strip += `<div class="lw-seg" data-ki="${k.i}" style="width:${Math.max(0.35, pct)}%;background:${col}"></div>`;
+    });
+    strip += '</div>';
+
+    let tbl = `<div class="table-wrap" style="max-height:380px"><table><thead><tr>
+      <th class="num">#</th><th class="num">+Offset</th><th>Kernel</th><th>Sublayer / Role</th><th>Origin</th>
+      <th class="num">Duration</th><th class="num">% Layer</th><th>Grid × Block</th><th class="num">Regs</th><th class="num">Smem</th>
+    </tr></thead><tbody>`;
+    launches.forEach((k, idx) => {
+      const lp = (k.d / totalUs) * 100;
+      const col = (SUB_MAP[k.sub] || { color: '#64748b' }).color;
+      tbl += `<tr class="li-row" data-ki="${k.i}" style="cursor:pointer">
+        <td class="num">${idx + 1}</td>
+        <td class="num">+${fmtUs(k.s - l.startUs)}</td>
+        <td><div class="kname">${esc(k.n)}</div>${k.src ? `<div class="ksub">${esc(k.src)}</div>` : ''}</td>
+        <td>${subPill(k.sub)} <span class="ksub">· ${esc(k.sl)}${k.w && k.w.length ? ' [' + esc(k.w.join(', ')) + ']' : ''}</span></td>
+        <td>${originBadge(k.org)}</td>
+        <td class="num"><b>${fmtUs(k.d)}</b></td>
+        <td class="num"><div class="share-bar"><span>${lp.toFixed(1)}%</span><div class="share-track"><div class="share-fill" style="width:${Math.min(100, lp)}%;background:${col}"></div></div></div></td>
+        <td style="font-family:var(--mono);font-size:11px">${esc(k.g)} / ${esc(k.b)}</td>
+        <td class="num">${k.r}</td>
+        <td class="num">${k.sm ? (k.sm / 1024).toFixed(1) + 'K' : '0'}</td>
+      </tr>`;
+    });
+    tbl += '</tbody></table></div>';
+    $('layer-insp-body').innerHTML = strip + tbl;
+
+    $('layer-insp-body').querySelectorAll('.lw-seg').forEach(el => {
+      const k = p.timeline[+el.dataset.ki];
+      el.onmousemove = ev => showTip(ev, `<div class="tt-title">${esc(k.n)}</div><div class="tt-row"><span>Sublayer</span><span>${esc(k.sl)}</span></div><div class="tt-row"><span>Duration</span><span>${fmtUs(k.d)} (${((k.d / totalUs) * 100).toFixed(1)}%)</span></div><div class="tt-row"><span>Grid / Block</span><span>${esc(k.g)} / ${esc(k.b)}</span></div>`);
+      el.onmouseleave = hideTip;
+      el.onclick = () => jumpToLaunchOnTimeline(k);
+    });
+    $('layer-insp-body').querySelectorAll('.li-row').forEach(el => {
+      const k = p.timeline[+el.dataset.ki];
+      el.onclick = () => jumpToLaunchOnTimeline(k);
+    });
+  }
+
+  function jumpToLaunchOnTimeline(k) {
+    tlSelectedLaunch = k;
+    const pad = Math.max(250, k.d * 8);
+    tlViewStart = Math.max(0, k.s - pad);
+    tlViewEnd = k.e + pad;
+    switchTab('timeline');
+    renderTimelineInspector();
+  }
+
+  function initTimelineForProfile() {
+    const p = curProfile();
+    if (!p || !p.timeline.length) return;
+    const maxT = Math.max(...p.timeline.map(k => k.e));
+    tlViewStart = 0;
+    tlViewEnd = maxT;
+
+    const sel = $('tl-layer-jump');
+    sel.innerHTML = '<option value="">Jump to Layer…</option>' +
+      p.layers.map(l => `<option value="${l.layerIndex}">${esc(l.label)} (${fmtMs(l.totalMs)})</option>`).join('');
+  }
+
+  function resizeTimelineCanvases() {
+    const dpr = window.devicePixelRatio || 1;
+    ['tl-minimap', 'tl-main'].forEach(id => {
+      const c = $(id);
+      const rect = c.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        c.width = Math.round(rect.width * dpr);
+        c.height = Math.round(rect.height * dpr);
+      }
+    });
+  }
+
+  function drawTimeline() {
+    const p = curProfile();
+    if (!p || !p.timeline.length) return;
+    resizeTimelineCanvases();
+    const dpr = window.devicePixelRatio || 1;
+    const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+    const bgCol = isLight ? '#f8fafc' : '#0b1120';
+    const laneAlt = isLight ? '#f1f5f9' : '#0f172a';
+    const textCol = isLight ? '#0f172a' : '#e2e8f0';
+    const mutedCol = isLight ? '#64748b' : '#94a3b8';
+    const borderCol = isLight ? '#e2e8f0' : '#1e293b';
+
+    const maxT = Math.max(1, ...p.timeline.map(k => k.e));
+    tlViewStart = Math.max(0, Math.min(tlViewStart, maxT - 1));
+    tlViewEnd = Math.max(tlViewStart + 1, Math.min(maxT, tlViewEnd));
+    $('tl-window-info').textContent = `${(tlViewStart / 1000).toFixed(2)} – ${(tlViewEnd / 1000).toFixed(2)} ms (span ${((tlViewEnd - tlViewStart) / 1000).toFixed(2)} ms)`;
+
+    const mc = $('tl-minimap');
+    const mctx = mc.getContext('2d');
+    const mw = mc.width / dpr, mh = mc.height / dpr;
+    mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    mctx.fillStyle = bgCol;
+    mctx.fillRect(0, 0, mw, mh);
+    for (const k of p.timeline) {
+      const x1 = (k.s / maxT) * mw;
+      const x2 = Math.max(x1 + 0.7, (k.e / maxT) * mw);
+      mctx.fillStyle = (SUB_MAP[k.sub] || { color: '#64748b' }).color;
+      mctx.fillRect(x1, 6, x2 - x1, mh - 12);
+    }
+    const vx1 = (tlViewStart / maxT) * mw;
+    const vx2 = Math.max(vx1 + 4, (tlViewEnd / maxT) * mw);
+    mctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+    mctx.fillRect(vx1, 0, vx2 - vx1, mh);
+    mctx.strokeStyle = '#38bdf8';
+    mctx.lineWidth = 1.5;
+    mctx.strokeRect(vx1, 0.5, vx2 - vx1, mh - 1);
+
+    const c = $('tl-main');
+    const ctx = c.getContext('2d');
+    const w = c.width / dpr, h = c.height / dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = bgCol;
+    ctx.fillRect(0, 0, w, h);
+
+    const labelW = 148;
+    const plotW = Math.max(100, w - labelW - 10);
+    const axisH = 24;
+    const bracketH = 22;
+    const topY = axisH + bracketH;
+    const span = tlViewEnd - tlViewStart;
+    const toX = t => labelW + ((t - tlViewStart) / span) * plotW;
+
+    ctx.fillStyle = mutedCol;
+    ctx.font = '10px ui-monospace, monospace';
+    const numTicks = Math.max(4, Math.floor(plotW / 110));
+    for (let i = 0; i <= numTicks; i++) {
+      const t = tlViewStart + (span * i / numTicks);
+      const x = toX(t);
+      ctx.strokeStyle = borderCol;
+      ctx.beginPath(); ctx.moveTo(x, axisH); ctx.lineTo(x, h); ctx.stroke();
+      const lbl = span > 5000 ? (t / 1000).toFixed(2) + ' ms' : t.toFixed(0) + ' µs';
+      ctx.fillText(lbl, x + 3, 15);
+    }
+
+    ctx.fillStyle = laneAlt;
+    ctx.fillRect(0, axisH, w, bracketH);
+    ctx.fillStyle = mutedCol;
+    ctx.fillText('Layers', 8, axisH + 15);
+    for (const l of p.layers) {
+      if (l.endUs < tlViewStart || l.startUs > tlViewEnd) continue;
+      const x1 = Math.max(labelW, toX(l.startUs));
+      const x2 = Math.min(labelW + plotW, toX(l.endUs));
+      const bw = x2 - x1;
+      if (bw < 1.5) continue;
+      ctx.fillStyle = l.kind.includes('Attn') ? 'rgba(56,189,248,0.22)' : 'rgba(168,85,247,0.16)';
+      ctx.fillRect(x1, axisH + 2, bw - 1, bracketH - 4);
+      ctx.strokeStyle = l.kind.includes('Attn') ? '#38bdf8' : '#7c3aed';
+      ctx.strokeRect(x1 + 0.5, axisH + 2.5, Math.max(0, bw - 2), bracketH - 5);
+      if (bw > 28) {
+        ctx.fillStyle = textCol;
+        ctx.fillText(l.label, x1 + 4, axisH + 14);
+      }
+    }
+
+    let lanes = [];
+    if (tlGroupMode === 'stream') {
+      const streams = [...new Set(p.timeline.map(k => k.st))].sort((a, b) => a - b);
+      lanes = streams.map(st => ({ id: String(st), label: `CUDA Stream ${st}`, match: k => k.st === st }));
+    } else if (tlGroupMode === 'subsystem') {
+      lanes = p.bySubsystem.map(s => ({ id: s.subsystem, label: SUB_MAP[s.subsystem]?.shortLabel || s.subsystem, match: k => k.sub === s.subsystem }));
+    } else {
+      lanes = p.byOrigin.map(o => ({ id: o.origin, label: ORG_MAP[o.origin]?.label || o.origin, match: k => k.org === o.origin }));
+    }
+
+    const availH = h - topY - 6;
+    const laneH = Math.max(22, Math.min(48, Math.floor(availH / Math.max(1, lanes.length))));
+    const searchQ = tlSearchText.trim().toLowerCase();
+    tlRects = [];
+
+    lanes.forEach((lane, li) => {
+      const y = topY + li * laneH;
+      if (li % 2 === 1) {
+        ctx.fillStyle = laneAlt;
+        ctx.fillRect(0, y, w, laneH);
+      }
+      ctx.strokeStyle = borderCol;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      ctx.fillStyle = textCol;
+      ctx.font = '11px sans-serif';
+      ctx.fillText(lane.label, 8, y + laneH / 2 + 4);
+    });
+
+    const laneIdxByKey = new Map();
+    lanes.forEach((l, i) => laneIdxByKey.set(l.id, i));
+
+    for (const k of p.timeline) {
+      if (k.e < tlViewStart || k.s > tlViewEnd) continue;
+      const lkey = tlGroupMode === 'stream' ? String(k.st) : tlGroupMode === 'subsystem' ? k.sub : k.org;
+      const li = laneIdxByKey.get(lkey);
+      if (li == null) continue;
+      const y = topY + li * laneH + 4;
+      const bh = laneH - 8;
+      const x1 = Math.max(labelW, toX(k.s));
+      const x2 = Math.min(labelW + plotW, toX(k.e));
+      const bw = Math.max(1.2, x2 - x1);
+
+      const matchedSearch = !searchQ || k.n.toLowerCase().includes(searchQ) || k.sl.toLowerCase().includes(searchQ);
+      ctx.globalAlpha = matchedSearch ? 1.0 : 0.16;
+      ctx.fillStyle = (SUB_MAP[k.sub] || { color: '#64748b' }).color;
+      ctx.fillRect(x1, y, bw, bh);
+
+      if (tlSelectedLaunch && tlSelectedLaunch.i === k.i) {
+        ctx.globalAlpha = 1.0;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x1 - 0.5, y - 0.5, bw + 1, bh + 1);
+        ctx.lineWidth = 1;
+      } else if (tlHoverLaunch && tlHoverLaunch.i === k.i) {
+        ctx.globalAlpha = 1.0;
+        ctx.strokeStyle = '#f8fafc';
+        ctx.strokeRect(x1, y, bw, bh);
+      }
+
+      if (bw > 44 && matchedSearch) {
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '10px ui-monospace, monospace';
+        const maxChars = Math.floor((bw - 6) / 6.2);
+        const txt = k.n.length > maxChars ? k.n.slice(0, Math.max(1, maxChars - 1)) + '…' : k.n;
+        ctx.fillText(txt, x1 + 3, y + bh / 2 + 3.5);
+      }
+      ctx.globalAlpha = 1.0;
+      tlRects.push({ x1, x2: x1 + bw, y1: y, y2: y + bh, k });
+    }
+  }
+
+  function renderTimelineInspector() {
+    const k = tlSelectedLaunch;
+    const p = curProfile();
+    if (!k || !p) {
+      $('tl-inspector').textContent = 'Click any kernel on the timeline to inspect full CUDA launch details, layer attribution, and neighboring GPU gaps.';
+      return;
+    }
+    const prev = p.timeline[k.i - 1];
+    const gapBefore = prev ? Math.max(0, k.s - prev.e) : 0;
+    const layer = p.layers.find(l => l.layerIndex === k.l);
+    const fullSig = k.dn || (p.kernels.find(x => x.shortName === k.n)?.demangledName) || k.n;
+    $('tl-inspector').innerHTML = `
+      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center">
+        <div><b>${esc(k.n)}</b> &nbsp; ${subPill(k.sub)} &nbsp; ${originBadge(k.org)}</div>
+        <div style="color:var(--accent);font-weight:700">${fmtUs(k.d)} (${(k.d / (p.gpuKernelTimeMs * 10)).toFixed(2)}% of step)</div>
+      </div>
+      <div style="color:var(--text-muted);font-size:11px;margin-top:4px;word-break:break-all">${esc(fullSig)}</div>
+      <div class="tl-insp-grid">
+        <div class="tl-insp-kv"><span>Layer &amp; Sublayer</span>${esc(layer ? layer.label : 'Global')} · ${esc(k.sl)}</div>
+        <div class="tl-insp-kv"><span>Timestamps (rel)</span>${fmtUs(k.s)} → ${fmtUs(k.e)} (gap before: ${fmtUs(gapBefore)})</div>
+        <div class="tl-insp-kv"><span>Grid × Block</span>${esc(k.g)} × ${esc(k.b)}</div>
+        <div class="tl-insp-kv"><span>Registers / Smem</span>${k.r} regs/thr · ${(k.sm / 1024).toFixed(1)} KiB</div>
+        <div class="tl-insp-kv"><span>Stream / CUDA Graph</span>stream ${k.st} · graph ${k.gid || 'eager'}</div>
+        <div class="tl-insp-kv"><span>Source / HLO</span>${esc(k.src || k.hlo || '—')}</div>
+        ${k.w && k.w.length ? `<div class="tl-insp-kv"><span>Weights</span>${esc(k.w.join(', '))}</div>` : ''}
+        ${k.by ? `<div class="tl-insp-kv"><span>Est. Traffic / FLOPs</span>${fmtBytes(k.by)} · ${fmtFlops(k.fl)}</div>` : ''}
+      </div>
+    `;
+  }
+
+  const mainCanvas = $('tl-main');
+  mainCanvas.addEventListener('wheel', ev => {
+    ev.preventDefault();
+    const p = curProfile();
+    if (!p) return;
+    const rect = mainCanvas.getBoundingClientRect();
+    const labelW = 148, plotW = Math.max(100, rect.width - labelW - 10);
+    const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left - labelW) / plotW));
+    const pivot = tlViewStart + frac * (tlViewEnd - tlViewStart);
+    const factor = ev.deltaY < 0 ? 0.72 : 1.38;
+    const newSpan = Math.max(10, (tlViewEnd - tlViewStart) * factor);
+    tlViewStart = pivot - frac * newSpan;
+    tlViewEnd = pivot + (1 - frac) * newSpan;
+    drawTimeline();
+  }, { passive: false });
+
+  mainCanvas.addEventListener('mousedown', ev => {
+    tlDragging = true;
+    tlDragStartX = ev.clientX;
+    tlDragOrigStart = tlViewStart;
+    tlDragOrigEnd = tlViewEnd;
+  });
+  window.addEventListener('mouseup', () => { tlDragging = false; });
+  mainCanvas.addEventListener('mousemove', ev => {
+    const rect = mainCanvas.getBoundingClientRect();
+    const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+    if (tlDragging) {
+      const plotW = Math.max(100, rect.width - 158);
+      const dt = -((ev.clientX - tlDragStartX) / plotW) * (tlDragOrigEnd - tlDragOrigStart);
+      tlViewStart = tlDragOrigStart + dt;
+      tlViewEnd = tlDragOrigEnd + dt;
+      drawTimeline();
+      hideTip();
+      return;
+    }
+    const hit = tlRects.find(r => x >= r.x1 && x <= r.x2 && y >= r.y1 && y <= r.y2);
+    tlHoverLaunch = hit ? hit.k : null;
+    if (hit) {
+      const k = hit.k;
+      showTip(ev, `<div class="tt-title">${esc(k.n)}</div><div class="tt-row"><span>Duration</span><span>${fmtUs(k.d)}</span></div><div class="tt-row"><span>Sublayer</span><span>${esc(k.sl)}</span></div><div class="tt-row"><span>Grid / Block</span><span>${esc(k.g)} / ${esc(k.b)}</span></div><div class="tt-row"><span>Regs / Smem</span><span>${k.r} / ${(k.sm / 1024).toFixed(1)} KiB</span></div>`);
+    } else {
+      hideTip();
+    }
+  });
+  mainCanvas.addEventListener('mouseleave', hideTip);
+  mainCanvas.addEventListener('click', ev => {
+    if (Math.abs(ev.clientX - tlDragStartX) > 4) return;
+    const rect = mainCanvas.getBoundingClientRect();
+    const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+    const hit = tlRects.find(r => x >= r.x1 && x <= r.x2 && y >= r.y1 && y <= r.y2);
+    if (hit) {
+      tlSelectedLaunch = hit.k;
+      renderTimelineInspector();
+      drawTimeline();
+    }
+  });
+  $('tl-minimap').addEventListener('click', ev => {
+    const p = curProfile(); if (!p) return;
+    const maxT = Math.max(1, ...p.timeline.map(k => k.e));
+    const rect = $('tl-minimap').getBoundingClientRect();
+    const center = ((ev.clientX - rect.left) / rect.width) * maxT;
+    const half = (tlViewEnd - tlViewStart) / 2;
+    tlViewStart = Math.max(0, center - half);
+    tlViewEnd = Math.min(maxT, tlViewStart + half * 2);
+    drawTimeline();
+  });
+
+  $('tl-zoom-in').onclick = () => {
+    const mid = (tlViewStart + tlViewEnd) / 2, h = (tlViewEnd - tlViewStart) * 0.3;
+    tlViewStart = mid - h; tlViewEnd = mid + h; drawTimeline();
+  };
+  $('tl-zoom-out').onclick = () => {
+    const mid = (tlViewStart + tlViewEnd) / 2, h = (tlViewEnd - tlViewStart) * 0.85;
+    tlViewStart = mid - h; tlViewEnd = mid + h; drawTimeline();
+  };
+  $('tl-reset').onclick = () => { initTimelineForProfile(); drawTimeline(); };
+  $('tl-group').onchange = e => { tlGroupMode = e.target.value; drawTimeline(); };
+  $('tl-search').oninput = e => { tlSearchText = e.target.value; drawTimeline(); };
+  $('tl-layer-jump').onchange = e => {
+    const p = curProfile(); if (!p || e.target.value === '') return;
+    const l = p.layers.find(x => x.layerIndex === +e.target.value);
+    if (l) {
+      const sp = Math.max(50, l.endUs - l.startUs);
+      tlViewStart = Math.max(0, l.startUs - sp * 0.08);
+      tlViewEnd = l.endUs + sp * 0.08;
+      drawTimeline();
+    }
+  };
+
+  function renderDonut() {
+    const p = curProfile();
+    if (!p) { $('donut-wrap').innerHTML = ''; $('donut-legend').innerHTML = ''; return; }
+    const size = 190, r = 72, cx = 95, cy = 95, strokeW = 28;
+    const circ = 2 * Math.PI * r;
+    let offset = 0;
+    let svg = `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">`;
+    p.bySubsystem.forEach(s => {
+      const len = (s.sharePct / 100) * circ;
+      const col = (SUB_MAP[s.subsystem] || { color: '#64748b' }).color;
+      svg += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${col}" stroke-width="${strokeW}" stroke-dasharray="${len} ${circ - len}" stroke-dashoffset="${-offset}" transform="rotate(-90 ${cx} ${cy})" style="cursor:pointer" class="donut-seg" data-sub="${s.subsystem}"/>`;
+      offset += len;
+    });
+    svg += `<text x="${cx}" y="${cy - 3}" text-anchor="middle" fill="var(--text)" font-size="16" font-weight="700" font-family="var(--mono)">${p.gpuKernelTimeMs.toFixed(1)}</text>`;
+    svg += `<text x="${cx}" y="${cy + 14}" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">ms kernels</text>`;
+    svg += `</svg>`;
+    $('donut-wrap').innerHTML = svg;
+    $('donut-wrap').querySelectorAll('.donut-seg').forEach(el => {
+      el.onclick = () => {
+        kSubFilter = (kSubFilter === el.dataset.sub) ? '' : el.dataset.sub;
+        $('k-sub-filter').value = kSubFilter;
+        renderKernelTable();
+      };
+    });
+
+    $('donut-legend').innerHTML = p.bySubsystem.map(s => {
+      const m = SUB_MAP[s.subsystem] || { label: s.subsystem, color: '#64748b' };
+      return `<div class="legend-item" data-sub="${s.subsystem}" style="display:flex;justify-content:space-between;padding:3px 6px">
+        <span><span class="swatch" style="background:${m.color};margin-right:6px"></span>${esc(m.label)}</span>
+        <span style="font-family:var(--mono)"><b>${fmtMs(s.totalMs)}</b> (${s.sharePct.toFixed(1)}%)</span>
+      </div>`;
+    }).join('');
+    $('donut-legend').querySelectorAll('.legend-item').forEach(el => {
+      el.onclick = () => {
+        kSubFilter = (kSubFilter === el.dataset.sub) ? '' : el.dataset.sub;
+        $('k-sub-filter').value = kSubFilter;
+        renderKernelTable();
+      };
+    });
+  }
+
+  function layoutTreemap(container, items, onClick) {
+    container.innerHTML = '';
+    const W = container.clientWidth || 640, H = container.clientHeight || 240;
+    const total = items.reduce((a, b) => a + b.value, 0);
+    if (!total) return;
+
+    function place(list, x, y, w, h) {
+      if (!list.length || w <= 1 || h <= 1) return;
+      if (list.length === 1) {
+        const it = list[0];
+        const div = document.createElement('div');
+        div.className = 'tm-cell';
+        div.style.left = x + 'px'; div.style.top = y + 'px';
+        div.style.width = w + 'px'; div.style.height = h + 'px';
+        div.style.background = it.color;
+        if (w > 46 && h > 26) {
+          div.innerHTML = `<div class="tm-label">${esc(it.label)}</div><div class="tm-val">${esc(it.sub)}</div>`;
+        }
+        div.onmousemove = ev => showTip(ev, `<div class="tt-title">${esc(it.label)}</div><div class="tt-row"><span>Value</span><span>${esc(it.sub)}</span></div>${it.extra || ''}`);
+        div.onmouseleave = hideTip;
+        div.onclick = () => onClick && onClick(it);
+        container.appendChild(div);
+        return;
+      }
+      const sum = list.reduce((a, b) => a + b.value, 0);
+      let acc = 0, split = 1;
+      for (let i = 0; i < list.length - 1; i++) {
+        acc += list[i].value;
+        split = i + 1;
+        if (acc >= sum * 0.45) break;
+      }
+      const left = list.slice(0, split), right = list.slice(split);
+      const frac = left.reduce((a, b) => a + b.value, 0) / sum;
+      if (w >= h) {
+        const lw = w * frac;
+        place(left, x, y, lw, h);
+        place(right, x + lw, y, w - lw, h);
+      } else {
+        const lh = h * frac;
+        place(left, x, y, w, lh);
+        place(right, x, y + lh, w, h - lh);
+      }
+    }
+    place(items.filter(i => i.value > 0), 0, 0, W, H);
+  }
+
+  function renderKernelTreemap() {
+    const p = curProfile();
+    if (!p) return;
+    const top = p.kernels.slice(0, 28).map(k => ({
+      label: k.shortName,
+      sub: `${fmtMs(k.totalMs)} (${k.sharePct.toFixed(1)}%) · ×${k.count}`,
+      value: k.totalMs,
+      color: (SUB_MAP[k.subsystem] || { color: '#64748b' }).color,
+      extra: `<div class="tt-row"><span>Mean / Max</span><span>${fmtUs(k.meanUs)} / ${fmtUs(k.maxUs)}</span></div><div class="tt-row"><span>Regs / Smem</span><span>${k.registersPerThread} / ${(k.sharedMemoryBytes / 1024).toFixed(1)} KiB</span></div>`,
+      kernel: k,
+    }));
+    layoutTreemap($('kernel-treemap'), top, it => {
+      kSearchText = it.kernel.shortName;
+      $('k-search').value = kSearchText;
+      renderKernelTable();
+    });
+  }
+
+  function initKernelFilters() {
+    const p = curProfile();
+    $('k-sub-filter').innerHTML = '<option value="">All Subsystems</option>' +
+      (p ? p.bySubsystem : []).map(s => `<option value="${s.subsystem}">${esc(SUB_MAP[s.subsystem]?.label || s.subsystem)} (${s.sharePct.toFixed(1)}%)</option>`).join('');
+    $('k-org-filter').innerHTML = '<option value="">All Origins</option>' +
+      (p ? p.byOrigin : []).map(o => `<option value="${o.origin}">${esc(ORG_MAP[o.origin]?.label || o.origin)} (${o.sharePct.toFixed(1)}%)</option>`).join('');
+    $('k-sub-filter').value = kSubFilter;
+    $('k-org-filter').value = kOrgFilter;
+  }
+
+  function renderKernelTable() {
+    const p = curProfile();
+    const tbody = $('ktable-body');
+    if (!p) { tbody.innerHTML = ''; return; }
+    const q = kSearchText.trim().toLowerCase();
+    let rows = p.kernels.filter(k => {
+      if (kSubFilter && k.subsystem !== kSubFilter) return false;
+      if (kOrgFilter && k.origin !== kOrgFilter) return false;
+      if (q) {
+        const hay = `${k.shortName} ${k.demangledName} ${k.sourceHint || ''} ${(k.sublayers || []).join(' ')} ${(k.sampleWeights || []).join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    rows.sort((a, b) => {
+      const av = a[kSortCol], bv = b[kSortCol];
+      if (typeof av === 'string') return av.localeCompare(bv) * kSortDir;
+      return ((av || 0) - (bv || 0)) * kSortDir;
+    });
+    const shownMs = rows.reduce((acc, k) => acc + k.totalMs, 0);
+    $('ktable-count').textContent = `Showing ${rows.length} of ${p.kernels.length} unique kernels (${fmtMs(shownMs)}, ${((shownMs / Math.max(1e-6, p.gpuKernelTimeMs)) * 100).toFixed(1)}% of GPU time)`;
+
+    tbody.innerHTML = rows.map(k => {
+      const col = (SUB_MAP[k.subsystem] || { color: '#64748b' }).color;
+      const highVar = k.count >= 4 && k.minUs > 10 && (k.maxUs / k.minUs) > 1.9 && k.totalMs > 4;
+      const highReg = k.registersPerThread >= 240;
+      return `<tr>
+        <td>
+          <div class="kname" title="${esc(k.demangledName)}">${esc(k.shortName)}</div>
+          <div class="ksub">${esc((k.sublayers || []).slice(0, 2).join(' · '))}${k.sourceHint ? ' · <code>' + esc(k.sourceHint) + '</code>' : ''}${k.sampleWeights && k.sampleWeights.length ? ' · [' + esc(k.sampleWeights.slice(0, 2).join(', ')) + ']' : ''}</div>
+        </td>
+        <td>${subPill(k.subsystem)}</td>
+        <td>${originBadge(k.origin)}</td>
+        <td class="num">${k.count}</td>
+        <td class="num"><b>${fmtMs(k.totalMs)}</b></td>
+        <td class="num"><div class="share-bar"><span>${k.sharePct.toFixed(1)}%</span><div class="share-track"><div class="share-fill" style="width:${Math.min(100, k.sharePct)}%;background:${col}"></div></div></div></td>
+        <td class="num">${fmtUs(k.meanUs)}</td>
+        <td class="num">${fmtUs(k.minUs)} / ${fmtUs(k.maxUs)}${highVar ? ' <span class="badge badge-warn" title="High min/max variance (load imbalance or context growth)">var</span>' : ''}</td>
+        <td style="font-family:var(--mono);font-size:11px">${esc(k.sampleGrid)} / ${esc(k.sampleBlock)}</td>
+        <td class="num">${highReg ? `<span class="badge badge-warn">${k.registersPerThread}</span>` : k.registersPerThread}</td>
+        <td class="num">${k.sharedMemoryBytes ? (k.sharedMemoryBytes / 1024).toFixed(1) + 'K' : '0'}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  $('k-search').oninput = e => { kSearchText = e.target.value; renderKernelTable(); };
+  $('k-sub-filter').onchange = e => { kSubFilter = e.target.value; renderKernelTable(); };
+  $('k-org-filter').onchange = e => { kOrgFilter = e.target.value; renderKernelTable(); };
+  $('k-clear').onclick = () => {
+    kSearchText = ''; kSubFilter = ''; kOrgFilter = '';
+    $('k-search').value = ''; $('k-sub-filter').value = ''; $('k-org-filter').value = '';
+    renderKernelTable();
+  };
+  document.querySelectorAll('#pane-kernels thead th[data-sort]').forEach(th => {
+    th.onclick = () => {
+      const col = th.dataset.sort;
+      if (kSortCol === col) kSortDir *= -1; else { kSortCol = col; kSortDir = col === 'shortName' ? 1 : -1; }
+      renderKernelTable();
+    };
+  });
+
+  function renderWeightTreemap() {
+    const a = DATA.artifact;
+    if (!a || !a.weightGroups.length) return;
+    const items = a.weightGroups.map(g => ({
+      label: SUB_MAP[g.subsystem]?.shortLabel || g.subsystem,
+      sub: `${fmtBytes(g.totalBytes)} (${g.sharePct.toFixed(1)}%)`,
+      value: g.totalBytes,
+      color: SUB_MAP[g.subsystem]?.color || '#64748b',
+      extra: `<div class="tt-row"><span>Tensors</span><span>${g.tensorCount}</span></div>`,
+    }));
+    layoutTreemap($('weight-treemap'), items, null);
+  }
+
+  function renderBlueprint() {
+    const a = DATA.artifact;
+    if (!a) {
+      $('weight-table-body').innerHTML = '<tr><td colspan="5" class="empty-note">No serving artifact provided (pass artifact=/path/to/artifact).</td></tr>';
+      $('entry-table-body').innerHTML = '';
+      return;
+    }
+    $('weight-sub').textContent = `${fmtBytes(a.totalWeightBytes)} across ${a.totalWeightTensors} staged tensors`;
+    renderWeightTreemap();
+    $('weight-table-body').innerHTML = a.weightGroups.map(g => {
+      const dtStr = Object.entries(g.dtypes).sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k}: ${fmtBytes(v)}`).join(', ');
+      return `<tr>
+        <td>${subPill(g.subsystem)}</td>
+        <td class="num">${g.tensorCount}</td>
+        <td class="num"><b>${fmtBytes(g.totalBytes)}</b></td>
+        <td class="num">${g.sharePct.toFixed(1)}%</td>
+        <td><div class="ksub">${esc(dtStr)}</div><div class="ksub" style="font-family:var(--mono)">${esc(g.sampleTensors.slice(0, 3).join(', '))}</div></td>
+      </tr>`;
+    }).join('');
+
+    $('entry-sub').textContent = `${DATA.entries.length} compiled StableHLO programs`;
+    $('entry-table-body').innerHTML = DATA.entries.map(e => {
+      const cc = Object.entries(e.customCallCounts).slice(0, 5).map(([k, v]) => `<span class="badge badge-tlaloc">${esc(k.replace('@tlaloc_', ''))}×${v}</span>`).join(' ');
+      return `<tr>
+        <td style="font-family:var(--mono);font-weight:600">${esc(e.entryId)}</td>
+        <td>${esc(e.kind)}</td>
+        <td class="num">${e.batch} / ${e.context} / ${e.tokensPerSeq}</td>
+        <td class="num">${e.dotGeneralCount}</td>
+        <td class="num">${e.estimatedTotalFlops ? (e.estimatedTotalFlops / 1e9).toFixed(1) : '—'}</td>
+        <td>${cc || '<span class="ksub">none</span>'}</td>
+      </tr>`;
+    }).join('');
+
+    const deepEntries = DATA.entries.filter(e => Object.keys(e.opsByLayer || {}).length > 0);
+    const esel = $('bp-entry-sel');
+    esel.innerHTML = deepEntries.map((e, i) => `<option value="${i}">${esc(e.entryId)} (${e.kind}, T=${e.tokensPerSeq})</option>`).join('');
+    function populateBpLayers() {
+      const e = deepEntries[+esel.value];
+      const lsel = $('bp-layer-sel');
+      if (!e) { lsel.innerHTML = ''; $('bp-ops-body').innerHTML = ''; return; }
+      const keys = Object.keys(e.opsByLayer).map(Number).sort((x, y) => x - y);
+      lsel.innerHTML = keys.map(k => {
+        const lbl = k === -1 ? 'Embed' : k === -2 ? 'Global' : k === a.numLayers ? 'LM Head' : k > a.numLayers ? 'Draft' : (a.layers[k]?.label || 'L' + k);
+        return `<option value="${k}">${esc(lbl)} (${e.opsByLayer[String(k)].length} ops)</option>`;
+      }).join('');
+      renderBpOps();
+    }
+    function renderBpOps() {
+      const e = deepEntries[+esel.value];
+      const lkey = $('bp-layer-sel').value;
+      const ops = (e && e.opsByLayer[lkey]) || [];
+      $('bp-ops-body').innerHTML = ops.map((op, idx) => `<tr>
+        <td class="num">${idx + 1}</td>
+        <td><div class="kname">${esc(op.name)}</div>${op.sourceHint ? `<div class="ksub">${esc(op.sourceHint)}</div>` : ''}</td>
+        <td>${subPill(op.subsystem)}</td>
+        <td class="ksub">${esc(op.sublayer)}</td>
+        <td style="font-family:var(--mono);font-size:11px">${esc(op.shapes)}</td>
+        <td class="num">${op.estimatedFlops ? (op.estimatedFlops / 1e9).toFixed(2) : '—'}</td>
+        <td style="font-family:var(--mono);font-size:11px">${esc((op.weights || []).join(', '))}</td>
+      </tr>`).join('');
+    }
+    esel.onchange = populateBpLayers;
+    $('bp-layer-sel').onchange = renderBpOps;
+    populateBpLayers();
+  }
+
+  function initDiffSelectors() {
+    if (DATA.profiles.length < 2) return;
+    const opts = DATA.profiles.map((p, i) => `<option value="${i}">${esc(p.label)} (${p.gpuKernelTimeMs.toFixed(1)} ms)</option>`).join('');
+    $('diff-base').innerHTML = opts;
+    $('diff-cand').innerHTML = opts;
+    $('diff-base').value = String(DATA.profiles.length - 1);
+    $('diff-cand').value = '0';
+    $('diff-base').onchange = renderDiff;
+    $('diff-cand').onchange = renderDiff;
+  }
+
+  function renderDiff() {
+    if (DATA.profiles.length < 2) return;
+    const base = DATA.profiles[+$('diff-base').value];
+    const cand = DATA.profiles[+$('diff-cand').value];
+    if (!base || !cand) return;
+
+    const dKernel = cand.gpuKernelTimeMs - base.gpuKernelTimeMs;
+    const dSpan = cand.deviceSpanMs - base.deviceSpanMs;
+    const speedup = base.gpuKernelTimeMs / Math.max(1e-6, cand.gpuKernelTimeMs);
+    const dLaunches = cand.launchCount - base.launchCount;
+
+    $('diff-kpis').innerHTML = `
+      <div class="kpi"><div class="kpi-label">GPU Kernel Delta</div><div class="kpi-val ${dKernel <= 0 ? 'delta-good' : 'delta-bad'}">${dKernel >= 0 ? '+' : ''}${fmtMs(dKernel)}</div><div class="kpi-sub">${fmtMs(base.gpuKernelTimeMs)} → ${fmtMs(cand.gpuKernelTimeMs)}</div></div>
+      <div class="kpi"><div class="kpi-label">Speedup</div><div class="kpi-val ${speedup >= 1 ? 'delta-good' : 'delta-bad'}">${speedup.toFixed(2)}×</div><div class="kpi-sub">Span ${fmtMs(base.deviceSpanMs)} → ${fmtMs(cand.deviceSpanMs)} (${dSpan >= 0 ? '+' : ''}${fmtMs(dSpan)})</div></div>
+      <div class="kpi"><div class="kpi-label">Kernel Launches</div><div class="kpi-val ${dLaunches <= 0 ? 'delta-good' : 'delta-bad'}">${dLaunches >= 0 ? '+' : ''}${dLaunches}</div><div class="kpi-sub">${base.launchCount} → ${cand.launchCount} launches/exec</div></div>
+    `;
+
+    const allSubs = [...new Set([...base.bySubsystem.map(s => s.subsystem), ...cand.bySubsystem.map(s => s.subsystem)])];
+    const subDeltas = allSubs.map(sid => {
+      const bm = base.bySubsystem.find(s => s.subsystem === sid)?.totalMs || 0;
+      const cm = cand.bySubsystem.find(s => s.subsystem === sid)?.totalMs || 0;
+      return { sid, bm, cm, d: cm - bm };
+    }).sort((a, b) => a.d - b.d);
+    const maxAbs = Math.max(1, ...subDeltas.map(x => Math.abs(x.d)));
+    const rowH = 26, w = 840, midX = 480, maxBar = 280;
+    const h = subDeltas.length * rowH + 28;
+    let svg = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="display:block">`;
+    svg += `<line x1="${midX}" y1="12" x2="${midX}" y2="${h - 8}" stroke="var(--border)" stroke-width="1.5"/>`;
+    subDeltas.forEach((r, i) => {
+      const y = 18 + i * rowH;
+      const lbl = SUB_MAP[r.sid]?.label || r.sid;
+      const bw = (Math.abs(r.d) / maxAbs) * maxBar;
+      const x = r.d < 0 ? midX - bw : midX;
+      const col = r.d <= 0 ? '#22c55e' : '#ef4444';
+      svg += `<text x="8" y="${y + 13}" fill="var(--text)" font-size="11.5">${esc(lbl)}</text>`;
+      svg += `<rect x="${x}" y="${y + 2}" width="${Math.max(2, bw)}" height="15" rx="3" fill="${col}"/>`;
+      const txtX = r.d < 0 ? x - 6 : x + bw + 6;
+      const anchor = r.d < 0 ? 'end' : 'start';
+      svg += `<text x="${txtX}" y="${y + 13}" text-anchor="${anchor}" fill="${col}" font-size="11" font-weight="600" font-family="var(--mono)">${r.d >= 0 ? '+' : ''}${r.d.toFixed(1)} ms</text>`;
+    });
+    svg += `</svg>`;
+    $('diff-sub-svg').innerHTML = svg;
+
+    const bMap = new Map(base.kernels.map(k => [k.shortName + '::' + k.subsystem, k]));
+    const cMap = new Map(cand.kernels.map(k => [k.shortName + '::' + k.subsystem, k]));
+    const keys = [...new Set([...bMap.keys(), ...cMap.keys()])];
+    const diffs = keys.map(key => {
+      const bk = bMap.get(key), ck = cMap.get(key);
+      const rep = ck || bk;
+      const bm = bk ? bk.totalMs : 0, cm = ck ? ck.totalMs : 0;
+      const d = cm - bm;
+      const status = !bk ? 'NEW' : !ck ? 'ELIMINATED' : Math.abs(d) < 0.2 ? 'UNCHANGED' : d < 0 ? 'FASTER' : 'SLOWER';
+      return {
+        nm: rep.shortName,
+        sub: rep.subsystem,
+        status,
+        bm, cm, d,
+        pct: bm > 0.01 ? (d * 100 / bm) : null,
+        bc: bk ? bk.count : 0,
+        cc: ck ? ck.count : 0,
+      };
+    }).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 60);
+
+    $('diff-table-body').innerHTML = diffs.map(r => {
+      const sBadge = r.status === 'ELIMINATED' || r.status === 'FASTER'
+        ? `<span class="badge badge-good">${r.status}</span>`
+        : r.status === 'NEW' ? `<span class="badge badge-cublas">NEW</span>`
+        : r.status === 'SLOWER' ? `<span class="badge badge-warn">SLOWER</span>`
+        : `<span class="badge badge-other">~</span>`;
+      const cls = r.d < -0.1 ? 'delta-good' : r.d > 0.1 ? 'delta-bad' : '';
+      return `<tr>
+        <td class="kname">${esc(r.nm)}</td>
+        <td>${subPill(r.sub)}</td>
+        <td>${sBadge}</td>
+        <td class="num">${fmtMs(r.bm)}</td>
+        <td class="num">${fmtMs(r.cm)}</td>
+        <td class="num ${cls}">${r.d >= 0 ? '+' : ''}${fmtMs(r.d)}</td>
+        <td class="num ${cls}">${r.pct == null ? '—' : (r.pct >= 0 ? '+' : '') + r.pct.toFixed(1) + '%'}</td>
+        <td class="num">${r.bc} → ${r.cc}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  function renderAll() {
+    renderKpis();
+    initKernelFilters();
+    initTimelineForProfile();
+    renderModelMap();
+    renderDonut();
+    renderKernelTable();
+    renderBlueprint();
+    if (activeTab === 'timeline') drawTimeline();
+    if (activeTab === 'kernels') renderKernelTreemap();
+    if (activeTab === 'diff') renderDiff();
+  }
+
+  initHeader();
+  initDiffSelectors();
+  switchTab(activeTab);
+  renderAll();
+  window.addEventListener('resize', () => {
+    if (activeTab === 'timeline') drawTimeline();
+    if (activeTab === 'kernels') renderKernelTreemap();
+    if (activeTab === 'blueprint') renderWeightTreemap();
+  });
+})();
+</script>
+</body>
+</html>

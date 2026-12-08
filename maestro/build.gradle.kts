@@ -251,6 +251,15 @@ tasks.register<JavaExec>("qwen4Bench") {
     mainClass.set("io.tlaloc.maestro.serving.Qwen4BenchKt")
 }
 
+tasks.register<JavaExec>("visualizeModel") {
+    group = "tlaloc"
+    description = "Break a Tlaloc serving artifact and Nsight .sqlite profiles into kernels and generate an interactive HTML visualizer"
+    val tools = kotlin.jvm().compilations.getByName("tools")
+    dependsOn(tools.compileTaskProvider)
+    classpath(tools.output.allOutputs, tools.runtimeDependencyFiles)
+    mainClass.set("io.tlaloc.maestro.serving.VisualizeModelKt")
+}
+
 /**
  * `exportTritonModel`: write a serving artifact into a Triton model repository
  * for the `tlaloc` backend (triton/README.md).
