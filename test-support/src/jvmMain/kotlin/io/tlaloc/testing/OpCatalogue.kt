@@ -385,6 +385,8 @@ object OpCatalogue {
         none(NVFP4_EMBEDDING, "PjrtQwen4ExpNvfp4TableTest; inference only"),
         none(NGRAM_HASH, "the qwen4_exp tests (HfQwen4Exp*, PjrtQwen4Exp*); inference only"),
         none(INDEXER_TOPK, "PjrtFusedSparseAttentionTest and the qwen4_exp tests; inference only"),
+        none(GATED_RESIDUAL_PREP, "PjrtGatedResidualTest; inference only"),
+        none(GATED_RESIDUAL_MIX, "PjrtGatedResidualTest; inference only"),
         none(SAMPLE_TOKENS, "the sampler tests in :runtime-pjrt; inference only"),
         none(MOSAIC_KERNEL, "MosaicCustomCallEmitTest, TpuCustomCallParseCheckTest; a TPU custom call"),
         // Embedding, cross entropy, casts.

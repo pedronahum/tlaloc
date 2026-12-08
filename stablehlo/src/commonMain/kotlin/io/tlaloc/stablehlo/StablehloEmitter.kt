@@ -139,6 +139,12 @@ internal const val F32_DOT_ALGORITHM: String =
         "lhs_component_count = 1, rhs_component_count = 1, num_primitive_operations = 1, " +
         "allow_imprecise_accumulation = false>"
 
+/** Tensor-core TF32 dot algorithm for long-chunk GDN prefill (t >= 128): 10-bit mantissa, f32 accumulation. */
+internal const val TF32_DOT_ALGORITHM: String =
+    ", algorithm = <lhs_precision_type = tf32, rhs_precision_type = tf32, accumulation_type = f32, " +
+        "lhs_component_count = 1, rhs_component_count = 1, num_primitive_operations = 1, " +
+        "allow_imprecise_accumulation = false>"
+
 internal class StablehloEmitter(
     private val fn: DxirFunction,
     private val indent: String,
@@ -662,6 +668,8 @@ internal class StablehloEmitter(
             OpKind.MOE_EXPERTS -> emitMoeExperts(step, name, ops, node)
             OpKind.NGRAM_HASH -> emitNgramHash(step, name, ops, node)
             OpKind.INDEXER_TOPK -> emitIndexerTopk(step, name, ops, node)
+            OpKind.GATED_RESIDUAL_PREP -> emitGatedResidualPrep(step, ops, node)
+            OpKind.GATED_RESIDUAL_MIX -> emitGatedResidualMix(step, name, ops, node)
             OpKind.SAMPLE_TOKENS -> emitSampleTokens(step, name, ops, node)
             OpKind.NVFP4_MATMUL -> emitNvfp4Matmul(step, name, ops, node)
             OpKind.NVFP4_EMBEDDING -> emitNvfp4Embedding(step, name, ops, node)
@@ -3102,8 +3110,20 @@ internal class StablehloEmitter(
         val p = io.tlaloc.ir.Fp8MatmulAttrs.parse(node, "StablehloEmitter")
         val (a, b, sa, sb) = node.operands.map { it.type }
         val f = DxirType(F32, listOf(p.m, p.n)).toMlir()
-        val prod = synth()
-        out.appendLine("$step$prod = stablehlo.dot_general ${ops[0]}, ${ops[1]}, contracting_dims = [1] x [0] : (${a.toMlir()}, ${b.toMlir()}) -> $f")
+        val prod = if (node.type.dtype == F32) {
+            synth().also {
+                out.appendLine("$step$it = stablehlo.dot_general ${ops[0]}, ${ops[1]}, contracting_dims = [1] x [0] : (${a.toMlir()}, ${b.toMlir()}) -> $f")
+            }
+        } else {
+            // BF16 output: let cuBLASLt write BF16 directly (halving GEMM output bandwidth and
+            // unlocking SM121 TMA kernels) while accumulating internally in F32.
+            val bt = node.type.toMlir()
+            val prodB = synth()
+            out.appendLine("$step$prodB = stablehlo.dot_general ${ops[0]}, ${ops[1]}, contracting_dims = [1] x [0] : (${a.toMlir()}, ${b.toMlir()}) -> $bt")
+            synth().also {
+                out.appendLine("$step$it = stablehlo.convert $prodB : ($bt) -> $f")
+            }
+        }
         val ra = synth(); val rb = synth(); val scaled = synth(); val both = synth()
         out.appendLine("$step$ra = stablehlo.broadcast_in_dim ${ops[2]}, dims = [${if (p.rowwiseA) "0" else ""}] : (${sa.toMlir()}) -> $f")
         out.appendLine("$step$rb = stablehlo.broadcast_in_dim ${ops[3]}, dims = [${if (p.rowwiseB) "1" else ""}] : (${sb.toMlir()}) -> $f")
@@ -3461,14 +3481,18 @@ internal class StablehloEmitter(
     private fun fusedPagedAttention(step: String, name: String, ops: List<String>, node: DxirOp): Boolean {
         val p = PagedAttentionAttrs.parse(node, "StablehloEmitter")
         val qType = node.operands[0].type
-        // The kernel takes head dims of a multiple of 16 up to 256.
-        if (qType.dtype != F32 || p.ring || p.slidingWindow != null || p.headDim > 256 || p.headDim % 16 != 0) return false
+        // The kernel takes head dims of a multiple of 16 up to 256. A sliding window wider
+        // than or equal to the bucket's max context never masks any position; a narrower one
+        // is handled in the slice kernel (non-prefill).
+        val sw = p.slidingWindow
+        val windowActive = sw != null && p.maxContextLen > sw
+        if (qType.dtype != F32 || p.ring || p.headDim > 256 || p.headDim % 16 != 0) return false
         // A keep mask: i32, in chunks of an even number of positions (the kernels read one per pair).
         val keepChunk = p.keepChunk
         if (keepChunk != null && (node.operands[5].type.dtype != io.tlaloc.core.I32 || keepChunk % 2 != 0)) return false
         val prefill = p.rowsPerTable * p.group > FUSED_PAGED_MAX_QUERIES
         if (prefill &&
-            (node.operands[1].type.dtype != F8E4M3FN || p.headDim != FUSED_PREFILL_HEAD_DIM || p.group > FUSED_PAGED_MAX_QUERIES)
+            (windowActive || node.operands[1].type.dtype != F8E4M3FN || p.headDim != FUSED_PREFILL_HEAD_DIM || p.group > FUSED_PAGED_MAX_QUERIES)
         ) {
             return false
         }
@@ -3478,10 +3502,11 @@ internal class StablehloEmitter(
         val scratchT = DxirType(F32, scratchShape).toMlir()
         val operandTypes = node.operands.joinToString(", ") { it.type.toMlir() }
         val f16 = if (prefill && node.attrs[PagedAttentionAttrs.PREFILL_F16] == true) ", prefill_f16 = 1 : i32" else ""
+        val win = if (windowActive) ", sliding_window = $sw : i32" else ""
         val r = synth()
         out.appendLine(
             "$step$r:2 = stablehlo.custom_call @tlaloc_paged_attention(${ops.joinToString(", ")}) " +
-                "{api_version = 4 : i32, backend_config = {scale = ${p.scale.toFloat()} : f32$f16}, has_side_effect = false, " +
+                "{api_version = 4 : i32, backend_config = {scale = ${p.scale.toFloat()} : f32$f16$win}, has_side_effect = false, " +
                 "${rowMajorLayouts(node.operands.map { it.type.rank }, listOf(node.type.rank, scratchShape.size))}} : " +
                 "($operandTypes) -> ($outT, $scratchT)",
         )
@@ -3675,36 +3700,119 @@ internal class StablehloEmitter(
     }
 
     /**
-     * GATED_DELTA_RULE as `custom_call @tlaloc_gated_delta` (triton/kernels/gated_delta.cu)
-     * when it applies: f32, Dk <= 128, Dv a multiple of 32, i32 slots and at
-     * most [FUSED_GDR_MAX_TOKENS] tokens per row. The state pool is updated in
-     * place (the result aliases operand 5). False when left to the XLA forms.
+     * GATED_DELTA_RULE as `custom_call @tlaloc_gated_delta` (<= [FUSED_GDR_MAX_TOKENS] tokens)
+     * or `custom_call @tlaloc_gated_delta_chunked` (> [FUSED_GDR_MAX_TOKENS] tokens, prefill
+     * chunked WY Tensor-Core kernel in triton/kernels/gated_delta.cu). The state pool is updated
+     * in place (result 1 aliases operand 5). False when left to the XLA forms.
      */
     private fun fusedGatedDelta(step: String, ops: List<String>, node: DxirOp, p: GatedDeltaRuleAttrs.Parsed): Boolean {
         val f32 = io.tlaloc.core.F32
-        if (node.operands[0].type.dtype != f32 || p.keyDim > 128 || p.valueDim % 32 != 0 || p.tokens > FUSED_GDR_MAX_TOKENS) return false
+        if (node.operands[0].type.dtype != f32) return false
         if (node.operands.drop(6).take(3).any { it.type.dtype != io.tlaloc.core.I32 }) return false
-        val operandTypes = node.operands.joinToString(", ") { it.type.toMlir() }
-        val r = synth()
-        // Committed: mode 1 (final) or 2 (records), and the records pool updated in place too.
-        val mode = when (p.commit) {
-            null -> ""
-            GatedDeltaRuleAttrs.Commit.FINAL -> "mode = 1 : i32"
-            GatedDeltaRuleAttrs.Commit.RECORDS -> "mode = 2 : i32"
-        }
         fun alias(result: Int, operand: Int) =
             "#stablehlo.output_operand_alias<output_tuple_indices = [$result], operand_index = $operand, operand_tuple_indices = []>"
         val aliases = listOf(alias(1, 5)) + if (p.commit != null) listOf(alias(2, 9)) else emptyList()
+        val operandTypes = node.operands.joinToString(", ") { it.type.toMlir() }
         val n = node.types.size
+        if (p.tokens <= FUSED_GDR_MAX_TOKENS) {
+            if (p.keyDim > 128 || p.valueDim % 32 != 0) return false
+            val r = synth()
+            // Committed: mode 1 (final) or 2 (records), and the records pool updated in place too.
+            val mode = when (p.commit) {
+                null -> ""
+                GatedDeltaRuleAttrs.Commit.FINAL -> "mode = 1 : i32"
+                GatedDeltaRuleAttrs.Commit.RECORDS -> "mode = 2 : i32"
+            }
+            out.appendLine(
+                "$step$r:$n = stablehlo.custom_call @tlaloc_gated_delta(${ops.joinToString(", ")}) " +
+                    "{api_version = 4 : i32, backend_config = {$mode}, has_side_effect = false, " +
+                    "output_operand_aliases = [${aliases.joinToString(", ")}], " +
+                    "${rowMajorLayouts(node.operands.map { it.type.rank }, node.types.map { it.rank })}} : " +
+                    "($operandTypes) -> (${node.types.joinToString(", ") { it.toMlir() }})",
+            )
+            ssa[node.id] = List(n) { "$r#$it" }
+            return true
+        }
+        // Chunked WY Tensor-Core prefill kernel (C = 64, Dk = 128, Dv % 64 == 0, non-records).
+        if (p.perTokenWrites || p.commit == GatedDeltaRuleAttrs.Commit.RECORDS || p.keyDim != 128 || p.valueDim % 64 != 0) return false
+        fun align16(v: Long) = (v + 15L) / 16L * 16L
+        val chunks = ((p.tokens + 63) / 64).toLong()
+        val m = p.batch.toLong() * p.valueHeads.toLong() * chunks
+        val scratchBytes = align16(m * 64L * p.valueDim * 2L) +
+            align16(m * 64L * 128L * 2L) +
+            align16(m * 64L * 64L * 2L) +
+            align16(m * 64L * 4L) +
+            align16(m * 64L * 4L) +
+            align16(m * 4L)
+        val scratchType = "tensor<${scratchBytes}xui8>"
+        val retTypes = node.types.map { it.toMlir() } + scratchType
+        val retRanks = node.types.map { it.rank } + 1
+        val r = synth()
         out.appendLine(
-            "$step$r:$n = stablehlo.custom_call @tlaloc_gated_delta(${ops.joinToString(", ")}) " +
-                "{api_version = 4 : i32, backend_config = {$mode}, has_side_effect = false, " +
+            "$step$r:${n + 1} = stablehlo.custom_call @tlaloc_gated_delta_chunked(${ops.joinToString(", ")}) " +
+                "{api_version = 4 : i32, has_side_effect = false, " +
+                "output_operand_aliases = [${aliases.joinToString(", ")}], " +
+                "${rowMajorLayouts(node.operands.map { it.type.rank }, retRanks)}} : " +
+                "($operandTypes) -> (${retTypes.joinToString(", ")})",
+        )
+        ssa[node.id] = List(n) { "$r#$it" }
+        return true
+    }
+
+    /**
+     * CAUSAL_CONV1D as `custom_call @tlaloc_causal_conv1d` (triton/kernels/causal_conv.cu)
+     * for prefill chunks (T >= 16, K <= 16, f32, non-records, i32 slots). Updates pool
+     * in place (result 1 aliases operand 2; with commit FINAL, result 2 aliases operand 6).
+     */
+    private fun fusedCausalConv1d(step: String, ops: List<String>, node: DxirOp, p: CausalConv1dAttrs.Parsed): Boolean {
+        val f32 = io.tlaloc.core.F32
+        val bf16 = io.tlaloc.core.BF16
+        if (p.tokens < 16 || p.kernel > 16 || p.perTokenWrites || p.commit == GatedDeltaRuleAttrs.Commit.RECORDS) return false
+        val xDt = node.operands[0].type.dtype
+        if ((xDt != f32 && xDt != bf16) || node.operands[1].type.dtype != f32 || node.operands[2].type.dtype != f32) return false
+        if (node.operands[3].type.dtype != io.tlaloc.core.I32 || node.operands[4].type.dtype != io.tlaloc.core.I32) return false
+        fun alias(result: Int, operand: Int) =
+            "#stablehlo.output_operand_alias<output_tuple_indices = [$result], operand_index = $operand, operand_tuple_indices = []>"
+        val aliases = listOf(alias(1, 2)) + if (p.commit != null) listOf(alias(2, 6)) else emptyList()
+        val operandTypes = node.operands.joinToString(", ") { it.type.toMlir() }
+        val n = node.types.size
+        val r = synth()
+        val siluCfg = if (p.silu) "backend_config = {silu = 1 : i32}, " else "backend_config = {}, "
+        out.appendLine(
+            "$step$r:$n = stablehlo.custom_call @tlaloc_causal_conv1d(${ops.joinToString(", ")}) " +
+                "{api_version = 4 : i32, has_side_effect = false, $siluCfg" +
                 "output_operand_aliases = [${aliases.joinToString(", ")}], " +
                 "${rowMajorLayouts(node.operands.map { it.type.rank }, node.types.map { it.rank })}} : " +
                 "($operandTypes) -> (${node.types.joinToString(", ") { it.toMlir() }})",
         )
         ssa[node.id] = List(n) { "$r#$it" }
         return true
+    }
+
+    private fun emitGatedResidualPrep(step: String, ops: List<String>, node: DxirOp) {
+        val p = io.tlaloc.ir.GatedResidualPrepAttrs.parse(node, "StablehloEmitter")
+        val n = node.types.size
+        val r = synth()
+        val operandTypes = node.operands.joinToString(", ") { it.type.toMlir() }
+        val resultTypes = node.types.joinToString(", ") { it.toMlir() }
+        out.appendLine(
+            "$step$r:$n = stablehlo.custom_call @tlaloc_hc_prep(${ops.joinToString(", ")}) " +
+                "{api_version = 4 : i32, backend_config = {eps = ${p.eps.toFloat()} : f32}, has_side_effect = false, " +
+                "${rowMajorLayouts(node.operands.map { it.type.rank }, node.types.map { it.rank })}} : " +
+                "($operandTypes) -> ($resultTypes)",
+        )
+        ssa[node.id] = List(n) { "$r#$it" }
+    }
+
+    private fun emitGatedResidualMix(step: String, name: String, ops: List<String>, node: DxirOp) {
+        io.tlaloc.ir.GatedResidualMixAttrs.parse(node, "StablehloEmitter")
+        val operandTypes = node.operands.joinToString(", ") { it.type.toMlir() }
+        out.appendLine(
+            "$step$name = stablehlo.custom_call @tlaloc_hc_mix(${ops.joinToString(", ")}) " +
+                "{api_version = 4 : i32, backend_config = {}, has_side_effect = false, " +
+                "${rowMajorLayouts(node.operands.map { it.type.rank }, listOf(node.type.rank))}} : " +
+                "($operandTypes) -> ${node.type.toMlir()}",
+        )
     }
 
     /**
@@ -4887,12 +4995,19 @@ internal class StablehloEmitter(
      */
     private fun emitCausalConv1d(step: String, name: String, ops: List<String>, node: DxirOp) {
         val p = CausalConv1dAttrs.parse(node, "StablehloEmitter")
+        if (node.attrs[GatedDeltaRuleAttrs.FUSED_KERNEL] == true && fusedCausalConv1d(step, ops, node, p)) return
         val b = p.batch; val t = p.tokens; val c = p.channels; val k = p.kernel
-        val xT = node.operands[0].type
+        val origXT = node.operands[0].type
         val wT = node.operands[1].type
         val poolT = node.operands[2].type
         val idxT = node.operands[3].type
-        val dt = xT.dtype
+        val dt = poolT.dtype
+        val xT = DxirType(dt, origXT.dims)
+        val xOp = if (origXT.dtype == dt) {
+            ops[0]
+        } else {
+            synth().also { out.appendLine("$step$it = stablehlo.convert ${ops[0]} : (${origXT.toMlir()}) -> ${xT.toMlir()}") }
+        }
         val idxS = "tensor<${mlirElementType(idxT.dtype)}>"
         val rows0 = emitStateRows(step, ops[3], ops[4], idxT, p.numSlots)
         // A committed call ([CausalConv1dAttrs.COMMIT]): the rows read and write at the base
@@ -4911,7 +5026,7 @@ internal class StablehloEmitter(
         out.appendLine("$step$zero = stablehlo.constant dense<0.0> : tensor<${mlirElementType(dt)}>")
         val padT = DxirType(dt, listOf(b, 2 * t, c))
         val xPad = synth()
-        out.appendLine("$step$xPad = stablehlo.pad ${ops[0]}, $zero, low = [0, 0, 0], high = [0, $t, 0], interior = [0, 0, 0] : (${xT.toMlir()}, tensor<${mlirElementType(dt)}>) -> ${padT.toMlir()}")
+        out.appendLine("$step$xPad = stablehlo.pad $xOp, $zero, low = [0, 0, 0], high = [0, $t, 0], interior = [0, 0, 0] : (${xT.toMlir()}, tensor<${mlirElementType(dt)}>) -> ${padT.toMlir()}")
         val tc = synth()
         out.appendLine("$step$tc = stablehlo.constant dense<$t> : $idxS")
         val tcB = synth()
@@ -4942,9 +5057,23 @@ internal class StablehloEmitter(
         }
 
         // Back behind the padding: y'' = [zeros(T) | y'], read at n.
+        val yAct = if (!p.silu) {
+            acc!!
+        } else {
+            val sig = synth()
+            val prod = synth()
+            out.appendLine("$step$sig = stablehlo.logistic ${acc!!} : ${xT.toMlir()}")
+            out.appendLine("$step$prod = stablehlo.multiply ${acc!!}, $sig : ${xT.toMlir()}")
+            prod
+        }
         val yPad = synth()
-        out.appendLine("$step$yPad = stablehlo.pad $acc, $zero, low = [0, $t, 0], high = [0, 0, 0], interior = [0, 0, 0] : (${xT.toMlir()}, tensor<${mlirElementType(dt)}>) -> ${padT.toMlir()}")
-        val (y, _) = emitRowWindow(step, yPad, padT, rows.nLive, rows, t)
+        out.appendLine("$step$yPad = stablehlo.pad $yAct, $zero, low = [0, $t, 0], high = [0, 0, 0], interior = [0, 0, 0] : (${xT.toMlir()}, tensor<${mlirElementType(dt)}>) -> ${padT.toMlir()}")
+        val (yWide, _) = emitRowWindow(step, yPad, padT, rows.nLive, rows, t)
+        val y = if (origXT.dtype == dt) {
+            yWide
+        } else {
+            synth().also { out.appendLine("$step$it = stablehlo.convert $yWide : (${xT.toMlir()}) -> ${origXT.toMlir()}") }
+        }
 
         val pool = synth()
         if (p.commit == GatedDeltaRuleAttrs.Commit.RECORDS) {
@@ -5483,7 +5612,7 @@ internal class StablehloEmitter(
         val gLive = liveOnly(ops[3], gT)
         val betaLive = liveOnly(ops[4], gT)
 
-        // To [B, Hv, N, C, D] (and [B, Hv, N, C]): repeat key heads, pad T, chunk, move heads ahead.
+        // To [N, B, Hv, C, D] (and [N, B, Hv, C]): chunk axis N first so every while-loop slice is contiguous.
         fun toChunks(x: String, xt: DxirType, heads: Int, width: Int?): String {
             var cur = x
             var curT = xt
@@ -5504,11 +5633,11 @@ internal class StablehloEmitter(
             return if (width == null) {
                 val r = ty(b, n, c, hv)
                 val rs = v("stablehlo.reshape $cur : (${curT.toMlir()}) -> ${r.toMlir()}")
-                v("stablehlo.transpose $rs, dims = [0, 3, 1, 2] : (${r.toMlir()}) -> ${ty(b, hv, n, c).toMlir()}")
+                v("stablehlo.transpose $rs, dims = [1, 0, 3, 2] : (${r.toMlir()}) -> ${ty(n, b, hv, c).toMlir()}")
             } else {
                 val r = ty(b, n, c, hv, width)
                 val rs = v("stablehlo.reshape $cur : (${curT.toMlir()}) -> ${r.toMlir()}")
-                v("stablehlo.transpose $rs, dims = [0, 3, 1, 2, 4] : (${r.toMlir()}) -> ${ty(b, hv, n, c, width).toMlir()}")
+                v("stablehlo.transpose $rs, dims = [1, 0, 3, 2, 4] : (${r.toMlir()}) -> ${ty(n, b, hv, c, width).toMlir()}")
             }
         }
         val q5 = toChunks(ops[0], qT, hk, dk)
@@ -5516,10 +5645,11 @@ internal class StablehloEmitter(
         val v5 = toChunks(ops[2], vT, hv, dv)
         val g4 = toChunks(gLive, gT, hv, null)
         val beta4 = toChunks(betaLive, gT, hv, null)
-        val t4 = ty(b, hv, n, c)
-        val tk = ty(b, hv, n, c, dk)
-        val tv = ty(b, hv, n, c, dv)
-        val tcc = ty(b, hv, n, c, c)
+        val t4 = ty(n, b, hv, c)
+        val tk = ty(n, b, hv, c, dk)
+        val tv = ty(n, b, hv, c, dv)
+        val tcc = ty(n, b, hv, c, c)
+        val dotAlg = if (t >= 128 && dt == F32) TF32_DOT_ALGORITHM else F32_DOT_ALGORITHM
 
         // cum[i] = sum_{j <= i} g[j], a dot with the lower-triangular ones matrix.
         val ccI = ty(c, c, d = idxT.dtype)
@@ -5536,7 +5666,7 @@ internal class StablehloEmitter(
         val ci = v("stablehlo.broadcast_in_dim $cum, dims = [0, 1, 2, 3] : (${t4.toMlir()}) -> ${tcc.toMlir()}")
         val cj = v("stablehlo.broadcast_in_dim $cum, dims = [0, 1, 2, 4] : (${t4.toMlir()}) -> ${tcc.toMlir()}")
         val diff = v("stablehlo.subtract $ci, $cj : ${tcc.toMlir()}")
-        val pcc = ty(b, hv, n, c, c, d = Bool)
+        val pcc = ty(n, b, hv, c, c, d = Bool)
         val lowIncl = v("stablehlo.compare GE, $rowI, $colI, SIGNED : (${ccI.toMlir()}, ${ccI.toMlir()}) -> ${ccP.toMlir()}")
         val lowStrict = v("stablehlo.compare GT, $rowI, $colI, SIGNED : (${ccI.toMlir()}, ${ccI.toMlir()}) -> ${ccP.toMlir()}")
         val inclB = v("stablehlo.broadcast_in_dim $lowIncl, dims = [3, 4] : (${ccP.toMlir()}) -> ${pcc.toMlir()}")
@@ -5552,37 +5682,44 @@ internal class StablehloEmitter(
         val vb = scaleRows(v5, tv, beta4, dv)
         val expCum = v("stablehlo.exponential $cum : ${t4.toMlir()}")
         fun chunkDot(a: String, at: DxirType, bb: String, bt: DxirType, ca: Int, cb: Int, outT: DxirType) = v(
-            "stablehlo.dot_general $a, $bb, batching_dims = [0, 1, 2] x [0, 1, 2], contracting_dims = [$ca] x [$cb]$F32_DOT_ALGORITHM " +
+            "stablehlo.dot_general $a, $bb, batching_dims = [0, 1, 2] x [0, 1, 2], contracting_dims = [$ca] x [$cb]$dotAlg " +
                 ": (${at.toMlir()}, ${bt.toMlir()}) -> ${outT.toMlir()}",
         )
         val kk = chunkDot(kb, tk, k5, tk, 4, 4, tcc)
         val aFull = v("stablehlo.multiply $kk, $pw : ${tcc.toMlir()}")
         val aStrict = v("stablehlo.select $strictB, $aFull, ${zeros(tcc)} : ${pcc.toMlir()}, ${tcc.toMlir()}")
-        fun solve(rhs: String, rt: DxirType) = v(
-            "\"stablehlo.triangular_solve\"($aStrict, $rhs) {left_side = true, lower = true, unit_diagonal = true, " +
-                "transpose_a = #stablehlo<transpose NO_TRANSPOSE>} : (${tcc.toMlir()}, ${rt.toMlir()}) -> ${rt.toMlir()}",
+        // Solve (I + A)^-1 [vb | kb * exp(cum)] in one batched triangular_solve instead of two.
+        val ke = scaleRows(kb, tk, expCum, dk)
+        val tuw = ty(n, b, hv, c, dv + dk)
+        val rhsUW = v("stablehlo.concatenate $vb, $ke, dim = 4 : (${tv.toMlir()}, ${tk.toMlir()}) -> ${tuw.toMlir()}")
+        val uw = v(
+            "\"stablehlo.triangular_solve\"($aStrict, $rhsUW) {left_side = true, lower = true, unit_diagonal = true, " +
+                "transpose_a = #stablehlo<transpose NO_TRANSPOSE>} : (${tcc.toMlir()}, ${tuw.toMlir()}) -> ${tuw.toMlir()}",
         )
-        val u = solve(vb, tv)
-        val w = solve(scaleRows(kb, tk, expCum, dk), tk)
+        val u = v("stablehlo.slice $uw [0:$n, 0:$b, 0:$hv, 0:$c, 0:$dv] : (${tuw.toMlir()}) -> ${tv.toMlir()}")
+        val w = v("stablehlo.slice $uw [0:$n, 0:$b, 0:$hv, 0:$c, $dv:${dv + dk}] : (${tuw.toMlir()}) -> ${tk.toMlir()}")
         val qk = chunkDot(q5, tk, k5, tk, 4, 4, tcc)
         val intra = v("stablehlo.multiply $qk, $pw : ${tcc.toMlir()}")
         val qd = scaleRows(q5, tk, expCum, dk)
-        val t3 = ty(b, hv, n)
-        val cumLast3 = v("stablehlo.slice $cum [0:$b, 0:$hv, 0:$n, ${c - 1}:$c] : (${t4.toMlir()}) -> ${ty(b, hv, n, 1).toMlir()}")
-        val cumLast = v("stablehlo.reshape $cumLast3 : (${ty(b, hv, n, 1).toMlir()}) -> ${t3.toMlir()}")
+        // Pack [w | qd] along the chunk-row axis (dim 3 -> 2*C) so the loop multiplies both by state S in one GEMM.
+        val twq = ty(n, b, hv, 2 * c, dk)
+        val wqAll = v("stablehlo.concatenate $w, $qd, dim = 3 : (${tk.toMlir()}, ${tk.toMlir()}) -> ${twq.toMlir()}")
+        val t3 = ty(n, b, hv)
+        val cumLast3 = v("stablehlo.slice $cum [0:$n, 0:$b, 0:$hv, ${c - 1}:$c] : (${t4.toMlir()}) -> ${ty(n, b, hv, 1).toMlir()}")
+        val cumLast = v("stablehlo.reshape $cumLast3 : (${ty(n, b, hv, 1).toMlir()}) -> ${t3.toMlir()}")
         val lastB = v("stablehlo.broadcast_in_dim $cumLast, dims = [0, 1, 2] : (${t3.toMlir()}) -> ${t4.toMlir()}")
         val toEnd = v("stablehlo.exponential ${v("stablehlo.subtract $lastB, $cum : ${t4.toMlir()}")} : ${t4.toMlir()}")
         val kd = scaleRows(k5, tk, toEnd, dk)
         val chunkDecay = v("stablehlo.exponential $cumLast : ${t3.toMlir()}")
 
-        // The scan over chunks.
+        // The scan over chunks (axis 0 = chunk index, contiguous slices).
         val lo = v("stablehlo.constant dense<0> : $idxS")
         val hi = v("stablehlo.constant dense<$n> : $idxS")
         val o0 = zeros(tv)
-        val carried = listOf(idxS, idxS, sT.toMlir(), tv.toMlir(), tv.toMlir(), tk.toMlir(), tk.toMlir(), tk.toMlir(), tcc.toMlir(), t3.toMlir())
+        val carried = listOf(idxS, idxS, sT.toMlir(), tv.toMlir(), tv.toMlir(), twq.toMlir(), tk.toMlir(), tcc.toMlir(), t3.toMlir())
         val typesStr = carried.joinToString(", ")
         val loop = synth()
-        out.appendLine("$step$loop:${carried.size} = \"stablehlo.while\"($lo, $hi, $s0, $o0, $u, $w, $qd, $kd, $intra, $chunkDecay) ({")
+        out.appendLine("$step$loop:${carried.size} = \"stablehlo.while\"($lo, $hi, $s0, $o0, $u, $wqAll, $kd, $intra, $chunkDecay) ({")
         val inner = "$step    "
         fun iv(text: String): String = synth().also { out.appendLine("$inner$it = $text") }
         run {
@@ -5598,9 +5735,9 @@ internal class StablehloEmitter(
             out.appendLine("$step  ^bb0(${a.indices.joinToString(", ") { "${a[it]}: ${carried[it]}" }}):")
             val z = iv("stablehlo.constant dense<0> : $idxS")
             fun at(src: String, st5: DxirType): Pair<String, DxirType> {
-                val one = DxirType(st5.dtype, listOf(b, hv, 1) + st5.dims.drop(3))
-                val flat = DxirType(st5.dtype, listOf(b, hv) + st5.dims.drop(3))
-                val starts = (listOf(z, z, i) + List(st5.rank - 3) { z }).joinToString(", ")
+                val one = DxirType(st5.dtype, listOf(1) + st5.dims.drop(1))
+                val flat = DxirType(st5.dtype, st5.dims.drop(1))
+                val starts = (listOf(i) + List(st5.rank - 1) { z }).joinToString(", ")
                 val sl = iv(
                     "stablehlo.dynamic_slice $src, $starts, sizes = [${one.dims.joinToString(", ")}] : " +
                         "(${st5.toMlir()}, ${List(st5.rank) { idxS }.joinToString(", ")}) -> ${one.toMlir()}",
@@ -5608,29 +5745,30 @@ internal class StablehloEmitter(
                 return iv("stablehlo.reshape $sl : (${one.toMlir()}) -> ${flat.toMlir()}") to flat
             }
             val (un, unT) = at(a[4], tv)
-            val (wn, wnT) = at(a[5], tk)
-            val (qn, _) = at(a[6], tk)
-            val (kn, _) = at(a[7], tk)
-            val (itn, itT) = at(a[8], tcc)
-            val (cd, cdT) = at(a[9], t3)
+            val (wqn, wqnT) = at(a[5], twq)
+            val (kn, knT) = at(a[6], tk)
+            val (itn, itT) = at(a[7], tcc)
+            val (cd, cdT) = at(a[8], t3)
             fun bdot(x: String, xt: DxirType, y: String, yt: DxirType, cx: Int, cy: Int, ot: DxirType) = iv(
-                "stablehlo.dot_general $x, $y, batching_dims = [0, 1] x [0, 1], contracting_dims = [$cx] x [$cy]$F32_DOT_ALGORITHM " +
+                "stablehlo.dot_general $x, $y, batching_dims = [0, 1] x [0, 1], contracting_dims = [$cx] x [$cy]$dotAlg " +
                     ": (${xt.toMlir()}, ${yt.toMlir()}) -> ${ot.toMlir()}",
             )
-            val ws = bdot(wn, wnT, st, sT, 3, 2, unT)
+            val wqsT = ty(b, hv, 2 * c, dv)
+            val wqs = bdot(wqn, wqnT, st, sT, 3, 2, wqsT)
+            val ws = iv("stablehlo.slice $wqs [0:$b, 0:$hv, 0:$c, 0:$dv] : (${wqsT.toMlir()}) -> ${unT.toMlir()}")
+            val inter = iv("stablehlo.slice $wqs [0:$b, 0:$hv, $c:${2 * c}, 0:$dv] : (${wqsT.toMlir()}) -> ${unT.toMlir()}")
             val vNew = iv("stablehlo.subtract $un, $ws : ${unT.toMlir()}")
-            val inter = bdot(qn, wnT, st, sT, 3, 2, unT)
             val intraO = bdot(itn, itT, vNew, unT, 3, 2, unT)
             val oc = iv("stablehlo.add $inter, $intraO : ${unT.toMlir()}")
-            val one5 = ty(b, hv, 1, c, dv)
+            val one5 = ty(1, b, hv, c, dv)
             val oc5 = iv("stablehlo.reshape $oc : (${unT.toMlir()}) -> ${one5.toMlir()}")
             val oNext = iv(
-                "stablehlo.dynamic_update_slice $o, $oc5, $z, $z, $i, $z, $z : " +
+                "stablehlo.dynamic_update_slice $o, $oc5, $i, $z, $z, $z, $z : " +
                     "(${tv.toMlir()}, ${one5.toMlir()}, $idxS, $idxS, $idxS, $idxS, $idxS) -> ${tv.toMlir()}",
             )
             val cdB = iv("stablehlo.broadcast_in_dim $cd, dims = [0, 1] : (${cdT.toMlir()}) -> ${sT.toMlir()}")
             val decayed = iv("stablehlo.multiply $st, $cdB : ${sT.toMlir()}")
-            val upd = bdot(kn, wnT, vNew, unT, 2, 2, sT)
+            val upd = bdot(kn, knT, vNew, unT, 2, 2, sT)
             val sNext = iv("stablehlo.add $decayed, $upd : ${sT.toMlir()}")
             val one = iv("stablehlo.constant dense<1> : $idxS")
             val iNext = iv("stablehlo.add $i, $one : $idxS")
@@ -5640,7 +5778,7 @@ internal class StablehloEmitter(
 
         // Back to [B, T, Hv, Dv], dead tokens 0.
         val r5 = ty(b, n, c, hv, dv)
-        val back = v("stablehlo.transpose $loop#3, dims = [0, 2, 3, 1, 4] : (${tv.toMlir()}) -> ${r5.toMlir()}")
+        val back = v("stablehlo.transpose $loop#3, dims = [1, 0, 3, 2, 4] : (${tv.toMlir()}) -> ${r5.toMlir()}")
         val flatT = ty(b, tp, hv, dv)
         var o = v("stablehlo.reshape $back : (${r5.toMlir()}) -> ${flatT.toMlir()}")
         if (tp != t) o = v("stablehlo.slice $o [0:$b, 0:$t, 0:$hv, 0:$dv] : (${flatT.toMlir()}) -> ${vT.toMlir()}")

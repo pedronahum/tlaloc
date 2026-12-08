@@ -49,6 +49,7 @@ internal object LinearStateWalk {
                 for (ch in 0 until c) {
                     var acc = 0.0
                     for (j in 0 until k) acc += w[j * c + ch] * xAt(tok - km1 + j, ch)
+                    if (p.silu) acc = acc / (1.0 + exp(-acc))
                     y[(row * t + tok) * c + ch] = round(acc)
                 }
             }
@@ -118,6 +119,7 @@ internal object LinearStateWalk {
                 for (ch in 0 until c) {
                     var acc = 0.0
                     for (j in 0 until k) acc += w[j * c + ch] * xAt(tok - km1 + j, ch)
+                    if (p.silu) acc = acc / (1.0 + exp(-acc))
                     y[(row * t + tok) * c + ch] = round(acc)
                 }
             }

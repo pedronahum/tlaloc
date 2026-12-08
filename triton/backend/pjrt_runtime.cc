@@ -28,6 +28,37 @@ namespace {
 // (field 5). XLA's PJRT compile path otherwise reads both as 0 and fails.
 const char kCompileOptions[] = {0x1A, 0x04, 0x20, 0x01, 0x28, 0x01};
 
+// Same CompileOptionsProto with env_option_overrides["xla_gpu_enable_triton_gemm"] = false
+// (matching CompileOptions.withXlaGpuFixes in runtime-pjrt). Required on SM121 when a
+// program contains an FP8 dot_general: XLA's Triton FP8 GEMM returns twice the product,
+// while cuBLASLt computes the exact product on FP8 tensor cores.
+bool
+HasFp8Dot(const std::string& mlir)
+{
+  size_t pos = 0;
+  while ((pos = mlir.find("dot_general", pos)) != std::string::npos) {
+    const size_t eol = mlir.find('\n', pos);
+    const size_t fp8 = mlir.find("xf8E", pos);
+    if (fp8 != std::string::npos && (eol == std::string::npos || fp8 < eol)) return true;
+    pos += 11;
+  }
+  return false;
+}
+
+std::string
+CompileOptionsFor(const std::string& mlir)
+{
+  std::string out(kCompileOptions, sizeof(kCompileOptions));
+  if (HasFp8Dot(mlir)) {
+    static const char kDisableTritonGemm[] =
+        "\x3A\x20\x0A\x1A"
+        "xla_gpu_enable_triton_gemm"
+        "\x12\x02\x10\x00";
+    out.append(kDisableTritonGemm, sizeof(kDisableTritonGemm) - 1);
+  }
+  return out;
+}
+
 // The highest PJRT_Api entry this file calls. A plugin whose table ends
 // before it cannot be used.
 constexpr size_t kApiBytesNeeded =
@@ -339,12 +370,13 @@ PjrtClient::CompileUncached(const std::string& mlir, std::unique_ptr<PjrtExecuta
   program.format = kFormat;
   program.format_size = sizeof(kFormat) - 1;
 
+  const std::string compile_opts = CompileOptionsFor(mlir);
   PJRT_Client_Compile_Args compile{};
   compile.struct_size = PJRT_Client_Compile_Args_STRUCT_SIZE;
   compile.client = client_;
   compile.program = &program;
-  compile.compile_options = kCompileOptions;
-  compile.compile_options_size = sizeof(kCompileOptions);
+  compile.compile_options = compile_opts.data();
+  compile.compile_options_size = compile_opts.size();
   std::string err = TakeError(api, api->PJRT_Client_Compile(&compile));
   if (!err.empty()) return "PJRT_Client_Compile failed: " + err;
   return Wrap(compile.executable, out);
@@ -514,7 +546,7 @@ PjrtClient::CacheIdentityKey(const std::string& mlir, std::string* key)
     identity_.xla_flags = EnvOrEmpty("XLA_FLAGS");
   }
   if (!identity_error_.empty()) return identity_error_;
-  *key = CacheKey(identity_, std::string(kCompileOptions, sizeof(kCompileOptions)), mlir);
+  *key = CacheKey(identity_, CompileOptionsFor(mlir), mlir);
   return "";
 }
 

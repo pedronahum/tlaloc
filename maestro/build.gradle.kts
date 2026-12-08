@@ -242,6 +242,15 @@ tasks.register<JavaExec>("servedSloBench") {
     mainClass.set("io.tlaloc.maestro.serving.ServedSloBenchKt")
 }
 
+tasks.register<JavaExec>("qwen4Bench") {
+    group = "tlaloc"
+    description = "Benchmark a Triton-served Qwen4 model (prose/code/math, TTFT, AL, concurrency) over Kotlin TritonClient"
+    val tools = kotlin.jvm().compilations.getByName("tools")
+    dependsOn(tools.compileTaskProvider)
+    classpath(tools.output.allOutputs, tools.runtimeDependencyFiles)
+    mainClass.set("io.tlaloc.maestro.serving.Qwen4BenchKt")
+}
+
 /**
  * `exportTritonModel`: write a serving artifact into a Triton model repository
  * for the `tlaloc` backend (triton/README.md).

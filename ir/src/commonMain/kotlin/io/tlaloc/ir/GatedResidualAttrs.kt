@@ -1,0 +1,237 @@
+package io.tlaloc.ir
+
+import io.tlaloc.core.BF16
+import io.tlaloc.core.F32
+import io.tlaloc.core.F8E4M3FN
+import io.tlaloc.core.bf16BitsToFloat
+import io.tlaloc.core.floatToBf16Bits
+import io.tlaloc.core.saturateToF8e4m3fn
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.sqrt
+
+/**
+ * [OpKind.GATED_RESIDUAL_PREP] (`@tlaloc_hc_prep`): optional residual inject + per-stream
+ * RMSNorm + row-absmax FP8 quantization + inject-weight projection.
+ * ```
+ *   3 operands (no inject):
+ *     0 streams   [R, N, D]   bf16
+ *     1 normGain  [N * D]     bf16 | f32
+ *     2 injectW   [N * D, N]  bf16 | f32
+ *     -> (flatFp8 [R, N*D] f8e4m3fn, aScale [R] f32, invRms [R, N] f32, nextWts [R, N] f32)
+ *   5 operands (fused inject):
+ *     3 prevOut   [R, D]      f32 | bf16
+ *     4 prevWts   [R, N]      f32
+ *     -> (streamsOut [R, N, D] bf16, flatFp8, aScale, invRms, nextWts)
+ * ```
+ * Attrs: optional `eps: Double` (default `1e-6`).
+ */
+object GatedResidualPrepAttrs {
+
+    const val EPS = "eps"
+
+    data class Parsed(
+        val rows: Int,
+        val streams: Int,
+        val hidden: Int,
+        val fuseInject: Boolean,
+        val eps: Double,
+    ) {
+        val flatDim: Int get() = streams * hidden
+    }
+
+    fun parse(op: DxirOp, layer: String): Parsed {
+        require(op.op == OpKind.GATED_RESIDUAL_PREP) { "$layer: GatedResidualPrepAttrs.parse called on ${op.op}" }
+        require(op.attrs.keys.all { it == EPS }) {
+            "$layer: GATED_RESIDUAL_PREP takes only $EPS, got ${op.attrs.keys}"
+        }
+        val fuseInject = op.operands.size == 5
+        require(fuseInject || op.operands.size == 3) {
+            "$layer: GATED_RESIDUAL_PREP takes 3 or 5 operands, got ${op.operands.size}"
+        }
+        val sT = op.operands[0].type
+        val gT = op.operands[1].type
+        val wT = op.operands[2].type
+        require(sT.rank == 3 && sT.dtype == BF16) {
+            "$layer: GATED_RESIDUAL_PREP streams must be bf16 [R, N, D], got $sT"
+        }
+        val (r, n, d) = sT.dims
+        val nd = n * d
+        require(gT.dims == listOf(nd) && (gT.dtype == BF16 || gT.dtype == F32)) {
+            "$layer: GATED_RESIDUAL_PREP normGain must be bf16/f32 [$nd], got $gT"
+        }
+        require(wT.dims == listOf(nd, n) && (wT.dtype == BF16 || wT.dtype == F32)) {
+            "$layer: GATED_RESIDUAL_PREP injectW must be bf16/f32 [$nd, $n], got $wT"
+        }
+        if (fuseInject) {
+            val poT = op.operands[3].type
+            val pwT = op.operands[4].type
+            require(poT.dims == listOf(r, d) && (poT.dtype == F32 || poT.dtype == BF16)) {
+                "$layer: GATED_RESIDUAL_PREP prevOut must be f32/bf16 [$r, $d], got $poT"
+            }
+            require(pwT.dims == listOf(r, n) && pwT.dtype == F32) {
+                "$layer: GATED_RESIDUAL_PREP prevWts must be f32 [$r, $n], got $pwT"
+            }
+        }
+        val eps = (op.attrs[EPS] as? Number)?.toDouble() ?: 1e-6
+        val wantTypes = buildList {
+            if (fuseInject) add(DxirType(BF16, listOf(r, n, d)))
+            add(DxirType(F8E4M3FN, listOf(r, nd)))
+            add(DxirType(F32, listOf(r)))
+            add(DxirType(F32, listOf(r, n)))
+            add(DxirType(F32, listOf(r, n)))
+        }
+        require(op.types == wantTypes) {
+            "$layer: GATED_RESIDUAL_PREP results must be $wantTypes, got ${op.types}"
+        }
+        return Parsed(r, n, d, fuseInject, eps)
+    }
+
+    /** Reference evaluation returning `(streamsOut?, flatFp8, aScale, invRms, nextWts)` as FloatArrays. */
+    fun reference(
+        p: Parsed,
+        streams: FloatArray,
+        normGain: FloatArray,
+        injectW: FloatArray,
+        prevOut: FloatArray?,
+        prevWts: FloatArray?,
+    ): List<FloatArray> {
+        val r = p.rows; val n = p.streams; val d = p.hidden; val nd = p.flatDim
+        val sOut = if (p.fuseInject) FloatArray(r * nd) else null
+        val flatFp8 = FloatArray(r * nd)
+        val aScale = FloatArray(r)
+        val invRms = FloatArray(r * n)
+        val nextWts = FloatArray(r * n)
+        val snRow = FloatArray(nd)
+        for (row in 0 until r) {
+            val base = row * nd
+            for (s in 0 until n) {
+                val pw = if (p.fuseInject) prevWts!![row * n + s].toDouble() else 0.0
+                var sumSq = 0.0
+                for (j in 0 until d) {
+                    val idx = base + s * d + j
+                    var v = bf16BitsToFloat(floatToBf16Bits(streams[idx])).toDouble()
+                    if (p.fuseInject) {
+                        v = bf16BitsToFloat(floatToBf16Bits((v + pw * prevOut!![row * d + j]).toFloat())).toDouble()
+                        sOut!![idx] = v.toFloat()
+                    }
+                    sumSq += v * v
+                }
+                val ir = (1.0 / sqrt(sumSq / d + p.eps)).toFloat()
+                invRms[row * n + s] = ir
+                for (j in 0 until d) {
+                    val flatIdx = s * d + j
+                    val sv = if (p.fuseInject) sOut!![base + flatIdx] else bf16BitsToFloat(floatToBf16Bits(streams[base + flatIdx]))
+                    snRow[flatIdx] = sv * ir * (1.0f + normGain[flatIdx])
+                }
+            }
+            var maxAbs = 0.0f
+            val dots = DoubleArray(n)
+            for (c in 0 until nd) {
+                val v = snRow[c]
+                maxAbs = max(maxAbs, abs(v))
+                val wOff = c * n
+                for (j in 0 until n) dots[j] += v.toDouble() * injectW[wOff + j].toDouble()
+            }
+            val safeMax = max(maxAbs, 1e-12f)
+            aScale[row] = safeMax / 447.5f
+            val invScale = 447.5f / safeMax
+            for (c in 0 until nd) flatFp8[base + c] = saturateToF8e4m3fn(snRow[c] * invScale)
+            for (j in 0 until n) {
+                nextWts[row * n + j] = (2.0 / (1.0 + exp(-dots[j] / n))).toFloat()
+            }
+        }
+        return buildList {
+            if (sOut != null) add(sOut)
+            add(flatFp8)
+            add(aScale)
+            add(invRms)
+            add(nextWts)
+        }
+    }
+}
+
+/**
+ * [OpKind.GATED_RESIDUAL_MIX] (`@tlaloc_hc_mix`): fused FP8 up-projection scale epilogue +
+ * `mean_s(sigmoid(up) * streams * invRms * (1 + normGain))`.
+ * ```
+ *   0 streams   [R, N, D]   bf16
+ *   1 invRms    [R, N]      f32
+ *   2 normGain  [N * D]     bf16 | f32
+ *   3 rawUp     [R, N * D]  bf16 | f32
+ *   4 upScaleA  [R]         f32
+ *   5 upScaleB  [N * D]     f32
+ *   -> x        [R, D]      f32
+ * ```
+ */
+object GatedResidualMixAttrs {
+
+    data class Parsed(val rows: Int, val streams: Int, val hidden: Int) {
+        val flatDim: Int get() = streams * hidden
+    }
+
+    fun parse(op: DxirOp, layer: String): Parsed {
+        require(op.op == OpKind.GATED_RESIDUAL_MIX) { "$layer: GatedResidualMixAttrs.parse called on ${op.op}" }
+        require(op.attrs.isEmpty()) { "$layer: GATED_RESIDUAL_MIX takes no attrs, got ${op.attrs.keys}" }
+        require(op.operands.size == 6) {
+            "$layer: GATED_RESIDUAL_MIX takes 6 operands (streams, invRms, normGain, rawUp, upScaleA, upScaleB), got ${op.operands.size}"
+        }
+        val ts = op.operands.map { it.type }
+        val sT = ts[0]; val irT = ts[1]; val gT = ts[2]; val upT = ts[3]; val saT = ts[4]; val sbT = ts[5]
+        require(sT.rank == 3 && sT.dtype == BF16) {
+            "$layer: GATED_RESIDUAL_MIX streams must be bf16 [R, N, D], got $sT"
+        }
+        val (r, n, d) = sT.dims
+        val nd = n * d
+        require(irT.dims == listOf(r, n) && irT.dtype == F32) {
+            "$layer: GATED_RESIDUAL_MIX invRms must be f32 [$r, $n], got $irT"
+        }
+        require(gT.dims == listOf(nd) && (gT.dtype == BF16 || gT.dtype == F32)) {
+            "$layer: GATED_RESIDUAL_MIX normGain must be bf16/f32 [$nd], got $gT"
+        }
+        require(upT.dims == listOf(r, nd) && (upT.dtype == BF16 || upT.dtype == F32)) {
+            "$layer: GATED_RESIDUAL_MIX rawUp must be bf16/f32 [$r, $nd], got $upT"
+        }
+        require(saT.dims == listOf(r) && saT.dtype == F32) {
+            "$layer: GATED_RESIDUAL_MIX upScaleA must be f32 [$r], got $saT"
+        }
+        require(sbT.dims == listOf(nd) && sbT.dtype == F32) {
+            "$layer: GATED_RESIDUAL_MIX upScaleB must be f32 [$nd], got $sbT"
+        }
+        require(op.type == DxirType(F32, listOf(r, d))) {
+            "$layer: GATED_RESIDUAL_MIX result must be f32 [$r, $d], got ${op.type}"
+        }
+        return Parsed(r, n, d)
+    }
+
+    fun reference(
+        p: Parsed,
+        streams: FloatArray,
+        invRms: FloatArray,
+        normGain: FloatArray,
+        rawUp: FloatArray,
+        upScaleA: FloatArray,
+        upScaleB: FloatArray,
+    ): FloatArray {
+        val r = p.rows; val n = p.streams; val d = p.hidden; val nd = p.flatDim
+        val out = FloatArray(r * d)
+        for (row in 0 until r) {
+            val base = row * nd
+            val sa = upScaleA[row].toDouble()
+            for (j in 0 until d) {
+                var acc = 0.0
+                for (s in 0 until n) {
+                    val flatIdx = s * d + j
+                    val u = rawUp[base + flatIdx].toDouble() * sa * upScaleB[flatIdx].toDouble()
+                    val g = 1.0 / (1.0 + exp(-u))
+                    val sn = bf16BitsToFloat(floatToBf16Bits(streams[base + flatIdx])).toDouble() *
+                        invRms[row * n + s].toDouble() * (1.0 + normGain[flatIdx].toDouble())
+                    acc += g * sn
+                }
+                out[row * d + j] = (acc / n).toFloat()
+            }
+        }
+        return out
+    }
+}

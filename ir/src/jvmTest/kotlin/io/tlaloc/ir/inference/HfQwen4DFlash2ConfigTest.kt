@@ -33,6 +33,8 @@ class HfQwen4DFlash2ConfigTest {
         assertTrue("\"is_causal\": true" in draftJson)
         val d = DFlash2Config.parse(draftJson, target)
         assertTrue(d.causal)
+        assertTrue(!d.useGemmaNorm)
+        assertTrue(DFlash2Config.parse(draftJson.replace("\"use_gemma_norm\": false", "\"use_gemma_norm\": true"), target).useGemmaNorm)
         assertEquals(5, d.layers.size)
         for (l in d.layers) assertEquals(2048, l.slidingWindow)
     }

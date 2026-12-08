@@ -1196,6 +1196,8 @@ object DxirInterpreter {
             OpKind.MOE_EXPERTS -> evalMoeExperts(op, env, multiResults)
             OpKind.NGRAM_HASH -> evalNgramHash(op, env, multiResults)
             OpKind.INDEXER_TOPK -> evalIndexerTopk(op, env, multiResults)
+            OpKind.GATED_RESIDUAL_PREP -> evalGatedResidualPrep(op, env, multiResults)
+            OpKind.GATED_RESIDUAL_MIX -> evalGatedResidualMix(op, env, multiResults)
             OpKind.SAMPLE_TOKENS -> evalSampleTokens(op, env, multiResults)
             OpKind.NVFP4_MATMUL -> evalNvfp4Matmul(op, env, multiResults)
             OpKind.NVFP4_EMBEDDING -> evalNvfp4Embedding(op, env, multiResults)
@@ -2385,6 +2387,32 @@ object DxirInterpreter {
             evalCsrIntOperand(op, 3, "seqLens", env, multiResults),
         )
         return FloatArray(keep.size) { keep[it].toFloat() }
+    }
+
+    private fun evalGatedResidualPrep(
+        op: DxirOp,
+        env: MutableMap<Int, FloatArray>,
+        multiResults: MutableMap<Long, FloatArray>,
+    ): FloatArray {
+        val p = io.tlaloc.ir.GatedResidualPrepAttrs.parse(op, "DxirInterpreter")
+        fun f(i: Int) = evalNode(op.operands[i], env, multiResults)
+        val outs = io.tlaloc.ir.GatedResidualPrepAttrs.reference(
+            p, f(0), f(1), f(2),
+            if (p.fuseInject) f(3) else null,
+            if (p.fuseInject) f(4) else null,
+        )
+        for (i in 1 until outs.size) multiResults[multiResultKey(op.id, i)] = outs[i]
+        return outs[0]
+    }
+
+    private fun evalGatedResidualMix(
+        op: DxirOp,
+        env: MutableMap<Int, FloatArray>,
+        multiResults: MutableMap<Long, FloatArray>,
+    ): FloatArray {
+        val p = io.tlaloc.ir.GatedResidualMixAttrs.parse(op, "DxirInterpreter")
+        fun f(i: Int) = evalNode(op.operands[i], env, multiResults)
+        return io.tlaloc.ir.GatedResidualMixAttrs.reference(p, f(0), f(1), f(2), f(3), f(4), f(5))
     }
 
     /** [OpKind.CAUSAL_CONV1D] through [LinearStateWalk.causalConv1d]; the new pool is result 1. */

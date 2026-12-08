@@ -169,9 +169,10 @@ class PjrtFusedSparseAttentionTest {
         // Verify rows: 4 tokens per table (48 queries per KV head) and the MTP head's 5 (60), the split form.
         attn(rows = 8, tables = 2, lens = intArrayOf(3000, 3001, 3002, 3003, 2500, 2501, 2502, 2503), pool = F8E4M3FN, seed = 3)
         attn(rows = 10, tables = 2, lens = IntArray(10) { if (it < 5) 4000 + it else 2100 + it }, pool = F8E4M3FN, seed = 4)
-        // Prefill rows: 40 consecutive tokens per table, exact and f16.
+        // Prefill rows: 40 consecutive tokens per table, exact and f16; and 128 tokens (native FP8 MMA path).
         val pre = IntArray(80) { if (it < 40) 2900 + it + 1 else 2060 + (it - 40) + 1 }
         attn(rows = 80, tables = 2, lens = pre, pool = F8E4M3FN, seed = 5)
         attn(rows = 80, tables = 2, lens = pre, pool = F8E4M3FN, seed = 5, f16 = true)
+        attn(rows = 128, tables = 1, lens = IntArray(128) { 2800 + it + 1 }, pool = F8E4M3FN, seed = 6, f16 = true)
     }
 }

@@ -139,7 +139,9 @@ fun main(args: Array<String>) {
             mtpDraftHeadQuant = args.getOrNull(19)?.takeIf { it.isNotBlank() }?.let { WeightQuant.parse(it) } ?: WeightQuant.NONE,
             headQuant = args.getOrNull(20)?.takeIf { it.isNotBlank() }?.let { WeightQuant.parse(it) } ?: WeightQuant.NONE,
             mtpLayerQuant = args.getOrNull(23)?.takeIf { it.isNotBlank() }?.let { WeightQuant.parse(it) }?.also {
-                require(it == WeightQuant.NONE || it == WeightQuant.FP8) { "mtpLayerQuant must be none or fp8, got ${it.tag}" }
+                require(it == WeightQuant.NONE || it == WeightQuant.FP8 || it == WeightQuant.NVFP4) {
+                    "mtpLayerQuant must be none, fp8 or nvfp4, got ${it.tag}"
+                }
             },
             attentionQuant = args.getOrNull(30)?.takeIf { it.isNotBlank() }?.let { WeightQuant.parse(it) }?.also {
                 require(it == WeightQuant.NONE || it == WeightQuant.FP8) { "attentionQuant must be none or fp8, got ${it.tag}" }

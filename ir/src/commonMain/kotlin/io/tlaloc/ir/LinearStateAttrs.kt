@@ -168,6 +168,9 @@ object CausalConv1dAttrs {
     /** String: the committed form ([GatedDeltaRuleAttrs.Commit]), with operands 5 and 6. */
     const val COMMIT = "commit"
 
+    /** Boolean: fuse SiLU activation onto the output `y` (`y = silu(conv(x))`). */
+    const val SILU = "silu"
+
     data class Parsed(
         val batch: Int,
         val tokens: Int,
@@ -180,11 +183,16 @@ object CausalConv1dAttrs {
         val commit: GatedDeltaRuleAttrs.Commit? = null,
         /** Tokens per slot of the records pool (with [commit]). */
         val recordTokens: Int = 0,
+        /** Whether to apply SiLU activation to the output `y`. */
+        val silu: Boolean = false,
     )
 
     fun parse(op: DxirOp, layer: String): Parsed {
         require(op.op == OpKind.CAUSAL_CONV1D) { "$layer: CausalConv1dAttrs.parse called on ${op.op}" }
-        require(op.attrs.keys.all { it == COMMIT }) { "$layer: CAUSAL_CONV1D takes only $COMMIT, got ${op.attrs.keys}" }
+        require(op.attrs.keys.all { it == COMMIT || it == GatedDeltaRuleAttrs.FUSED_KERNEL || it == SILU }) {
+            "$layer: CAUSAL_CONV1D takes only $COMMIT, ${GatedDeltaRuleAttrs.FUSED_KERNEL} and $SILU, got ${op.attrs.keys}"
+        }
+        val silu = op.attrs[SILU] == true
         val commitAttr = op.attrs[COMMIT]
         val commit = commitAttr?.let { a -> GatedDeltaRuleAttrs.Commit.entries.firstOrNull { it.attr == a } }
         require(commitAttr == null || commit != null) {
@@ -212,8 +220,9 @@ object CausalConv1dAttrs {
         require(st.rank == 3 && st.dims[1] == k - 1 && st.dims[2] == c && st.dims[0] >= 1) {
             "$layer: CAUSAL_CONV1D convState must be [S, ${k - 1}, $c], got ${st.dims}"
         }
-        require(w.dtype == x.dtype && st.dtype == x.dtype) {
-            "$layer: CAUSAL_CONV1D x, weight and convState share one dtype, got ${x.dtype}, ${w.dtype}, ${st.dtype}"
+        val bf16UnderF32 = x.dtype == io.tlaloc.core.BF16 && w.dtype == io.tlaloc.core.F32 && st.dtype == io.tlaloc.core.F32
+        require((w.dtype == x.dtype && st.dtype == x.dtype) || bf16UnderF32) {
+            "$layer: CAUSAL_CONV1D x, weight and convState share one dtype (or bf16 x under f32 weight/state), got ${x.dtype}, ${w.dtype}, ${st.dtype}"
         }
         val ints = listOf("tokenSlots" to sl, "positions" to pos) +
             (if (commit == null && op.operands.size == 6) listOf("writeSlots" to op.operands[5].type) else emptyList())
@@ -226,15 +235,15 @@ object CausalConv1dAttrs {
             require(op.types.size == 2 && op.types[0] == x && op.types[1] == st) {
                 "$layer: CAUSAL_CONV1D returns (y $x, convState $st), got ${op.types}"
             }
-            return Parsed(b, t, c, k, st.dims[0], op.operands.size == 6)
+            return Parsed(b, t, c, k, st.dims[0], op.operands.size == 6, silu = silu)
         }
         val ct = op.operands[5].type
         require(ct.dims == listOf(b, 3) && ct.dtype == sl.dtype) {
             "$layer: CAUSAL_CONV1D commit must be [$b, 3] (base, target, count) of tokenSlots' ${sl.dtype}, got $ct"
         }
         val rec = op.operands[6].type
-        require(rec.dtype == x.dtype && rec.rank == 3 && rec.dims[0] == st.dims[0] && rec.dims[1] >= 1 && rec.dims[2] == c) {
-            "$layer: CAUSAL_CONV1D records must be ${x.dtype} [${st.dims[0]}, R, $c], got $rec"
+        require(rec.dtype == st.dtype && rec.rank == 3 && rec.dims[0] == st.dims[0] && rec.dims[1] >= 1 && rec.dims[2] == c) {
+            "$layer: CAUSAL_CONV1D records must be ${st.dtype} [${st.dims[0]}, R, $c], got $rec"
         }
         require(commit != GatedDeltaRuleAttrs.Commit.RECORDS || rec.dims[1] >= t) {
             "$layer: CAUSAL_CONV1D commit '${GatedDeltaRuleAttrs.Commit.RECORDS.attr}' keeps one record per token: R must be at least $t, got ${rec.dims[1]}"
@@ -242,7 +251,7 @@ object CausalConv1dAttrs {
         require(op.types.size == 3 && op.types[0] == x && op.types[1] == st && op.types[2] == rec) {
             "$layer: a committed CAUSAL_CONV1D returns (y $x, convState $st, records $rec), got ${op.types}"
         }
-        return Parsed(b, t, c, k, st.dims[0], false, commit, rec.dims[1])
+        return Parsed(b, t, c, k, st.dims[0], false, commit, rec.dims[1], silu = silu)
     }
 }
 

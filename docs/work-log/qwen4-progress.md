@@ -260,10 +260,75 @@ fusion structure, not the custom kernels, is the gap vs Flash-Next's 24.5 ms),
 and the **full-vocab draft head** (Fp4GemmKernel 4.9 ms ×4). v5 tests the
 documented Flash-Next draft-vocab restriction (65824 = 65536 + 288).
 
-## Next
+## 2026-12-07..08 — DFlash2 fixed, native Kotlin bench, and prefill 2.56× faster (`v10` → `v15b`)
 
-- v5 (restricted draft vocab) result; then the fusion-structure work (the big
-  lever) and the ExpertGemm efficiency.
-- The DFlash2 GR tap-dump experiment (the ~107 tok/s acceptance lever).
-- Quality gate (GSM8K/MATH); the sampled (temp 0.7) comparison; the concurrency
-  ladder.
+### Summary of landed changes (`feat/qwen4`)
+
+1. **DFlash2 acceptance & quantization fixes (`HfDecoder.kt`, `ExportLlamaServingArtifact.kt`):**
+   - `DFlash2Config.useGemmaNorm` (`1 + w` norm gains on DFlash2 blocks), gated-residual tap bounds check, FP8 HC `DOWN`/`UP`, restricted draft vocabulary (`65536 + 288`), and `mtpLayerQuant=nvfp4`.
+2. **Native Kotlin benchmark & quality gate (`:maestro:qwen4Bench`, `Qwen4Bench.kt`):**
+   - Replaces ad-hoc Python benchmark scripts with Tlaloc's native Kotlin stack (`TritonClient`, `HfTokenizer`, `ChatTemplate.QWEN4`), covering decode prose & code (`×1..×16`, `temp=0.7, topK=20, effort=high`), prefill ladder (`4K..32K`), Needle-in-a-Haystack (`4K, 16K, 31.5K` at 20%/50%/85% depth), and 10-problem GSM8K/MATH greedy quality gate.
+3. **Chunked WY Tensor-Core GDN prefill (`triton/kernels/gated_delta.cu`, `@tlaloc_gated_delta_chunked`):**
+   - `GdnChunkPrepKernel` (64-token chunks, BF16 `m16n8k16` MMA, 4-warp parallel Block-16 exact F32 `(I+A)^-1` inversion, 44 KB smem) + `GdnChunkRecurrenceKernel` (F32 state `S` pinned in registers across chunks, 45.8 KB smem, 64 blocks in 1 wave).
+   - Cut GDN prefill **11×** (`~850 ms/4K` in v10 → **`77.2 ms/4K`** in v15), eliminated all 61 CUDA graph breaks (`Distinct graphIds: 1`), and cut GPU idle gaps from `55 ms → 7.6 ms`.
+4. **Dedicated depthwise Causal Conv1D (`triton/kernels/causal_conv.cu`, `@tlaloc_causal_conv1d`):**
+   - Specialized `K=4` zero-spill `CausalConvVec4K4Kernel` (F32) and `CausalConvBf16Vec4K4Kernel` (BF16 `x/y` under F32 weights/pool) with fused `SILU` (`CausalConv1dAttrs.SILU`) + `CausalConvUpdatePoolKernel`.
+   - Cut `CausalConv` + `SILU` from `~60 ms` → **`18.7 ms/4K`** and eliminated `[B, 2T, C]` padding temporaries (prefill peak temp memory dropped **3.4×**: `2,467 MiB → 730 MiB` at `t=4096`, `2,044 MiB → 365 MiB` at `t=2048`).
+5. **Fused Gated Residual stream kernels (`triton/kernels/gated_residual.cu`, `@tlaloc_hc_prep` & `@tlaloc_hc_mix`):**
+   - Inference-only DXIR ops `OpKind.GATED_RESIDUAL_PREP` and `OpKind.GATED_RESIDUAL_MIX` (`GatedResidualAttrs.kt`) wired through both interpreters (`DxirInterpreter`, `DxirInterpreterF64`) and `StablehloEmitter`.
+   - `HcPrepFastN4Kernel<..., D_CONST=2048>` (`REG:64, STACK:0`): fuses previous sublayer's residual `inject` + per-stream RMSNorm + row-absmax FP8 quantization + `injectW` projection (`[8192, 4]`) in a single pass without materializing `[4096, 4, 2048]` normalized streams.
+   - `HcMixVec8Kernel` (`REG:57, STACK:0`): consumes unscaled BF16 `HC UP` output (`dot_general (f8, f8) -> bf16`), fusing `aScale * bScale` epilogue + `mean_s(sigmoid(up) * sn)` in registers.
+   - Cut gated-residual + `HC UP` overhead from **~375 ms/4K → ~150 ms/4K** (eliminating `fusion_1620/1619`, `fusion_2594/2592`, `loop_add_fusion_52`, `loop_convert_fusion_78`, and `Kernel2` inject dots).
+6. **Native W8A8 FP8 dense GEMMs + BF16 `dot_general` output (`pjrt_runtime.cc`, `HfDecoderGraph.kt`, `StablehloEmitter.kt`):**
+   - `CompileOptionsFor(mlir)` disables Triton GEMM only for modules containing FP8 `dot_general` (avoiding SM121's Triton FP8 2× bug while keeping decode programs on Triton GEMM).
+   - `emitFp8Matmul` emits `stablehlo.dot_general (f8, f8) -> bf16` when output is BF16, halving GEMM output bandwidth for `HC UP` and `GDN qkvz`.
+7. **MoE W4A4 128-row tiles & BF16 intermediate (`triton/kernels/moe_fp4.cu`):**
+   - `ExpertGemmFp4Kernel<GLU, DET, ROWS=128>` (87 KB smem) when `P >= 48 * E` + BF16 `hf` intermediate into `QuantizeRowsKernel<__nv_bfloat16>`, cutting MoE prefill by `-41.5 ms/4K`.
+8. **Row-parallel Tensor-Core Indexer (`triton/kernels/indexer.cu`):**
+   - `ScoreKernelBf16` (`m16n8k16` BF16 MMA, 64-row tiles, early exit when `maxComplete <= topK`) cut `ScoreKernel` from `106.3 ms/2K` → **`9.2 ms/4K`**.
+
+### Verified benchmarks on 1× DGX Spark (GB10, `sm_121a`, 121 GiB unified memory)
+
+Recipe: `qwen4-dflash2-v15b` — `RadixArk/Qwen4-35B-A3B-NVFP4` + `RadixArk/Qwen4-35B-A3B-Dflash2` (7 drafts, draft vocab `65536+288`, `weightQuant=nvfp4`, `attentionQuant=fp8`, `kvDtype=fp8`, `stateDtype=bf16`, `headQuant=nvfp4`, `mtpLayerQuant=nvfp4`, `prefillChunk=32,128,2048,4096`, `context=2048,32768`, `batch=1,2,4,8,16`, 31.9 GiB weights, **72.1 GiB `MemAvailable`** after bench). Comparison reference: published TensorFold numbers at `https://mia-ai.net/models/Qwen4-35B-FP8-DGX-Spark` (FP8 target, 512K ctx, FP8 KV, `temp=0.7, top_k=20`, thinking on).
+
+#### Decode — Prose (`temp=0.7, top_k=20, effort=high`, 256 tok)
+
+| Concurrency | **Tlaloc v15b (NVFP4 + DFlash2)** | TensorFold DFlash2 (FP8) | TensorFold MTP (FP8) |
+|---|---|---|---|
+| ×1 | **84.9 tok/s** (TTFT **65 ms**, AL 2.44, 28.9 ms/step) | 79.4 tok/s (TTFT 93 ms) | 70.9 tok/s (TTFT 83 ms) |
+| ×2 | **104.3–114.8 agg** (55.5–60.0/str, TTFT 105 ms) | 104.6 agg | 107.8 agg |
+| ×4 | **166.2 agg** (44.4/str, TTFT 223 ms) | 146.2 agg | 155.1 agg |
+| ×8 | **234.1 agg** (32.0/str, TTFT 430 ms) | 190.1 agg | 231.4 agg |
+| ×16 | **282.7–300.3 agg** (20.4–21.0/str, TTFT 834–841 ms) | 233.2 agg (15.5/str, TTFT 812 ms) | — |
+
+#### Decode — Code (`temp=0.7, top_k=20, effort=high`, 256 tok)
+
+| Concurrency | **Tlaloc v15b (NVFP4 + DFlash2)** | TensorFold DFlash2 (FP8) | TensorFold MTP (FP8) |
+|---|---|---|---|
+| ×1 | **105.0 tok/s** (AL 3.06, 29.3 ms/step, up to 112.2 tok/s) | 86.1 tok/s (TTFT 136 ms) | 85.0 tok/s |
+| ×2 | **138.4 agg** (73.6/str) | 148.7 agg (80.0/str) | 111.5 agg |
+| ×4 | **185.7 agg** (52.2/str) | 172.7 agg | 156.7 agg |
+| ×8 | **232.9 agg** (37.1/str) | 202.6 agg | 223.5 agg |
+| ×16 | **307.9 agg** (23.8/str) | — | — |
+
+#### Prefill progression (`v10` → `v15b`)
+
+| Context | v10 (2K) | v11 (4K, TF32 GDN) | v12 (BF16 GDN + 128-row MoE) | v15 (Fused HC + BF16 Conv) | **v15b (STACK=0 HC Prep)** | TensorFold (FP8) |
+|---|---|---|---|---|---|---|
+| 4K (4,096) | 1,912 tok/s | 2,795 tok/s | 3,476 tok/s | 4,532 tok/s (904 ms) | **4,892 tok/s** (**837.2 ms**, **2.56×**) | 6,444 tok/s |
+| 8K (8,192) | 2,068 tok/s | 3,103 tok/s | 3,751 tok/s | 4,453 tok/s (1,840 ms) | **4,850 tok/s** (**1,689.2 ms**, **2.35×**) | 5,776 tok/s |
+| 16K (16,384) | 1,977 tok/s | 2,943 tok/s | 3,541 tok/s | 4,139 tok/s (3,959 ms) | **4,501 tok/s** (**3,640.2 ms**, **2.28×**) | 5,551 tok/s |
+| 32K (32,700) | 1,839 tok/s | 2,682 tok/s | 3,251 tok/s | 3,755 tok/s (8,708 ms) | **4,020 tok/s** (**8,134.3 ms**, **2.19×**) | 5,378 tok/s |
+
+#### Accuracy & Recall (`v15b`, greedy)
+- **Needle-in-a-Haystack:** **9/9 PASS** (`4096`, `16384`, `31500` tokens × `20% / 50% / 85%` depth; `4K` TTFT `802–829 ms`, `16K` `3,572–3,595 ms`, `31.5K` `7,408–7,452 ms`).
+- **10-problem GSM8K/MATH Quality Gate:** **10/10 PASS** (`Q01..Q10` exact match, greedy AL **4.71–6.95 tok/step**, **149.7–223.5 tok/s**).
+
+#### GPU Parity & Unit Tests
+- `triton/build_backend.sh`: `stablehlo_text_test`, `executable_cache_test`, `bounded_manifest_test` (41 fixtures, 0 failures).
+- GB10 PJRT parity tests: `PjrtGatedResidualTest`, `PjrtFusedGatedDeltaTest` (chunked GDN + F32/BF16+SiLU CausalConv), `PjrtFusedSparseAttentionTest`, `PjrtMoeExpertsTest`, `PjrtFp8MatmulTest`, `PjrtQwen4Exp*`, plus `:ir:jvmTest` and `:stablehlo:jvmTest` — all green.
+
+## Next
+- Optional prefill push past 5,300+ tok/s (matching/beating TensorFold's FP8 prefill too): fuse `qkvz` split + `L2Norm` into `CausalConv` / `GdnChunkPrepKernel` (~45 ms) and investigate SM121 TMA FP8 GEMM (`nvjet_sm121`) selection for `qkvz`/`HC UP`/`o_proj` (~40 ms).
+- Extend context bucket ladder beyond 32K (64K–256K) once KV page pool sizing is tuned for longer contexts.
+

@@ -1191,6 +1191,8 @@ object DxirInterpreterF64 {
             OpKind.MOE_EXPERTS -> evalMoeExperts(op, env, multiResults)
             OpKind.NGRAM_HASH -> evalNgramHash(op, env, multiResults)
             OpKind.INDEXER_TOPK -> evalIndexerTopk(op, env, multiResults)
+            OpKind.GATED_RESIDUAL_PREP -> evalGatedResidualPrep(op, env, multiResults)
+            OpKind.GATED_RESIDUAL_MIX -> evalGatedResidualMix(op, env, multiResults)
             OpKind.SAMPLE_TOKENS -> evalSampleTokens(op, env, multiResults)
             OpKind.NVFP4_MATMUL -> evalNvfp4Matmul(op, env, multiResults)
             OpKind.NVFP4_EMBEDDING -> evalNvfp4Embedding(op, env, multiResults)
@@ -2354,6 +2356,37 @@ object DxirInterpreterF64 {
             evalCsrIntOperand(op, 3, "seqLens", env, multiResults),
         )
         return DoubleArray(keep.size) { keep[it].toDouble() }
+    }
+
+    private fun evalGatedResidualPrep(
+        op: DxirOp,
+        env: MutableMap<Int, DoubleArray>,
+        multiResults: MutableMap<Long, DoubleArray>,
+    ): DoubleArray {
+        val p = io.tlaloc.ir.GatedResidualPrepAttrs.parse(op, "DxirInterpreter")
+        fun f(i: Int) = evalNode(op.operands[i], env, multiResults).let { a -> FloatArray(a.size) { a[it].toFloat() } }
+        val outs = io.tlaloc.ir.GatedResidualPrepAttrs.reference(
+            p, f(0), f(1), f(2),
+            if (p.fuseInject) f(3) else null,
+            if (p.fuseInject) f(4) else null,
+        )
+        for (i in 1 until outs.size) {
+            val a = outs[i]
+            multiResults[multiResultKey(op.id, i)] = DoubleArray(a.size) { a[it].toDouble() }
+        }
+        val r0 = outs[0]
+        return DoubleArray(r0.size) { r0[it].toDouble() }
+    }
+
+    private fun evalGatedResidualMix(
+        op: DxirOp,
+        env: MutableMap<Int, DoubleArray>,
+        multiResults: MutableMap<Long, DoubleArray>,
+    ): DoubleArray {
+        val p = io.tlaloc.ir.GatedResidualMixAttrs.parse(op, "DxirInterpreter")
+        fun f(i: Int) = evalNode(op.operands[i], env, multiResults).let { a -> FloatArray(a.size) { a[it].toFloat() } }
+        val out = io.tlaloc.ir.GatedResidualMixAttrs.reference(p, f(0), f(1), f(2), f(3), f(4), f(5))
+        return DoubleArray(out.size) { out[it].toDouble() }
     }
 
     /** [OpKind.CAUSAL_CONV1D] through [LinearStateWalk.causalConv1d]; the new pool is result 1. */

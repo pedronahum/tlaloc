@@ -97,6 +97,8 @@ internal val INFERENCE_ONLY_OP_KINDS: Set<OpKind> = setOf(
     // Integer hashing, and a top-k choice of attention chunks.
     OpKind.NGRAM_HASH,
     OpKind.INDEXER_TOPK,
+    OpKind.GATED_RESIDUAL_PREP,
+    OpKind.GATED_RESIDUAL_MIX,
     // A draw of tokens.
     OpKind.SAMPLE_TOKENS,
     // An opaque TPU kernel: the Mosaic body is device code with no checked
@@ -180,6 +182,10 @@ internal fun inferenceOnlyKindRefusal(kind: OpKind, layer: String): String? = wh
             "choice of attention chunks is piecewise constant in the scores, so its derivative is " +
             "zero almost everywhere. It has an interpreter arm and StableHLO emission. To " +
             "differentiate sparse attention, pass a fixed mask through differentiable ops"
+    OpKind.GATED_RESIDUAL_PREP, OpKind.GATED_RESIDUAL_MIX ->
+        "$layer: ${kind.name} is an inference-only fused gated-residual stream kernel with FP8 " +
+            "quantization and has no adjoint or tangent. Spell gated residual streams via " +
+            "differentiable RMSNorm/MUL/SIGMOID ops for training"
     OpKind.SAMPLE_TOKENS ->
         "$layer: SAMPLE_TOKENS is inference-only and has no adjoint and no tangent: a token drawn " +
             "from the logits is piecewise constant in them. It has an interpreter arm and a CUDA kernel"

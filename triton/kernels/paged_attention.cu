@@ -62,6 +62,8 @@ struct Shape {
   // The keep mask [R, keepChunks] (null: every position), positions per chunk.
   const int* keep;
   int keepChunks, chunk;
+  // Optional sliding window (0 = full history): row r attends only [lens[r] - window, lens[r]).
+  int window;
 };
 
 // Whether row [row] attends position [pos] under the keep mask.
@@ -150,9 +152,15 @@ __global__ void __launch_bounds__(kThreads, 2) SliceKernel(
   size_t* base = reinterpret_cast<size_t*>(smem + BaseOffset(NQ, D));
 
   // Query i of the block: row t * Qr + i / G, head hk * G + i % G.
-  int longest = 0;
-  for (int j = 0; j < Qr; ++j) longest = max(longest, lens[t * Qr + j]);
-  const int start = s * kThreads, n = min(kThreads, longest - start);
+  int longest = 0, shortest = 0x7fffffff;
+  for (int j = 0; j < Qr; ++j) {
+    const int lj = lens[t * Qr + j];
+    longest = max(longest, lj);
+    shortest = min(shortest, lj);
+  }
+  const int earliest = sh.window > 0 ? max(0, shortest - sh.window) : 0;
+  const int start = s * kThreads;
+  const int n = (start + kThreads <= earliest) ? 0 : min(kThreads, longest - start);
 
   for (int e = tid; e < NQ * D; e += kThreads) {
     const int i = e / D, d = e % D;
@@ -201,7 +209,12 @@ __global__ void __launch_bounds__(kThreads, 2) SliceKernel(
     float* mine = ps + tid * PS;
 #pragma unroll
     for (int i = 0; i < MAXQ; ++i) {
-      if (i < NQ) mine[i] = tid < n && start + tid < lens[t * Qr + i / G] && Kept(sh, t * Qr + i / G, start + tid) ? sc[i] : -INFINITY;
+      if (i < NQ) {
+        const int ql = lens[t * Qr + i / G];
+        const int pos = start + tid;
+        const bool inWin = sh.window <= 0 || pos >= ql - sh.window;
+        mine[i] = tid < n && pos < ql && inWin && Kept(sh, t * Qr + i / G, pos) ? sc[i] : -INFINITY;
+      }
     }
     __syncthreads();
     // Softmax over the slice, per query.
@@ -1019,23 +1032,8 @@ __global__ void __launch_bounds__(kF16Threads, 1) PrefillKernelF16(
     }
   };
   // Chunk 0 widened and chunk 1 in flight before the loop.
-  if (n > 0) {
-    fetch(0, 0);
-    __pipeline_commit();
-    __pipeline_wait_prior(0);
-    __syncthreads();
-    if (kChunk < n) fetch(kChunk, 1);
-    __pipeline_commit();
-    widen(0);
-  }
-  for (int c0 = 0, buf = 0; c0 < n; c0 += kChunk, buf ^= 1) {
-    // Chunk c is widened, chunk c + 1 has landed, every warp is done with chunk c - 1.
-    __pipeline_wait_prior(0);
-    __syncthreads();
-    if (c0 + 2 * kChunk < n) fetch(c0 + 2 * kChunk, buf);
-    __pipeline_commit();
-    if (c0 + kChunk < n) widen(buf ^ 1);
-    if (c0 >= mine) continue;
+  auto attendChunk = [&](int c0, int buf) {
+    if (c0 >= mine) return;
     if (sh.keep != nullptr && kChunk % sh.chunk == 0) {
       // A chunk none of this warp's rows keeps adds nothing to them.
       const int first = (warp * 16) / G, last = (min(warp * 16 + 16, NQ) - 1) / G, per = kChunk / sh.chunk;
@@ -1043,7 +1041,7 @@ __global__ void __launch_bounds__(kF16Threads, 1) PrefillKernelF16(
       for (int e = lane; e < (last - first + 1) * per; e += 32) {
         any = any || __ldg(sh.keep + static_cast<size_t>(row0 + first + e / per) * sh.keepChunks + c0 / sh.chunk + e % per) != 0;
       }
-      if (!__any_sync(0xffffffffu, any)) continue;
+      if (!__any_sync(0xffffffffu, any)) return;
     }
     const __half* kh = khAll + buf * kChunk * kF16Stride;
     const __half* vh = vhAll + buf * kChunk * kF16Stride;
@@ -1134,6 +1132,81 @@ __global__ void __launch_bounds__(kF16Threads, 1) PrefillKernelF16(
         MmaF16(acc[nt + 1], pa[ks], b[2], b[3]);
       }
     }
+  };
+
+  if (sh.keep != nullptr && kChunk % sh.chunk == 0) {
+    // Sparse prefill: scan chunks in 256-chunk windows, reusing sm_len (512 B = 256 uint16)
+    // to compact only chunks kept by at least one row in this block so unkept chunks are
+    // never fetched or widened.
+    __shared__ int s_wcnt[kF16Warps];
+    uint16_t* keptBuf = reinterpret_cast<uint16_t*>(sm_len);
+    const int totalChunks = (n + kChunk - 1) / kChunk;
+    const int per = kChunk / sh.chunk;
+    const int nRows = (NQ + G - 1) / G;
+    __syncthreads();  // sm_len is now dead for all warps
+    for (int scan0 = 0; scan0 < totalChunks; scan0 += kF16Threads) {
+      const int ci = scan0 + tid;
+      bool keepMe = false;
+      if (ci < totalChunks) {
+        const int subBase = ci * per;
+        for (int r = 0; r < nRows && !keepMe; ++r) {
+          const int* kr = sh.keep + static_cast<size_t>(row0 + r) * sh.keepChunks + subBase;
+          for (int s = 0; s < per; ++s) {
+            if (__ldg(kr + s) != 0) {
+              keepMe = true;
+              break;
+            }
+          }
+        }
+      }
+      const unsigned mask = __ballot_sync(0xffffffffu, keepMe);
+      if (lane == 0) s_wcnt[warp] = __popc(mask);
+      __syncthreads();
+      int numKept = 0, base = 0;
+#pragma unroll
+      for (int w = 0; w < kF16Warps; ++w) {
+        if (w < warp) base += s_wcnt[w];
+        numKept += s_wcnt[w];
+      }
+      if (keepMe) keptBuf[base + __popc(mask & ((1u << lane) - 1u))] = static_cast<uint16_t>(ci);
+      __syncthreads();
+      if (numKept == 0) continue;
+      fetch(static_cast<int>(keptBuf[0]) * kChunk, 0);
+      __pipeline_commit();
+      __pipeline_wait_prior(0);
+      __syncthreads();
+      if (numKept > 1) fetch(static_cast<int>(keptBuf[1]) * kChunk, 1);
+      __pipeline_commit();
+      widen(0);
+      for (int idx = 0, buf = 0; idx < numKept; ++idx, buf ^= 1) {
+        __pipeline_wait_prior(0);
+        __syncthreads();
+        if (idx + 2 < numKept) fetch(static_cast<int>(keptBuf[idx + 2]) * kChunk, buf);
+        __pipeline_commit();
+        if (idx + 1 < numKept) widen(buf ^ 1);
+        attendChunk(static_cast<int>(keptBuf[idx]) * kChunk, buf);
+      }
+      __syncthreads();  // before keptBuf is reused in the next window
+    }
+  } else {
+    if (n > 0) {
+      fetch(0, 0);
+      __pipeline_commit();
+      __pipeline_wait_prior(0);
+      __syncthreads();
+      if (kChunk < n) fetch(kChunk, 1);
+      __pipeline_commit();
+      widen(0);
+    }
+    for (int c0 = 0, buf = 0; c0 < n; c0 += kChunk, buf ^= 1) {
+      // Chunk c is widened, chunk c + 1 has landed, every warp is done with chunk c - 1.
+      __pipeline_wait_prior(0);
+      __syncthreads();
+      if (c0 + 2 * kChunk < n) fetch(c0 + 2 * kChunk, buf);
+      __pipeline_commit();
+      if (c0 + kChunk < n) widen(buf ^ 1);
+      attendChunk(c0, buf);
+    }
   }
   const float inv0 = l0 > 0.f ? 1.f / l0 : 0.f, inv1 = l1 > 0.f ? 1.f / l1 : 0.f;
 #pragma unroll
@@ -1149,7 +1222,7 @@ __global__ void __launch_bounds__(kF16Threads, 1) PrefillKernelF16(
   }
 }
 
-// Prefill attention with f16 queries and probabilities: tiles of 64 / G tokens per block.
+// Prefill attention with f16 queries and probabilities: tiles of 128 / G tokens per block.
 inline cudaError_t LaunchPrefillF16(const void* q, const void* k, const void* v, const void* tables, const void* lens,
                                     void* out, const Shape& sh, cudaStream_t stream)
 {
@@ -1303,9 +1376,9 @@ cudaError_t Launch(const void* q, const void* k, const void* v, const void* tabl
 {
   const int NQ = (sh.R / sh.Tb) * (sh.H / sh.Hkv);
   cudaError_t e;
-  if (std::is_same<KV, __nv_fp8_e4m3>::value && sh.D == tc::kD && NQ > SplitMinQueries() && NQ <= tc::kPrefillRows) {
+  if (std::is_same<KV, __nv_fp8_e4m3>::value && sh.D == tc::kD && sh.window <= 0 && NQ > SplitMinQueries() && NQ <= tc::kPrefillRows) {
     e = tc::LaunchSplitTc(q, k, v, tables, lens, scratch, sh, stream);
-  } else if (std::is_same<KV, __nv_fp8_e4m3>::value && sh.D == tc::kD && NQ > TcMinQueries() && NQ <= tc::kMaxQ) {
+  } else if (std::is_same<KV, __nv_fp8_e4m3>::value && sh.D == tc::kD && sh.window <= 0 && NQ > TcMinQueries() && NQ <= tc::kMaxQ) {
     e = tc::LaunchTc(q, k, v, tables, lens, scratch, sh, NQ, stream);
   } else if (NQ <= 8) e = LaunchSlices<KV, 8>(q, k, v, tables, lens, scratch, sh, stream);
   else if (NQ <= 16) e = LaunchSlices<KV, 16>(q, k, v, tables, lens, scratch, sh, stream);
@@ -1361,6 +1434,7 @@ XLA_FFI_Error* PagedAttentionHandler(XLA_FFI_CallFrame* frame)
   const XLA_FFI_Buffer* keep = frame->args.size == 6 ? static_cast<XLA_FFI_Buffer*>(frame->args.args[5]) : nullptr;
   float scale = 0.f;
   bool has_scale = false, prefill_f16 = false;
+  int sliding_window = 0;
   for (int64_t i = 0; i < frame->attrs.size; ++i) {
     const XLA_FFI_ByteSpan* name = frame->attrs.names[i];
     if (frame->attrs.types[i] != XLA_FFI_AttrType_SCALAR) continue;
@@ -1371,6 +1445,9 @@ XLA_FFI_Error* PagedAttentionHandler(XLA_FFI_CallFrame* frame)
     }
     if (name->len == 11 && std::memcmp(name->ptr, "prefill_f16", 11) == 0 && sc->dtype == XLA_FFI_DataType_S32) {
       prefill_f16 = *static_cast<const int32_t*>(sc->value) != 0 && !PrefillExact();
+    }
+    if (name->len == 14 && std::memcmp(name->ptr, "sliding_window", 14) == 0 && sc->dtype == XLA_FFI_DataType_S32) {
+      sliding_window = *static_cast<const int32_t*>(sc->value);
     }
   }
   if (!has_scale) return invalid("needs an f32 'scale' attribute");
@@ -1392,6 +1469,7 @@ XLA_FFI_Error* PagedAttentionHandler(XLA_FFI_CallFrame* frame)
   sh.keep = nullptr;
   sh.keepChunks = 0;
   sh.chunk = 1;
+  sh.window = sliding_window;
   if (keep != nullptr) {
     if (keep->rank != 2 || keep->dtype != XLA_FFI_DataType_S32 || keep->dims[0] != sh.R || keep->dims[1] < 1 ||
         (static_cast<int64_t>(sh.M) * sh.bs) % keep->dims[1] != 0) {
@@ -1407,7 +1485,7 @@ XLA_FFI_Error* PagedAttentionHandler(XLA_FFI_CallFrame* frame)
   // More queries per table and KV head than the slice kernels hold: prefill rows,
   // for e4m3fn pools with D 256, written directly to the output.
   const bool prefill = NQ > kMaxQueries;
-  if (prefill ? (k->dtype != XLA_FFI_DataType_F8E4M3FN || sh.D != tc::kD || sh.H / sh.Hkv > tc::kPrefillRows)
+  if (prefill ? (sh.window > 0 || k->dtype != XLA_FFI_DataType_F8E4M3FN || sh.D != tc::kD || sh.H / sh.Hkv > tc::kPrefillRows)
               : sh.M * sh.bs > sh.S * kThreads) {
     return invalid("unsupported shape");
   }

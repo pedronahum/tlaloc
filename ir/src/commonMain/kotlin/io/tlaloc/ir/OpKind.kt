@@ -782,6 +782,13 @@ enum class OpKind {
     // choice is piecewise constant in the scores.
     INDEXER_TOPK,
 
+    // Fused gated-residual stream ops (Qwen4-Exp prefill): GATED_RESIDUAL_PREP combines
+    // optional residual inject, per-stream RMSNorm, row-absmax FP8 quantization, and inject-weight
+    // projection; GATED_RESIDUAL_MIX combines FP8 up-projection scale epilogue with
+    // mean_s(sigmoid(up) * sn). INFERENCE-ONLY. See [GatedResidualPrepAttrs], [GatedResidualMixAttrs].
+    GATED_RESIDUAL_PREP,
+    GATED_RESIDUAL_MIX,
+
     // One token per row of logits: greedy, or sampled with temperature, top-k and top-p, with
     // the speculative acceptance of a greedy draft; random numbers keyed by (seed, position).
     //

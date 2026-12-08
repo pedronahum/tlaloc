@@ -1808,7 +1808,9 @@ data class HfDecoderConfig(
         require(pleTableQuant == WeightQuant.NONE || (pleTableQuant == WeightQuant.NVFP4 && ple != null)) {
             "HfDecoderConfig: pleTableQuant ${pleTableQuant.tag} needs an n-gram memory and NVFP4"
         }
-        require(dflash == null || mtpDraftVocab == 0) { "HfDecoderConfig: a DFlash2 draft chooses from the whole vocabulary (mtpDraftVocab $mtpDraftVocab)" }
+        require(dflash == null || draftVocab >= dflash.selectorTopK) {
+            "HfDecoderConfig: draftVocab $draftVocab must be at least selector_top_k ${dflash?.selectorTopK}"
+        }
         require(mtpDraftHeadQuant == WeightQuant.NONE || mtpDraftTokens > 0) {
             "HfDecoderConfig: mtpDraftHeadQuant ${mtpDraftHeadQuant.tag} without MTP drafts (mtpDraftTokens = 0)"
         }
@@ -2594,7 +2596,11 @@ object HfDecoderNames {
         role == DecoderWeightRole.LmHead -> config.headQuant
         role.layerPart == DecoderLayerPart.PLE_TABLE -> config.pleTableQuant
         role.layerPart !in QUANTIZED_PARTS -> WeightQuant.NONE
-        (role is DecoderWeightRole.MtpLayer || role is DecoderWeightRole.DraftLayer) && config.mtpLayerQuant != null -> config.mtpLayerQuant
+        (role is DecoderWeightRole.MtpLayer || role is DecoderWeightRole.DraftLayer) && config.mtpLayerQuant != null -> when {
+            config.mtpLayerQuant != WeightQuant.NVFP4 -> config.mtpLayerQuant
+            role.layerPart in NVFP4_PARTS -> WeightQuant.NVFP4
+            else -> WeightQuant.FP8
+        }
         // A DFlash2 draft is stored and served in the weight dtype, whatever the target's quantization.
         role is DecoderWeightRole.DraftLayer -> WeightQuant.NONE
         config.weightQuant != WeightQuant.NVFP4 -> config.weightQuant
@@ -2626,6 +2632,8 @@ object HfDecoderNames {
         DecoderLayerPart.IN_PROJ_QKV, DecoderLayerPart.IN_PROJ_Z, DecoderLayerPart.OUT_PROJ,
         DecoderLayerPart.SHARED_GATE_PROJ, DecoderLayerPart.SHARED_UP_PROJ, DecoderLayerPart.SHARED_DOWN_PROJ,
         DecoderLayerPart.EXPERTS_GATE_UP, DecoderLayerPart.EXPERTS_DOWN,
+        DecoderLayerPart.ATTN_HC_DOWN, DecoderLayerPart.ATTN_HC_UP,
+        DecoderLayerPart.MLP_HC_DOWN, DecoderLayerPart.MLP_HC_UP,
     )
 }
 
@@ -2674,6 +2682,8 @@ data class DFlash2Config(
     val rotaryDim: Int = 0,
     /** The draft's own MLP intermediate (Qwen4: 6144; Ripple: the target's). */
     val intermediateSize: Int = 0,
+    /** `use_gemma_norm`: whether the draft's RMSNorms use `1 + w` gain (Qwen4 drafter: false). */
+    val useGemmaNorm: Boolean = false,
 ) {
     init {
         require(targetLayers.isNotEmpty() && layers.isNotEmpty() && convTaps >= 1 && convGroupSize >= 1 && selectorRank >= 1 && selectorTopK >= 1) {
@@ -2758,6 +2768,7 @@ data class DFlash2Config(
                 }
             }
             val causal = (root["is_causal"] as? JsonBool)?.value ?: refuse("no is_causal")
+            val useGemmaNorm = (root["use_gemma_norm"] as? JsonBool)?.value ?: false
             if ((root["attention_bias"] as? JsonBool)?.value == true) refuse("attention_bias = true")
             val theta = (root["rope_theta"] as? JsonNumber)?.value ?: refuse("no rope_theta")
             if (theta != target.ropeTheta) refuse("rope_theta = $theta, the target's is ${target.ropeTheta}")
@@ -2782,6 +2793,9 @@ data class DFlash2Config(
             if (targets != targets.sorted().distinct() || targets.any { it !in 0 until target.numLayers }) {
                 refuse("target_layer_ids $targets are not ascending layers of the target's ${target.numLayers}")
             }
+            if (target.gatedResidual != null && targets.any { it + 1 >= target.numLayers }) {
+                refuse("target_layer_ids $targets need layer l + 1 < ${target.numLayers} for gated-residual capture")
+            }
             val group = int(settings, "conv_group_size")
             if (target.hiddenSize % group != 0) refuse("conv_group_size $group does not divide hidden_size ${target.hiddenSize}")
             return DFlash2Config(
@@ -2796,6 +2810,7 @@ data class DFlash2Config(
                 headDim = draftHeadDim,
                 rotaryDim = draftRotaryDim,
                 intermediateSize = int(root, "intermediate_size"),
+                useGemmaNorm = useGemmaNorm,
             )
         }
     }

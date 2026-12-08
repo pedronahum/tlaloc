@@ -793,6 +793,8 @@ internal class KotlinSourceRenderer private constructor(private val maskDtype: i
                 refuse(op, "SAMPLE_TOKENS is inference-only serving machinery (a draw of tokens from logits); it has no host spelling")
             OpKind.INDEXER_TOPK ->
                 refuse(op, "INDEXER_TOPK is inference-only serving machinery (a top-k choice of attention chunks over a page pool); it has no host spelling")
+            OpKind.GATED_RESIDUAL_PREP, OpKind.GATED_RESIDUAL_MIX ->
+                refuse(op, "${op.op} is an inference-only fused gated-residual kernel; it has no host spelling")
             // Multi-result, so refused before this arm; kept for exhaustiveness.
             OpKind.CAUSAL_CONV1D, OpKind.GATED_DELTA_RULE ->
                 refuse(op, "${op.op} reads and writes a pool of per-sequence serving states; it has no host spelling")

@@ -239,7 +239,7 @@ saveCheckpoint(path, model, optimizer, state)   // one safetensors file
 | LoRA | `Lora.apply` adds adapters to the layers PEFT's `target_modules` names select, `capture(..., Lora.frozen)` trains them with the base frozen, `HfLoraAdapter` reads and writes PEFT's adapter files, `Lora.merge` folds them in for serving; [`examples/lora-finetune`](examples/lora-finetune/) trains Qwen3-0.6B on the GPU, AdamW in the compiled step, at about 0.1 s a step |
 | Inkling 2 | `InklingLoop` runs Thinking Machines' [Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (26.4B MoE, layers 6-17 looped 3 times, attention residuals, no RoPE, NVFP4 and MXFP8 experts) as a trace: a forward, a prefill and a decode step, compiled through PJRT. On a tiny checkpoint it matches transformers, gradients included (`InklingLoopTest`, `PjrtInklingTest`); the released checkpoint on a GB10 generates 24 of 24 greedy tokens equal to transformers 5.24.0. Chat template, tokenizer and output parser (reasoning, answer, tool calls) in Kotlin. `InklingModel` runs it in a JVM with its experts kept in FP8 on the device (19.7 tokens/s decode, 53 GiB at an 8,192-token context); `InklingServingExport` writes it for the Triton backend, four conversations in their own state slots behind `tlaloc-endpoint` ([`examples/inkling-chat`](examples/inkling-chat/)) → [work-log/inkling-plan.md](docs/work-log/inkling-plan.md) |
 | Teacher scoring | `TeacherScorer` (`:runtime-pjrt`) gives every position's top-k next tokens and log-probabilities under a checkpoint quantized as its serving export is, in the calling JVM: Ripple-65B NVFP4 scores at 119 tokens/s on a GB10, for distillation |
-| Tokenizers | `HfTokenizer` (`:tokenizer`) reads a checkpoint's `tokenizer.json` and gives the ids, decoded text and chat prompts transformers gives, for Qwen3, Qwen3.5, Muse Glimmer, Ripple, TwIL-8B, Inkling 2, TinyLlama, GPT-2 and Gemma 4 |
+| Tokenizers | `HfTokenizer` (`:tokenizer`) reads a checkpoint's `tokenizer.json` and gives the ids, decoded text and chat prompts transformers gives, for Qwen3, Qwen3.5, Qwen4, Muse Glimmer, Ripple, TwIL-8B, Inkling 2, TinyLlama, GPT-2 and Gemma 4 |
 
 ## Serving
 
@@ -275,8 +275,11 @@ an idle GPU with a short context.
 | [Muse Glimmer 30B](https://huggingface.co/meta-models/Muse-Glimmer-30B), text only | bf16, 53 GB | 244 ms |
 | Muse Glimmer 30B, text only | int8 (opt-in), 29 GB | 140 ms |
 | [Ripple-65B Preview](https://www.ricursive.com/ripple) with DFlash2, 15 drafts | NVFP4 MLP, bf16 attention, 65 GB | 388 ms, 7.2 tokens |
+| [Qwen4-35B-A3B](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) with DFlash2, 7 drafts | NVFP4 MoE/heads/PLE, FP8 attn/KV, 32 GB | 28.9 ms, 2.4–3.1 tokens (**85–105 tok/s** ×1, **283–308 tok/s** ×16) |
 | [TwIL-8B](https://huggingface.co/webAI-Official/TwIL-8B) | bf16, 17 GB | 82 ms |
 | TwIL-8B | NVFP4 MLP, FP8 attention, 6.5 GB | 36 ms |
+
+**Qwen4-35B-A3B** (40-layer hybrid Gated DeltaNet + sparse-indexed attention, 4-stream gated residuals, per-layer n-gram memory / PLE, 256-expert MoE, DFlash2 speculative decoding) runs end to end in Kotlin + XLA + Tlaloc's CUDA custom calls on a single NVIDIA DGX Spark (GB10), passing **10/10** on the GSM8K/MATH quality gate and **9/9** Needle-in-a-Haystack up to 31.5K tokens. In sampled decode (`temp=0.7, top_k=20`, thinking on) Tlaloc outperforms published TensorFold numbers across ×1–×16 concurrency (**84.9 tok/s** prose ×1, **105.0 tok/s** code ×1, **283–308 tok/s** aggregate at ×16, **65 ms** TTFT); prefill has reached **4,892 tok/s** at 4K (2.56× over baseline) and remains under active optimization to close the remaining gap to TensorFold. → [QWEN4_PERFORMANCE.md](docs/QWEN4_PERFORMANCE.md)
 
 Muse Glimmer runs contexts up to 32,768 tokens and several sequences at once. A
 31,744-token prompt prefills in 62 s. Int8 weights keep its fixture answers and
@@ -502,7 +505,7 @@ examples, the case studies and the changelog, with search. The same pages, as fi
 | [HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) | where derivatives are taken, when programs compile, buffers and device memory |
 | [CAPABILITIES.md](docs/CAPABILITIES.md) | every capability, its status, and the test behind it |
 | [NUMERICAL_PRECISION.md](docs/NUMERICAL_PRECISION.md) | what each backend computes in f32, f64 and bf16, and the tolerances the tests use |
-| [PERFORMANCE.md](docs/PERFORMANCE.md) | timing, profiling, and what made steps slow |
+| [PERFORMANCE.md](docs/PERFORMANCE.md) · [QWEN4_PERFORMANCE.md](docs/QWEN4_PERFORMANCE.md) | timing, profiling, what made steps slow, and current Qwen4-35B-A3B GB10 status |
 | [DYNAMIC_SHAPES.md](docs/DYNAMIC_SHAPES.md) · [DISTRIBUTED.md](docs/DISTRIBUTED.md) · [CUSTOM_KERNELS.md](docs/CUSTOM_KERNELS.md) | bounded axes; sharding and collectives; custom derivatives and kernels |
 | [SERVING_ARCHITECTURE.md](docs/SERVING_ARCHITECTURE.md) | how serving works, and where the time goes |
 | [FAQ.md](docs/FAQ.md) · [COMPATIBILITY.md](docs/COMPATIBILITY.md) · [CHANGELOG.md](CHANGELOG.md) | short answers; what may change, and what did |

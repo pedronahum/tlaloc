@@ -91,6 +91,7 @@ nav:
     - Analyze:
       - Numerical precision: NUMERICAL_PRECISION.md
       - Measuring and profiling: PERFORMANCE.md
+      - Qwen4 performance status: QWEN4_PERFORMANCE.md
     - Serve:
       - Serving architecture: SERVING_ARCHITECTURE.md
       - Serving runbook: SERVING_RUNBOOK.md

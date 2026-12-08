@@ -39,6 +39,7 @@ println(g(a).hostF32().toList())   // [7.0, 11.0, 9.0, 13.0]
 | read the derivative the compiler wrote | [Readable reverse mode](READABLE_REVERSE.md) |
 | understand why results differ between backends | [Numerical precision](NUMERICAL_PRECISION.md) |
 | find out why a step is slow | [Measuring and profiling](PERFORMANCE.md) |
+| check Qwen4-35B-A3B GB10 benchmarks | [Qwen4 performance status](QWEN4_PERFORMANCE.md) |
 | check whether something is supported | [Capabilities](CAPABILITIES.md), [FAQ](FAQ.md) |
 
 ## Contents
@@ -75,6 +76,7 @@ println(g(a).hostF32().toList())   // [7.0, 11.0, 9.0, 13.0]
 
     - [<!--mkdocs::octicons-arrow-right-24:--> Numerical precision](NUMERICAL_PRECISION.md): f32, f64 and bf16 by backend, and the tests' tolerances
     - [<!--mkdocs::octicons-arrow-right-24:--> Measuring and profiling](PERFORMANCE.md): timing a step, seeing what XLA compiled, profiling a served model
+    - [<!--mkdocs::octicons-arrow-right-24:--> Qwen4 performance status](QWEN4_PERFORMANCE.md): Qwen4-35B-A3B decode, prefill, and accuracy benchmarks on a DGX Spark (GB10)
     - [<!--mkdocs::octicons-arrow-right-24:--> A training step on the device](case-studies/training-step-on-device.md): 25.78 ms to 2.22 ms a step by keeping parameters and optimizer state on the GPU
     - [<!--mkdocs::octicons-arrow-right-24:--> An 8B agent that beats its teacher](case-studies/brooklyn-eats.md): TwIL-8B fine-tuned on Ripple-65B's verified trajectories, 87.6% of dev tasks against the teacher's 83.2%, then served in NVFP4
 

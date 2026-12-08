@@ -82,7 +82,7 @@ __device__ __forceinline__ void Mma(float* c, const uint32_t* a, uint32_t b0, ui
 template <int NB>
 __global__ void __launch_bounds__(kWarps * 32) Fp4GemmKernel(
     const float* __restrict__ x, const uint4* __restrict__ codes, const uint32_t* __restrict__ scales,
-    float* __restrict__ part, int M, int N, int K)
+    float* __restrict__ outBuf, const float* __restrict__ directScale2, int M, int N, int K)
 {
   constexpr int kChunk = Chunk(NB), kXStride = XStride(NB);
   extern __shared__ __align__(16) __nv_bfloat16 xs[];  // [8 NB][kXStride]
@@ -141,15 +141,18 @@ __global__ void __launch_bounds__(kWarps * 32) Fp4GemmKernel(
     sb = sbn;
   }
   // acc[nb]: {row r, x rows c, c+1}, {row r+8, x rows c, c+1} of block nb.
-  float* out = part + static_cast<size_t>(blockIdx.y) * M * N;
+  // When directScale2 != nullptr (single K-split), scale and write directly to y, skipping ReduceKernel.
+  float* out = directScale2 != nullptr ? outBuf : (outBuf + static_cast<size_t>(blockIdx.y) * M * N);
   const int f0 = tile * 16 + r, f1 = f0 + 8;
+  const float s0 = (directScale2 != nullptr && f0 < N) ? directScale2[f0] : 1.f;
+  const float s1 = (directScale2 != nullptr && f1 < N) ? directScale2[f1] : 1.f;
 #pragma unroll
   for (int nb = 0; nb < NB; ++nb) {
     const int n0 = nb * 8 + c, n1 = n0 + 1;
-    if (n0 < M && f0 < N) out[static_cast<size_t>(n0) * N + f0] = acc[nb][0];
-    if (n1 < M && f0 < N) out[static_cast<size_t>(n1) * N + f0] = acc[nb][1];
-    if (n0 < M && f1 < N) out[static_cast<size_t>(n0) * N + f1] = acc[nb][2];
-    if (n1 < M && f1 < N) out[static_cast<size_t>(n1) * N + f1] = acc[nb][3];
+    if (n0 < M && f0 < N) out[static_cast<size_t>(n0) * N + f0] = acc[nb][0] * s0;
+    if (n1 < M && f0 < N) out[static_cast<size_t>(n1) * N + f0] = acc[nb][1] * s0;
+    if (n0 < M && f1 < N) out[static_cast<size_t>(n0) * N + f1] = acc[nb][2] * s1;
+    if (n1 < M && f1 < N) out[static_cast<size_t>(n1) * N + f1] = acc[nb][3] * s1;
   }
 }
 
@@ -181,20 +184,25 @@ inline cudaError_t Launch(
     cudaStream_t stream)
 {
   const int tiles = (N + 15) / 16;
-  const dim3 grid((tiles + kWarps - 1) / kWarps, Splits(K, M));
+  const int splits = Splits(K, M);
+  const dim3 grid((tiles + kWarps - 1) / kWarps, splits);
+  float* outBuf = splits == 1 ? y : part;
+  const float* directScale2 = splits == 1 ? scale2 : nullptr;
   auto run = [&](auto kernel, int nb) {
     const int bytes = 8 * nb * XStride(nb) * static_cast<int>(sizeof(__nv_bfloat16));
     tlaloc_kernels::AllowMaxSharedMemory(kernel);
     kernel<<<grid, kWarps * 32, bytes, stream>>>(
-        x, static_cast<const uint4*>(codes), static_cast<const uint32_t*>(scales), part, M, N, K);
+        x, static_cast<const uint4*>(codes), static_cast<const uint32_t*>(scales), outBuf, directScale2, M, N, K);
   };
   if (M <= 8) {
     run(Fp4GemmKernel<1>, 1);
   } else {
     run(Fp4GemmKernel<2>, 2);
   }
-  const int MN = M * N;
-  ReduceKernel<<<(MN + 255) / 256, 256, 0, stream>>>(part, y, Splits(K, M), N, MN, scale2);
+  if (splits > 1) {
+    const int MN = M * N;
+    ReduceKernel<<<(MN + 255) / 256, 256, 0, stream>>>(part, y, splits, N, MN, scale2);
+  }
   return cudaGetLastError();
 }
 

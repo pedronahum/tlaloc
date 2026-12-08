@@ -15,6 +15,7 @@
 //                 most top_k; and the incomplete chunk at the end.
 #pragma once
 
+#include <cuda_bf16.h>
 #include <cuda_runtime.h>
 
 #include <cmath>
@@ -24,6 +25,7 @@ namespace indexer {
 
 constexpr int kThreads = 256;
 constexpr int kTile = 32;          // chunks per score block: one per lane
+constexpr int kRowTile = 64;       // query rows per score block (parallelizes prefill across SMs)
 constexpr int kMaxHeads = 8;
 constexpr int kMaxDim = 256;
 constexpr int kSelectThreads = 1024;
@@ -33,45 +35,87 @@ struct Shape {
   float scale = 1.f;
 };
 
-// Grid (ceil(C / kTile), Tb), kThreads threads. Shared memory: the tile's keys
-// [kTile][D + 1] and each warp's row of queries [H][D].
+// Grid (ceil(C / kTile), ceil(Qr / kRowTile), Tb), kThreads threads. Shared memory: the tile's
+// keys transposed [D][kTile + 1] (zero bank conflicts across lanes) and each warp's row of
+// queries [H][D]. Blocks past every row's complete chunks, or whose rows all have complete <= topK
+// (SelectKernel ignores scores when complete <= topK), exit immediately.
 __global__ void __launch_bounds__(kThreads) ScoreKernel(
     const float* __restrict__ q, const float* __restrict__ keys, const int* __restrict__ tables,
     const int* __restrict__ lens, float* __restrict__ scores, Shape sh)
 {
   extern __shared__ float smem[];
-  const int tile = blockIdx.x, t = blockIdx.y, tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
-  const int D = sh.D, KS = D + 1, Qr = sh.R / sh.Tb;
-  float* ks = smem;                                  // [kTile][D + 1]
-  float* qs = smem + kTile * KS + warp * sh.H * D;   // this warp's [H][D]
+  __shared__ int s_maxComplete;
+  const int tile = blockIdx.x, rowTile = blockIdx.y, t = blockIdx.z;
+  const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+  const int D = sh.D, Qr = sh.R / sh.Tb;
+  const int rStart = rowTile * kRowTile;
+  const int rEnd = min(rStart + kRowTile, Qr);
   const int c0 = tile * kTile;
+  if (tid == 0) s_maxComplete = 0;
+  __syncthreads();
+  int localMax = 0;
+  for (int i = rStart + tid; i < rEnd; i += kThreads) {
+    const int comp = lens[t * Qr + i] / sh.chunk;
+    if (comp > localMax) localMax = comp;
+  }
+#pragma unroll
+  for (int o = 16; o > 0; o >>= 1) localMax = max(localMax, __shfl_xor_sync(0xffffffffu, localMax, o));
+  if (lane == 0 && localMax > 0) atomicMax(&s_maxComplete, localMax);
+  __syncthreads();
+  const int maxComplete = s_maxComplete;
+  if (maxComplete <= sh.topK || c0 >= maxComplete) return;
+
+  constexpr int kStride = kTile + 1;
+  float* ks = smem;                                       // [D][kTile + 1]
+  float* qs = smem + D * kStride + warp * sh.H * D;       // this warp's [H][D]
   for (int e = tid; e < kTile * D; e += kThreads) {
     const int j = e / D, d = e % D, c = c0 + j;
     float v = 0.f;
-    if (c < sh.C) {
+    if (c < sh.C && c < maxComplete) {
       const int pos = c * sh.chunk + sh.chunk - 1;
       const size_t slot = static_cast<size_t>(tables[t * sh.M + pos / sh.bs]) * sh.bs + pos % sh.bs;
       v = keys[slot * D + d];
     }
-    ks[j * KS + d] = v;
+    ks[d * kStride + j] = v;
   }
   __syncthreads();
-  for (int i = warp; i < Qr; i += kThreads / 32) {
+  const int c = c0 + lane;
+  const bool vec4 = (D & 3) == 0;
+  for (int i = rStart + warp; i < rEnd; i += kThreads / 32) {
     const int row = t * Qr + i;
+    const int complete = lens[row] / sh.chunk;
+    if (complete <= sh.topK || c0 >= complete) continue;
     for (int e = lane; e < sh.H * D; e += 32) qs[e] = q[static_cast<size_t>(row) * sh.H * D + e];
     __syncwarp();
-    const int c = c0 + lane;
-    const int complete = lens[row] / sh.chunk;
-    if (c < sh.C) {
+    if (c < sh.C && c < complete) {
       float total = 0.f;
-      for (int h = 0; h < sh.H; ++h) {
-        float dot = 0.f;
-        const float* qh = qs + h * D;
-        const float* k = ks + lane * KS;
-        for (int d = 0; d < D; ++d) dot = fmaf(qh[d], k[d], dot);
-        total += fmaxf(dot, 0.f);
+      if (vec4) {
+        const int D4 = D >> 2;
+        for (int h = 0; h < sh.H; ++h) {
+          float dot = 0.f;
+          const float4* q4 = reinterpret_cast<const float4*>(qs + h * D);
+          const float* kp = ks + lane;
+          for (int d4 = 0; d4 < D4; ++d4) {
+            const float4 qv = q4[d4];
+            const int base = (d4 << 2) * kStride;
+            dot = fmaf(qv.x, kp[base], dot);
+            dot = fmaf(qv.y, kp[base + kStride], dot);
+            dot = fmaf(qv.z, kp[base + 2 * kStride], dot);
+            dot = fmaf(qv.w, kp[base + 3 * kStride], dot);
+          }
+          total += fmaxf(dot, 0.f);
+        }
+      } else {
+        for (int h = 0; h < sh.H; ++h) {
+          float dot = 0.f;
+          const float* qh = qs + h * D;
+          for (int d = 0; d < D; ++d) dot = fmaf(qh[d], ks[d * kStride + lane], dot);
+          total += fmaxf(dot, 0.f);
+        }
       }
-      scores[static_cast<size_t>(row) * sh.C + c] = c < complete ? total * sh.scale : -INFINITY;
+      scores[static_cast<size_t>(row) * sh.C + c] = total * sh.scale;
+    } else if (c < sh.C) {
+      scores[static_cast<size_t>(row) * sh.C + c] = -INFINITY;
     }
     __syncwarp();
   }
@@ -162,20 +206,159 @@ __global__ void __launch_bounds__(kSelectThreads) SelectKernel(
   }
 }
 
+// Tensor-core prefill scorer (BF16 m16n8k16 MMA, grid (ceil(C/32), ceil(Qr/64), Tb)):
+// loads 32 chunk keys once into smem and scores 64 query rows per block across all H heads.
+__device__ __forceinline__ uint32_t IdxFloat2ToBf16x2(float a, float b)
+{
+  const __nv_bfloat162 p = __floats2bfloat162_rn(a, b);
+  return *reinterpret_cast<const uint32_t*>(&p);
+}
+
+__device__ __forceinline__ void IdxMmaBf16(float d[4], uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t b0, uint32_t b1)
+{
+  asm volatile(
+      "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 "
+      "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
+      : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
+      : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
+}
+
+__global__ void __launch_bounds__(kThreads) ScoreKernelBf16(
+    const float* __restrict__ q, const float* __restrict__ keys, const int* __restrict__ tables,
+    const int* __restrict__ lens, float* __restrict__ scores, Shape sh)
+{
+  extern __shared__ __align__(16) uint8_t raw[];
+  __shared__ int s_maxComplete;
+  const int tile = blockIdx.x, rowTile = blockIdx.y, t = blockIdx.z;
+  const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+  const int D = sh.D, Qr = sh.R / sh.Tb;
+  const int rStart = rowTile * kRowTile;
+  const int rEnd = min(rStart + kRowTile, Qr);
+  const int c0 = tile * kTile;
+  if (tid == 0) s_maxComplete = 0;
+  __syncthreads();
+  int localMax = 0;
+  for (int i = rStart + tid; i < rEnd; i += kThreads) {
+    const int comp = lens[t * Qr + i] / sh.chunk;
+    if (comp > localMax) localMax = comp;
+  }
+#pragma unroll
+  for (int o = 16; o > 0; o >>= 1) localMax = max(localMax, __shfl_xor_sync(0xffffffffu, localMax, o));
+  if (lane == 0 && localMax > 0) atomicMax(&s_maxComplete, localMax);
+  __syncthreads();
+  const int maxComplete = s_maxComplete;
+  if (maxComplete <= sh.topK || c0 >= maxComplete) return;
+
+  const int kStride = D + 8;       // bf16 stride (kStride / 2 uint32s; D % 16 == 0 -> stride32 % 32 == 4 mod 8)
+  const int s32 = kStride >> 1;
+  __nv_bfloat16* ks = reinterpret_cast<__nv_bfloat16*>(raw);                // [32][kStride]
+  __nv_bfloat16* qs = ks + kTile * kStride;                                 // [64][kStride]
+  const uint32_t* k32 = reinterpret_cast<const uint32_t*>(ks);
+  const uint32_t* q32 = reinterpret_cast<const uint32_t*>(qs);
+
+  // Load 32 chunk keys into ks[32][kStride] bf16 (float4 -> uint2).
+  const int D4 = D >> 2;
+  for (int e = tid; e < kTile * D4; e += kThreads) {
+    const int j = e / D4, d4 = (e % D4) << 2, c = c0 + j;
+    uint2 packed = make_uint2(0u, 0u);
+    if (c < sh.C && c < maxComplete) {
+      const int pos = c * sh.chunk + sh.chunk - 1;
+      const size_t slot = static_cast<size_t>(tables[t * sh.M + pos / sh.bs]) * sh.bs + pos % sh.bs;
+      const float4 kv = *reinterpret_cast<const float4*>(keys + slot * D + d4);
+      packed = make_uint2(IdxFloat2ToBf16x2(kv.x, kv.y), IdxFloat2ToBf16x2(kv.z, kv.w));
+    }
+    *reinterpret_cast<uint2*>(ks + j * kStride + d4) = packed;
+  }
+  __syncthreads();
+
+  const int wm = warp >> 1, m0 = wm * 16;          // 4 M-tiles (64 rows)
+  const int wn0 = (warp & 1) * 2;                  // 2 N-tiles per warp (32 chunks across 2 warps)
+  const int r = lane >> 2, lc = lane & 3;
+  float total[2][4] = {};
+
+  for (int h = 0; h < sh.H; ++h) {
+    for (int e = tid; e < kRowTile * D4; e += kThreads) {
+      const int ri = e / D4, d4 = (e % D4) << 2;
+      const int i = rStart + ri;
+      uint2 packed = make_uint2(0u, 0u);
+      if (i < rEnd) {
+        const int row = t * Qr + i;
+        const float4 qv = *reinterpret_cast<const float4*>(q + (static_cast<size_t>(row) * sh.H + h) * D + d4);
+        packed = make_uint2(IdxFloat2ToBf16x2(qv.x, qv.y), IdxFloat2ToBf16x2(qv.z, qv.w));
+      }
+      *reinterpret_cast<uint2*>(qs + ri * kStride + d4) = packed;
+    }
+    __syncthreads();
+    float dot[2][4] = {};
+    for (int k0 = 0; k0 < D; k0 += 16) {
+      const int k2 = k0 >> 1;
+      const uint32_t a0 = q32[(m0 + r) * s32 + k2 + lc];
+      const uint32_t a1 = q32[(m0 + r + 8) * s32 + k2 + lc];
+      const uint32_t a2 = q32[(m0 + r) * s32 + k2 + lc + 4];
+      const uint32_t a3 = q32[(m0 + r + 8) * s32 + k2 + lc + 4];
+#pragma unroll
+      for (int tn = 0; tn < 2; ++tn) {
+        const int n0 = (wn0 + tn) * 8;
+        const uint32_t b0 = k32[(n0 + r) * s32 + k2 + lc];
+        const uint32_t b1 = k32[(n0 + r) * s32 + k2 + lc + 4];
+        IdxMmaBf16(dot[tn], a0, a1, a2, a3, b0, b1);
+      }
+    }
+#pragma unroll
+    for (int tn = 0; tn < 2; ++tn) {
+      total[tn][0] += fmaxf(dot[tn][0], 0.f);
+      total[tn][1] += fmaxf(dot[tn][1], 0.f);
+      total[tn][2] += fmaxf(dot[tn][2], 0.f);
+      total[tn][3] += fmaxf(dot[tn][3], 0.f);
+    }
+    __syncthreads();
+  }
+
+  const int i0 = rStart + m0 + r, i1 = i0 + 8;
+  const int row0 = t * Qr + i0, row1 = t * Qr + i1;
+  const int comp0 = i0 < rEnd ? lens[row0] / sh.chunk : 0;
+  const int comp1 = i1 < rEnd ? lens[row1] / sh.chunk : 0;
+#pragma unroll
+  for (int tn = 0; tn < 2; ++tn) {
+    const int j0 = (wn0 + tn) * 8 + 2 * lc, j1 = j0 + 1;
+    const int cA = c0 + j0, cB = c0 + j1;
+    if (i0 < rEnd && comp0 > sh.topK) {
+      if (cA < sh.C) scores[static_cast<size_t>(row0) * sh.C + cA] = cA < comp0 ? total[tn][0] * sh.scale : -INFINITY;
+      if (cB < sh.C) scores[static_cast<size_t>(row0) * sh.C + cB] = cB < comp0 ? total[tn][1] * sh.scale : -INFINITY;
+    }
+    if (i1 < rEnd && comp1 > sh.topK) {
+      if (cA < sh.C) scores[static_cast<size_t>(row1) * sh.C + cA] = cA < comp1 ? total[tn][2] * sh.scale : -INFINITY;
+      if (cB < sh.C) scores[static_cast<size_t>(row1) * sh.C + cB] = cB < comp1 ? total[tn][3] * sh.scale : -INFINITY;
+    }
+  }
+}
+
 inline size_t ScoreSharedBytes(const Shape& sh)
 {
-  return sizeof(float) * (static_cast<size_t>(kTile) * (sh.D + 1) + static_cast<size_t>(kThreads / 32) * sh.H * sh.D);
+  const size_t f32Bytes = sizeof(float) * (static_cast<size_t>(sh.D) * (kTile + 1) + static_cast<size_t>(kThreads / 32) * sh.H * sh.D);
+  const size_t bf16Bytes = sizeof(__nv_bfloat16) * static_cast<size_t>(kTile + kRowTile) * (sh.D + 8);
+  return f32Bytes > bf16Bytes ? f32Bytes : bf16Bytes;
 }
 
 inline cudaError_t Prepare()
 {
-  return cudaFuncSetAttribute(ScoreKernel, cudaFuncAttributeMaxDynamicSharedMemorySize, 96 * 1024);
+  cudaError_t e = cudaFuncSetAttribute(ScoreKernel, cudaFuncAttributeMaxDynamicSharedMemorySize, 96 * 1024);
+  if (e == cudaSuccess) e = cudaFuncSetAttribute(ScoreKernelBf16, cudaFuncAttributeMaxDynamicSharedMemorySize, 96 * 1024);
+  return e;
 }
 
 inline cudaError_t Launch(const float* q, const float* keys, const int* tables, const int* lens, int* keep, float* scores,
                           const Shape& sh, cudaStream_t stream)
 {
-  ScoreKernel<<<dim3((sh.C + kTile - 1) / kTile, sh.Tb), kThreads, ScoreSharedBytes(sh), stream>>>(q, keys, tables, lens, scores, sh);
+  const int Qr = sh.R / sh.Tb;
+  const int rowTiles = (Qr + kRowTile - 1) / kRowTile;
+  if (Qr >= 128 && (sh.D & 15) == 0) {
+    ScoreKernelBf16<<<dim3((sh.C + kTile - 1) / kTile, rowTiles, sh.Tb), kThreads, ScoreSharedBytes(sh), stream>>>(
+        q, keys, tables, lens, scores, sh);
+  } else {
+    ScoreKernel<<<dim3((sh.C + kTile - 1) / kTile, rowTiles, sh.Tb), kThreads, ScoreSharedBytes(sh), stream>>>(
+        q, keys, tables, lens, scores, sh);
+  }
   cudaError_t e = cudaGetLastError();
   if (e != cudaSuccess) return e;
   SelectKernel<<<sh.R, kSelectThreads, 0, stream>>>(scores, lens, keep, sh);

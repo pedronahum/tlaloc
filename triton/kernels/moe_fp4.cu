@@ -406,14 +406,20 @@ constexpr int kQuantThreads = 256;
 // One block per row of `in` (f32, [rows, K], K a multiple of 16 and at most 16 kQuantThreads):
 // codes [rows, K / 2] (low nibble the even column), scales [rows, K / 16], g [rows].
 // GLU input rows of the gate/up projection are rows of x; h rows are pairs.
+template <typename InT>
+__device__ __forceinline__ float ReadIn(const InT* p) { return static_cast<float>(*p); }
+template <>
+__device__ __forceinline__ float ReadIn<__nv_bfloat16>(const __nv_bfloat16* p) { return __bfloat162float(*p); }
+
+template <typename InT = float>
 __global__ void __launch_bounds__(kQuantThreads) QuantizeRowsKernel(
-    const float* __restrict__ in, uint8_t* __restrict__ codes, uint8_t* __restrict__ scales, float* __restrict__ gOut, int K)
+    const InT* __restrict__ in, uint8_t* __restrict__ codes, uint8_t* __restrict__ scales, float* __restrict__ gOut, int K)
 {
   const int row = blockIdx.x, tid = threadIdx.x, groups = K / 16;
-  const float* v = in + static_cast<size_t>(row) * K;
+  const InT* v = in + static_cast<size_t>(row) * K;
   __shared__ float red[kQuantThreads / 32];
   float m = 0.f;
-  for (int k = tid; k < K; k += kQuantThreads) m = fmaxf(m, fabsf(v[k]));
+  for (int k = tid; k < K; k += kQuantThreads) m = fmaxf(m, fabsf(ReadIn(v + k)));
 #pragma unroll
   for (int o = 16; o > 0; o >>= 1) m = fmaxf(m, __shfl_xor_sync(0xffffffffu, m, o));
   if ((tid & 31) == 0) red[tid >> 5] = m;
@@ -429,10 +435,10 @@ __global__ void __launch_bounds__(kQuantThreads) QuantizeRowsKernel(
   if (tid == 0) gOut[row] = g;
   const float g6 = __fmul_rn(g, 6.f);
   for (int q = tid; q < groups; q += kQuantThreads) {
-    const float* x = v + 16 * q;
+    const InT* x = v + 16 * q;
     float a = 0.f;
 #pragma unroll
-    for (int i = 0; i < 16; ++i) a = fmaxf(a, fabsf(x[i]));
+    for (int i = 0; i < 16; ++i) a = fmaxf(a, fabsf(ReadIn(x + i)));
     const __nv_fp8_e4m3 s8(g6 > 0.f ? __fdiv_rn(a, g6) : 0.f);  // round to nearest, saturating
     const uint8_t sb = *reinterpret_cast<const uint8_t*>(&s8);
     scales[static_cast<size_t>(row) * groups + q] = sb;
@@ -440,7 +446,7 @@ __global__ void __launch_bounds__(kQuantThreads) QuantizeRowsKernel(
     uint32_t lo = 0, hi = 0;
 #pragma unroll
     for (int i = 0; i < 16; ++i) {
-      const uint32_t c = sg > 0.f ? E2m1Code(__fdiv_rn(x[i], sg)) : 0u;
+      const uint32_t c = sg > 0.f ? E2m1Code(__fdiv_rn(ReadIn(x + i), sg)) : 0u;
       if (i < 8) lo |= c << (4 * i); else hi |= c << (4 * (i - 8));
     }
     uint32_t* o = reinterpret_cast<uint32_t*>(codes + static_cast<size_t>(row) * (K / 2) + 8 * q);
@@ -529,7 +535,7 @@ constexpr int kFp4SmemBytes = kFp4Stages * kFp4StageBytes;
 // and writes h[p] = silu(g) u (f32, [P, N / 2]); otherwise pair p reads row p and adds its
 // result times the pair's routing weight to row p / K of `out` ([R, N], zeroed first): f32, or
 // with DET 64-bit integers in YUnits, which YToFloatKernel makes y of.
-template <bool GLU, bool DET = false>
+template <bool GLU, bool DET = false, int ROWS = kFp4Rows>
 __global__ void __launch_bounds__(fp4::kWarps * 32, 1) ExpertGemmFp4Kernel(
     const uint8_t* __restrict__ inCodes, const uint8_t* __restrict__ inScales, const float* __restrict__ gIn,
     const uint8_t* __restrict__ codes, const uint8_t* __restrict__ scales, const float* __restrict__ scale2,
@@ -537,15 +543,19 @@ __global__ void __launch_bounds__(fp4::kWarps * 32, 1) ExpertGemmFp4Kernel(
     const float* __restrict__ routeWeights, SharedExpert sx)
 {
   constexpr int GC = kFp4K / 64;
-  static_assert(fp4::kWarps == 8 && kFp4Tiles == 16 && kFp4Rows == 64, "the staging below assumes these");
+  constexpr int NT = ROWS / 8;
+  constexpr int kXBytes = ROWS * kFp4XStride;
+  constexpr int kXsBytes = ROWS * (kFp4K / 16);
+  constexpr int kStageBytes = kFp4WBytes + kFp4WsBytes + kXBytes + kXsBytes;
+  static_assert(fp4::kWarps == 8 && kFp4Tiles == 16 && (ROWS == 64 || ROWS == 128), "the staging below assumes these");
   const BlockExpert be = ExpertOfBlock(sx);
   const int e = be.e;
   const int begin = offsets[e], count = offsets[e + 1] - begin;
   if (count == 0) return;
   extern __shared__ __align__(16) uint4 smem4[];
   uint8_t* smem = reinterpret_cast<uint8_t*>(smem4);
-  __shared__ int rowsOf[2][kFp4Rows];  // per group parity: input row of each pair (-1: none)
-  __shared__ int pairsOf[2][kFp4Rows];
+  __shared__ int rowsOf[2][ROWS];  // per group parity: input row of each pair (-1: none)
+  __shared__ int pairsOf[2][ROWS];
   const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
   const int tiles = N / 16, G = Kin / 64;
   auto tileOf = [&](int j) {
@@ -555,8 +565,8 @@ __global__ void __launch_bounds__(fp4::kWarps * 32, 1) ExpertGemmFp4Kernel(
   const int srow = (lane & 3) == 1 ? r + 8 : r;
   const size_t expertCodes = static_cast<size_t>(tiles) * G * 512, expertScales = static_cast<size_t>(tiles) * G * 64;
   // This thread's staging per stage: of weight tile tid / 16, the 16-byte chunks at wo + 256 i
-  // (i = 0..3) of its 1 KB of codes; of pair row tid / 4, 16 bytes of codes; threads 64 .. 191 a
-  // 16-byte chunk of the tiles' scales (128 bytes a tile), threads below 64 a row's scale bytes.
+  // (i = 0..3) of its 1 KB of codes; of pair row tid / 4 (+ 64 for ROWS=128), 16 bytes of codes;
+  // threads 64 .. 191 a 16-byte chunk of the tiles' scales (128 bytes a tile), threads below ROWS a row's scale bytes.
   const int wj = tid >> 4, wo = (tid & 15) * 16;
   const uint8_t* wSrc = Pick(codes, expertCodes, e, sx.codes, sx.E) + static_cast<size_t>(tileOf(wj)) * G * 512 + wo;
   const int sj = (tid - 64) >> 3, so = ((tid - 64) & 7) * 16;
@@ -564,16 +574,16 @@ __global__ void __launch_bounds__(fp4::kWarps * 32, 1) ExpertGemmFp4Kernel(
       ? Pick(scales, expertScales, e, sx.scales, sx.E) + static_cast<size_t>(tileOf(sj)) * G * 64 + so
       : nullptr;
   const int xi = tid >> 2, xo = (tid & 3) * 16;
-  // This block's groups of kFp4Rows pairs: z, z + Z, ... (ExpertOfBlock).
-  const int allGroups = (count + kFp4Rows - 1) / kFp4Rows;
+  // This block's groups of ROWS pairs: z, z + Z, ... (ExpertOfBlock).
+  const int allGroups = (count + ROWS - 1) / ROWS;
   const int Z = be.Z, z = be.z;
   if (z >= allGroups) return;
   const int chunks = Kin / kFp4K, groups = (allGroups - z + Z - 1) / Z, total = groups * chunks;
   const size_t rowBytes = Kin / 2, rowScales = Kin / 16;
 
   auto setRows = [&](int grp) {  // before the group's first stage is issued (grp: this block's)
-    if (tid < kFp4Rows) {
-      const int q = (z + grp * Z) * kFp4Rows + tid;
+    if (tid < ROWS) {
+      const int q = (z + grp * Z) * ROWS + tid;
       const int p = q < count ? lists[begin + q] : -1;
       pairsOf[grp & 1][tid] = p;
       rowsOf[grp & 1][tid] = p < 0 ? -1 : GLU ? p / sh.K : p;
@@ -582,19 +592,23 @@ __global__ void __launch_bounds__(fp4::kWarps * 32, 1) ExpertGemmFp4Kernel(
   auto issue = [&](int it) {
     if (it < total) {
       const int grp = it / chunks, ch = it - grp * chunks;
-      uint8_t* st = smem + (it % kFp4Stages) * kFp4StageBytes;
+      uint8_t* st = smem + (it % kFp4Stages) * kStageBytes;
       uint8_t* w = st;
       uint8_t* ws = st + kFp4WBytes;
       uint8_t* x = ws + kFp4WsBytes;
-      uint8_t* xsc = x + kFp4XBytes;
+      uint8_t* xsc = x + kXBytes;
       const size_t at = static_cast<size_t>(ch) * GC * 512;
 #pragma unroll
       for (int i = 0; i < 4; ++i) __pipeline_memcpy_async(w + wj * GC * 512 + wo + 256 * i, wSrc + at + 256 * i, 16);
       if (wsSrc != nullptr) __pipeline_memcpy_async(ws + sj * GC * 64 + so, wsSrc + static_cast<size_t>(ch) * GC * 64, 16);
-      const int row = rowsOf[grp & 1][xi];
-      const size_t rr = row < 0 ? 0 : static_cast<size_t>(row);
-      __pipeline_memcpy_async(x + xi * kFp4XStride + xo, inCodes + rr * rowBytes + ch * (kFp4K / 2) + xo, 16, row < 0 ? 16 : 0);
-      if (tid < kFp4Rows) {
+#pragma unroll
+      for (int q = 0; q < ROWS / 64; ++q) {
+        const int xrow = q * 64 + xi;
+        const int row = rowsOf[grp & 1][xrow];
+        const size_t rr = row < 0 ? 0 : static_cast<size_t>(row);
+        __pipeline_memcpy_async(x + xrow * kFp4XStride + xo, inCodes + rr * rowBytes + ch * (kFp4K / 2) + xo, 16, row < 0 ? 16 : 0);
+      }
+      if (tid < ROWS) {
         const int row2 = rowsOf[grp & 1][tid];
         __pipeline_memcpy_async(xsc + tid * (kFp4K / 16), inScales + (row2 < 0 ? 0 : static_cast<size_t>(row2)) * rowScales + ch * (kFp4K / 16),
                                 kFp4K / 16, row2 < 0 ? kFp4K / 16 : 0);
@@ -603,7 +617,7 @@ __global__ void __launch_bounds__(fp4::kWarps * 32, 1) ExpertGemmFp4Kernel(
     __pipeline_commit();
   };
 
-  float acc[2][8][4] = {};
+  float acc[2][NT][4] = {};
   setRows(0);
   if (groups > 1) setRows(1);
   __syncthreads();
@@ -614,12 +628,12 @@ __global__ void __launch_bounds__(fp4::kWarps * 32, 1) ExpertGemmFp4Kernel(
     __syncthreads();  // stage it is in; everyone is done with stage it - 1
     issue(it + kFp4Stages - 1);
     const int grp = it / chunks, ch = it - grp * chunks;
-    const int nUsed = min(kFp4Rows, count - (z + grp * Z) * kFp4Rows);
-    const uint8_t* st = smem + (it % kFp4Stages) * kFp4StageBytes;
+    const int nUsed = min(ROWS, count - (z + grp * Z) * ROWS);
+    const uint8_t* st = smem + (it % kFp4Stages) * kStageBytes;
     const uint8_t* w = st;
     const uint32_t* ws = reinterpret_cast<const uint32_t*>(st + kFp4WBytes);
     const uint8_t* x = st + kFp4WBytes + kFp4WsBytes;
-    const uint32_t* xsc = reinterpret_cast<const uint32_t*>(x + kFp4XBytes);
+    const uint32_t* xsc = reinterpret_cast<const uint32_t*>(x + kXBytes);
 #pragma unroll
     for (int g = 0; g < GC; ++g) {
       uint32_t a[2][4];
@@ -627,7 +641,7 @@ __global__ void __launch_bounds__(fp4::kWarps * 32, 1) ExpertGemmFp4Kernel(
       Fp4Fragment(reinterpret_cast<const uint4*>(w + ((warp + 8) * GC + g) * 512)[lane], a[1]);
       const uint32_t sa0 = ws[(warp * GC + g) * 16 + srow], sa1 = ws[((warp + 8) * GC + g) * 16 + srow];
 #pragma unroll
-      for (int nt = 0; nt < 8; ++nt) {
+      for (int nt = 0; nt < NT; ++nt) {
         if (nt * 8 < nUsed) {
           const uint8_t* xr = x + (nt * 8 + r) * kFp4XStride + g * 32 + 4 * (lane & 3);
           const uint32_t b0 = *reinterpret_cast<const uint32_t*>(xr), b1 = *reinterpret_cast<const uint32_t*>(xr + 16);
@@ -642,7 +656,7 @@ __global__ void __launch_bounds__(fp4::kWarps * 32, 1) ExpertGemmFp4Kernel(
     const float* s2 = Pick(scale2, static_cast<size_t>(N), e, sx.s2, sx.E);
     const int tA = tileOf(warp), tB = tileOf(warp + 8);
 #pragma unroll
-    for (int nt = 0; nt < 8; ++nt) {
+    for (int nt = 0; nt < NT; ++nt) {
       const int i0 = nt * 8 + c;
       const int pr[2] = {i0 < nUsed ? pairsOf[grp & 1][i0] : -1, i0 + 1 < nUsed ? pairsOf[grp & 1][i0 + 1] : -1};
 #pragma unroll
@@ -653,7 +667,7 @@ __global__ void __launch_bounds__(fp4::kWarps * 32, 1) ExpertGemmFp4Kernel(
           const int fa = tA * 16 + r + (j >> 1) * 8, fb = tB * 16 + r + (j >> 1) * 8;
           if constexpr (GLU) {
             const float g = acc[0][nt][j] * s2[fa] * gp, v = acc[1][nt][j] * s2[fb] * gp;
-            outp[static_cast<size_t>(p) * (N / 2) + fa] = g / (1.f + expf(-g)) * v;
+            reinterpret_cast<__nv_bfloat16*>(outp)[static_cast<size_t>(p) * (N / 2) + fa] = __float2bfloat16_rn(g / (1.f + expf(-g)) * v);
           } else {
             // y[row] += w[pair] (h . down^T): f32 atomics, or (DET) integers in YUnits, whose
             // sum is the same whichever order a row's experts finish in.
@@ -719,9 +733,12 @@ inline cudaError_t Prepare()
   if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(ExpertGemmKernel<true, __nv_bfloat16>);
   if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(ExpertGemmWideKernel<true>);
   if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(ExpertGemmWideKernel<false>);
-  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(ExpertGemmFp4Kernel<true>);
-  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(ExpertGemmFp4Kernel<false>);
-  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(ExpertGemmFp4Kernel<false, true>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(ExpertGemmFp4Kernel<true, false, 64>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(ExpertGemmFp4Kernel<false, false, 64>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(ExpertGemmFp4Kernel<false, true, 64>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(ExpertGemmFp4Kernel<true, false, 128>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(ExpertGemmFp4Kernel<false, false, 128>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(ExpertGemmFp4Kernel<false, true, 128>);
   return e;
 }
 
@@ -767,34 +784,55 @@ inline cudaError_t LaunchExperts(
   const int t1 = (2 * sh.I + 15) / 16, t2 = (sh.H + 15) / 16;
   if (sh.actFp4) {
     if (!Fp4Shape(sh)) return cudaErrorInvalidValue;
-    // gu's space: h f32 [P, I], then x's codes, scales and row scales. h's bf16 space: h's.
-    float* hf = gu;
+    // gu's space: h bf16 [P, I], then x's codes, scales and row scales. h's bf16 space: h's FP4 codes/scales.
+    __nv_bfloat16* hf = reinterpret_cast<__nv_bfloat16*>(gu);
     uint8_t* xq = reinterpret_cast<uint8_t*>(gu + P * sh.I);
     uint8_t* xqs = xq + static_cast<size_t>(sh.R) * sh.H / 2;
     float* gx = reinterpret_cast<float*>(xqs + ((static_cast<size_t>(sh.R) * sh.H / 16 + 15) / 16) * 16);
     uint8_t* hq = reinterpret_cast<uint8_t*>(h);
     uint8_t* hqs = hq + P * sh.I / 2;
     float* gh = reinterpret_cast<float*>(hqs + ((P * sh.I / 16 + 15) / 16) * 16);
-    const int fp4Bytes = kFp4SmemBytes;
+    const bool use128 = P >= static_cast<size_t>(48) * sh.E;
+    constexpr int kFp4SmemBytes128 = kFp4Stages * (kFp4WBytes + kFp4WsBytes + 128 * kFp4XStride + 128 * (kFp4K / 16));
+    const int fp4Bytes = use128 ? kFp4SmemBytes128 : kFp4SmemBytes;
+    const int rowTile = use128 ? 128 : kFp4Rows;
     WideListsKernel<<<1, 1024, 4 * sh.E, stream>>>(top, offsets, lists, sh);
-    QuantizeRowsKernel<<<sh.R, kQuantThreads, 0, stream>>>(x, xq, xqs, gx, sh.H);
-    ExpertGemmFp4Kernel<true><<<dim3(xOf(kFp4Rows), sh.I / 128), fp4::kWarps * 32, fp4Bytes, stream>>>(
-        xq, xqs, gx, static_cast<const uint8_t*>(guCodes), static_cast<const uint8_t*>(guScales), guScale2, offsets, lists,
-        hf, 2 * sh.I, sh.H, sh, nullptr, sxGu);
-    QuantizeRowsKernel<<<static_cast<int>(P), kQuantThreads, 0, stream>>>(hf, hq, hqs, gh, sh.I);
+    QuantizeRowsKernel<float><<<sh.R, kQuantThreads, 0, stream>>>(x, xq, xqs, gx, sh.H);
+    if (use128) {
+      ExpertGemmFp4Kernel<true, false, 128><<<dim3(xOf(rowTile), sh.I / 128), fp4::kWarps * 32, fp4Bytes, stream>>>(
+          xq, xqs, gx, static_cast<const uint8_t*>(guCodes), static_cast<const uint8_t*>(guScales), guScale2, offsets, lists,
+          reinterpret_cast<float*>(hf), 2 * sh.I, sh.H, sh, nullptr, sxGu);
+    } else {
+      ExpertGemmFp4Kernel<true, false, 64><<<dim3(xOf(rowTile), sh.I / 128), fp4::kWarps * 32, fp4Bytes, stream>>>(
+          xq, xqs, gx, static_cast<const uint8_t*>(guCodes), static_cast<const uint8_t*>(guScales), guScale2, offsets, lists,
+          reinterpret_cast<float*>(hf), 2 * sh.I, sh.H, sh, nullptr, sxGu);
+    }
+    QuantizeRowsKernel<__nv_bfloat16><<<static_cast<int>(P), kQuantThreads, 0, stream>>>(hf, hq, hqs, gh, sh.I);
     if (tlaloc_kernels::Deterministic()) {
       // y's integer sums where the [P, H] partials of the other paths go (R H 8 <= P H 4 bytes).
       unsigned long long* yi = reinterpret_cast<unsigned long long*>(part);
       cudaMemsetAsync(yi, 0, static_cast<size_t>(sh.R) * sh.H * 8, stream);
-      ExpertGemmFp4Kernel<false, true><<<dim3(xOf(kFp4Rows), sh.H / 256), fp4::kWarps * 32, fp4Bytes, stream>>>(
-          hq, hqs, gh, static_cast<const uint8_t*>(dnCodes), static_cast<const uint8_t*>(dnScales), dnScale2, offsets,
-          lists, reinterpret_cast<float*>(yi), sh.H, sh.I, sh, weights, sxDn);
+      if (use128) {
+        ExpertGemmFp4Kernel<false, true, 128><<<dim3(xOf(rowTile), sh.H / 256), fp4::kWarps * 32, fp4Bytes, stream>>>(
+            hq, hqs, gh, static_cast<const uint8_t*>(dnCodes), static_cast<const uint8_t*>(dnScales), dnScale2, offsets,
+            lists, reinterpret_cast<float*>(yi), sh.H, sh.I, sh, weights, sxDn);
+      } else {
+        ExpertGemmFp4Kernel<false, true, 64><<<dim3(xOf(rowTile), sh.H / 256), fp4::kWarps * 32, fp4Bytes, stream>>>(
+            hq, hqs, gh, static_cast<const uint8_t*>(dnCodes), static_cast<const uint8_t*>(dnScales), dnScale2, offsets,
+            lists, reinterpret_cast<float*>(yi), sh.H, sh.I, sh, weights, sxDn);
+      }
       YToFloatKernel<<<(sh.R * sh.H + 255) / 256, 256, 0, stream>>>(yi, y, sh.R * sh.H);
     } else {
       cudaMemsetAsync(y, 0, static_cast<size_t>(sh.R) * sh.H * sizeof(float), stream);
-      ExpertGemmFp4Kernel<false><<<dim3(xOf(kFp4Rows), sh.H / 256), fp4::kWarps * 32, fp4Bytes, stream>>>(
-          hq, hqs, gh, static_cast<const uint8_t*>(dnCodes), static_cast<const uint8_t*>(dnScales), dnScale2, offsets,
-          lists, y, sh.H, sh.I, sh, weights, sxDn);
+      if (use128) {
+        ExpertGemmFp4Kernel<false, false, 128><<<dim3(xOf(rowTile), sh.H / 256), fp4::kWarps * 32, fp4Bytes, stream>>>(
+            hq, hqs, gh, static_cast<const uint8_t*>(dnCodes), static_cast<const uint8_t*>(dnScales), dnScale2, offsets,
+            lists, y, sh.H, sh.I, sh, weights, sxDn);
+      } else {
+        ExpertGemmFp4Kernel<false, false, 64><<<dim3(xOf(rowTile), sh.H / 256), fp4::kWarps * 32, fp4Bytes, stream>>>(
+            hq, hqs, gh, static_cast<const uint8_t*>(dnCodes), static_cast<const uint8_t*>(dnScales), dnScale2, offsets,
+            lists, y, sh.H, sh.I, sh, weights, sxDn);
+      }
     }
     return cudaGetLastError();
   } else if (P >= static_cast<size_t>(kWideMinPairsPerExpert) * sh.E && sh.I % 16 == 0 && sh.H % kWideK == 0 && sh.I % kWideK == 0) {
@@ -908,7 +946,7 @@ inline cudaError_t LaunchDenseFp4(const float* x, const void* codes, const void*
   s += Align16(m * K / 16);
   float* gx = reinterpret_cast<float*>(s);
   DenseListsKernel<<<(M + 255) / 256, 256, 0, stream>>>(offsets, lists, w, M);
-  QuantizeRowsKernel<<<M, kQuantThreads, 0, stream>>>(x, xq, xqs, gx, K);
+  QuantizeRowsKernel<float><<<M, kQuantThreads, 0, stream>>>(x, xq, xqs, gx, K);
   cudaMemsetAsync(y, 0, m * N * sizeof(float), stream);
   Shape sh;
   sh.R = M;
