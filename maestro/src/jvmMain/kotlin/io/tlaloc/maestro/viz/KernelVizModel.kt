@@ -23,16 +23,34 @@ enum class Subsystem(
     OTHER("other", "Other / Runtime", "#64748b", "Other"),
 }
 
-/** Where a GPU kernel implementation originates. */
+/** Target hardware accelerator family for a profiled execution. */
+enum class AcceleratorKind(
+    val id: String,
+    val label: String,
+    val unitNoun: String,
+    val graphNoun: String,
+    val laneNoun: String,
+    val resourceColLabel: String,
+    val memoryColLabel: String,
+) {
+    CUDA("cuda", "NVIDIA CUDA", "GPU", "CUDA graph(s)", "CUDA Stream", "Regs", "Smem"),
+    TPU("tpu", "Google TPU", "TPU", "XLA program(s)", "TPU Core / Plane", "MXU / Regs", "VMEM"),
+    METAL("metal", "Apple Metal", "GPU", "Cmd buffer(s)", "Metal Queue", "SIMD", "TG Mem"),
+    ROCM("rocm", "AMD ROCm", "GPU", "HIP graph(s)", "HIP Stream", "VGPRs", "LDS"),
+    CPU("cpu", "CPU / Host", "CPU", "Graph(s)", "Thread", "Threads", "Stack"),
+    GENERIC("generic", "Accelerator", "Device", "Graph(s)", "Lane", "Res", "Scratch"),
+}
+
+/** Where a kernel / device op implementation originates (accelerator-agnostic). */
 enum class KernelOrigin(
     val id: String,
     val label: String,
     val color: String,
 ) {
-    TLALOC_CUDA("tlaloc", "Tlaloc CUDA Custom Call", "#22c55e"),
-    CUBLAS_GEMM("cublas", "cuBLAS / nvjet / CUTLASS", "#3b82f6"),
-    XLA_FUSION("xla", "XLA Fusion / Triton", "#f59e0b"),
-    RUNTIME_OTHER("other", "Other / Runtime", "#94a3b8"),
+    TLALOC_CUDA("tlaloc", "Tlaloc Custom Kernel", "#22c55e"),
+    CUBLAS_GEMM("cublas", "Vendor GEMM / MXU", "#3b82f6"),
+    XLA_FUSION("xla", "XLA / Compiler Fusion", "#f59e0b"),
+    RUNTIME_OTHER("other", "Collective / Runtime", "#94a3b8"),
 }
 
 data class LayerInfo(
@@ -135,6 +153,7 @@ data class KernelLaunch(
     val weights: List<String> = emptyList(),
     val estimatedBytes: Long = 0L,
     val estimatedFlops: Long = 0L,
+    val extraMetrics: Map<String, String> = emptyMap(),
 )
 
 data class KernelAggregate(
@@ -204,6 +223,7 @@ data class ProfileRun(
     val tokensProcessed: Int?,
     val throughputTokPerSec: Double?,
     val hardwareName: String?,
+    val accelerator: AcceleratorKind = AcceleratorKind.CUDA,
     val executionIndex: Int,
     val totalExecutions: Int,
     val gpuKernelTimeMs: Double,
@@ -346,6 +366,17 @@ internal class VizJsonWriter {
                 field("color"); str(o.color)
             }
         }
+        field("accelerators"); arr(AcceleratorKind.entries) { a ->
+            obj {
+                field("id", first = true); str(a.id)
+                field("label"); str(a.label)
+                field("unitNoun"); str(a.unitNoun)
+                field("graphNoun"); str(a.graphNoun)
+                field("laneNoun"); str(a.laneNoun)
+                field("resourceColLabel"); str(a.resourceColLabel)
+                field("memoryColLabel"); str(a.memoryColLabel)
+            }
+        }
         field("artifact")
         if (b.artifact == null) sb.append("null") else writeArtifact(b.artifact)
         field("entries"); arr(b.entries) { writeEntry(it) }
@@ -456,6 +487,7 @@ internal class VizJsonWriter {
         field("tokensProcessed"); num(p.tokensProcessed)
         field("throughputTokPerSec"); num(p.throughputTokPerSec)
         field("hardwareName"); str(p.hardwareName)
+        field("accelerator"); str(p.accelerator.id)
         field("executionIndex"); num(p.executionIndex)
         field("totalExecutions"); num(p.totalExecutions)
         field("gpuKernelTimeMs"); num(p.gpuKernelTimeMs)
@@ -565,6 +597,14 @@ internal class VizJsonWriter {
                 if (t.weights.isNotEmpty()) { field("w"); arr(t.weights) { str(it) } }
                 if (t.estimatedBytes > 0L) { field("by"); num(t.estimatedBytes) }
                 if (t.estimatedFlops > 0L) { field("fl"); num(t.estimatedFlops) }
+                if (t.extraMetrics.isNotEmpty()) {
+                    field("xm"); obj {
+                        var firstMetric = true
+                        for ((mk, mv) in t.extraMetrics) {
+                            field(mk, first = firstMetric); firstMetric = false; str(mv)
+                        }
+                    }
+                }
             }
         }
     }

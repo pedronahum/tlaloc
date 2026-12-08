@@ -281,6 +281,10 @@ an idle GPU with a short context.
 
 **Qwen4-35B-A3B** (40-layer hybrid Gated DeltaNet + sparse-indexed attention, 4-stream gated residuals, per-layer n-gram memory / PLE, 256-expert MoE, DFlash2 speculative decoding) runs end to end in Kotlin + XLA + Tlaloc's CUDA custom calls on a single NVIDIA DGX Spark (GB10), passing **10/10** on the GSM8K/MATH quality gate and **9/9** Needle-in-a-Haystack up to 31.5K tokens. In sampled decode (`temp=0.7, top_k=20`, thinking on) Tlaloc outperforms published TensorFold numbers across ×1–×16 concurrency (**84.7 tok/s** prose ×1, **102.1 tok/s** code ×1, **154.7 tok/s** code ×2, **293–316 tok/s** aggregate at ×16, **60 ms** TTFT); prefill reaches **6,002 / 6,090 / 5,890 / 5,692 tok/s** across 4K–32K (**3.14×** over baseline, beating TensorFold at 8K, 16K, and 32K). → [QWEN4_PERFORMANCE.md](docs/QWEN4_PERFORMANCE.md)
 
+**Model Kernel Visualizer (`:maestro:visualizeModel`):** Break any serving artifact and profiler capture (NVIDIA Nsight Systems `.sqlite` + optional XLA HLO dumps, or TPU XProf / Chrome Trace `.trace.json` via a pluggable `ProfileReader` SPI) into an offline, interactive HTML report mapping every kernel to its layer, subsystem, timeline, bottlenecks, and before/after diffs. → [KERNEL_VISUALIZER.md](docs/KERNEL_VISUALIZER.md)
+
+[![Tlaloc Model Kernel Visualizer — Qwen4-35B-A3B Layer Map](docs/images/kernel-visualizer/01-model-map.png)](docs/KERNEL_VISUALIZER.md)
+
 Muse Glimmer runs contexts up to 32,768 tokens and several sequences at once. A
 31,744-token prompt prefills in 62 s. Int8 weights keep its fixture answers and
 change perplexity from 5.610 to 5.602. Ripple scores 0.921 to 0.923 on GSM8K 5-shot (vLLM: 0.916, about one standard error lower) and serves
@@ -505,7 +509,7 @@ examples, the case studies and the changelog, with search. The same pages, as fi
 | [HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) | where derivatives are taken, when programs compile, buffers and device memory |
 | [CAPABILITIES.md](docs/CAPABILITIES.md) | every capability, its status, and the test behind it |
 | [NUMERICAL_PRECISION.md](docs/NUMERICAL_PRECISION.md) | what each backend computes in f32, f64 and bf16, and the tolerances the tests use |
-| [PERFORMANCE.md](docs/PERFORMANCE.md) · [QWEN4_PERFORMANCE.md](docs/QWEN4_PERFORMANCE.md) | timing, profiling, what made steps slow, and current Qwen4-35B-A3B GB10 status |
+| [PERFORMANCE.md](docs/PERFORMANCE.md) · [QWEN4_PERFORMANCE.md](docs/QWEN4_PERFORMANCE.md) · [KERNEL_VISUALIZER.md](docs/KERNEL_VISUALIZER.md) | timing, profiling, interactive multi-accelerator kernel visualizer, and Qwen4-35B-A3B GB10 status |
 | [DYNAMIC_SHAPES.md](docs/DYNAMIC_SHAPES.md) · [DISTRIBUTED.md](docs/DISTRIBUTED.md) · [CUSTOM_KERNELS.md](docs/CUSTOM_KERNELS.md) | bounded axes; sharding and collectives; custom derivatives and kernels |
 | [SERVING_ARCHITECTURE.md](docs/SERVING_ARCHITECTURE.md) | how serving works, and where the time goes |
 | [FAQ.md](docs/FAQ.md) · [COMPATIBILITY.md](docs/COMPATIBILITY.md) · [CHANGELOG.md](CHANGELOG.md) | short answers; what may change, and what did |

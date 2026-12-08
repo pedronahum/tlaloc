@@ -22,7 +22,7 @@ object ModelVisualizer {
         }
         val analyzed = artifactPath?.let { ArtifactAnalyzer.analyze(it) }
         val runs = profiles.map { p ->
-            NsysProfileReader.readProfile(
+            ProfileReaderRegistry.readerFor(p.sqlitePath).read(
                 input = p,
                 manifest = analyzed?.manifest,
                 arch = analyzed?.architecture,

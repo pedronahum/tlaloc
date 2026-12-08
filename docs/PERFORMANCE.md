@@ -134,9 +134,12 @@ reaches 46 to 67 TFLOPS.
 ## Model Kernel Visualizer
 
 `:maestro:visualizeModel` breaks any Tlaloc serving artifact (`tlaloc-serving.json` and its
-StableHLO MLIR bodies) and optional Nsight Systems `.sqlite` captures (plus optional
-`XLA_DUMP=1` HLO dumps from `triton/profile.sh`) into an offline, self-contained HTML
-visualizer showing where every kernel goes:
+StableHLO MLIR bodies) and optional hardware profiler captures (NVIDIA Nsight Systems `.sqlite`
+plus optional `XLA_DUMP=1` HLO dumps from `triton/profile.sh`, or Google TPU XProf / Perfetto
+Chrome Trace `.trace.json` via the pluggable `ProfileReader` SPI) into an offline,
+self-contained HTML visualizer showing where every kernel goes — see
+[KERNEL_VISUALIZER.md](KERNEL_VISUALIZER.md) for screenshots, architecture, and multi-accelerator
+roadmap:
 
 - **Model Map & Layer Inspector:** end-to-end architectural pipeline flow, stacked per-layer
   latency chart (`Embed`, `L0..L{N-1}`, `LM Head`, `Draft`), and click-to-zoom layer

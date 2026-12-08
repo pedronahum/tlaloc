@@ -16,7 +16,21 @@ import kotlin.math.min
  * Uses the standard `sqlite3` CLI (streaming tab-separated output) so `:maestro` requires zero
  * external JDBC/native SQLite dependencies.
  */
-object NsysProfileReader {
+object NsysProfileReader : ProfileReader {
+
+    override val id: String = "nsys-sqlite"
+    override val defaultAccelerator: AcceleratorKind = AcceleratorKind.CUDA
+
+    override fun supports(path: Path): Boolean {
+        val name = path.fileName.toString().lowercase()
+        return name.endsWith(".sqlite") || name.endsWith(".db")
+    }
+
+    override fun read(
+        input: ProfileInput,
+        manifest: ServingManifest?,
+        arch: ModelArchitectureSummary?,
+    ): ProfileRun = readProfile(input, manifest, arch)
 
     data class ProfileInput(
         val label: String,

@@ -200,7 +200,7 @@ canvas { display: block; width: 100%; }
   <section class="kpi-grid" id="kpi-grid"></section>
 
   <nav class="tabs" id="nav-tabs">
-    <button class="tab-btn active" data-tab="map">1. Model Map &amp; Layers</button>
+    <button class="tab-btn" data-tab="map">1. Model Map &amp; Layers</button>
     <button class="tab-btn" data-tab="timeline">2. GPU Timeline</button>
     <button class="tab-btn" data-tab="kernels">3. Kernels &amp; Bottlenecks</button>
     <button class="tab-btn" data-tab="blueprint">4. Blueprint &amp; Weights</button>
@@ -456,10 +456,19 @@ canvas { display: block; width: 100%; }
   const DATA = JSON.parse(document.getElementById('viz-data').textContent);
   const SUB_MAP = Object.fromEntries(DATA.subsystems.map(s => [s.id, s]));
   const ORG_MAP = Object.fromEntries(DATA.origins.map(o => [o.id, o]));
+  const ACCEL_MAP = Object.fromEntries((DATA.accelerators || []).map(a => [a.id, a]));
+  const accelMeta = p => ACCEL_MAP[(p && p.accelerator) || 'cuda'] || {
+    label: 'NVIDIA CUDA', unitNoun: 'GPU', graphNoun: 'CUDA graph(s)', laneNoun: 'CUDA Stream', resourceColLabel: 'Regs', memoryColLabel: 'Smem'
+  };
 
-  let activeProfileIdx = 0;
-  let activeTab = DATA.profiles.length > 0 ? 'map' : 'blueprint';
-  let selectedLayerIdx = null;
+  const urlParams = new URLSearchParams(window.location.search || '');
+  let activeProfileIdx = Math.max(0, Math.min(DATA.profiles.length - 1, +(urlParams.get('profile') || 0) || 0));
+  let activeTab = urlParams.get('tab') || (DATA.profiles.length > 0 ? 'map' : 'blueprint');
+  let selectedLayerIdx = urlParams.has('layer') ? +urlParams.get('layer') : null;
+  if (urlParams.get('theme') === 'light') {
+    document.documentElement.setAttribute('data-theme', 'light');
+    $('btn-theme').textContent = '☾ Dark';
+  }
   let kSortCol = 'totalMs';
   let kSortDir = -1;
   let kSubFilter = '';
@@ -601,15 +610,16 @@ canvas { display: block; width: 100%; }
       return;
     }
 
+    const ac = accelMeta(p);
     const tlalocOrg = p.byOrigin.find(o => o.origin === 'tlaloc') || { sharePct: 0, totalMs: 0, launches: 0 };
     const cublasOrg = p.byOrigin.find(o => o.origin === 'cublas') || { sharePct: 0, totalMs: 0, launches: 0 };
     const xlaOrg = p.byOrigin.find(o => o.origin === 'xla') || { sharePct: 0, totalMs: 0, launches: 0 };
-    const tpStr = p.throughputTokPerSec ? `${Math.round(p.throughputTokPerSec).toLocaleString()} tok/s` : `${p.launchCount.toLocaleString()} launches`;
+    const tpStr = p.throughputTokPerSec ? `${Math.round(p.throughputTokPerSec).toLocaleString()} tok/s` : `${p.launchCount.toLocaleString()} ops`;
     const tpSub = p.tokensProcessed ? `${p.tokensProcessed.toLocaleString()} tok / ${p.deviceSpanMs.toFixed(1)} ms span` : `exec ${p.executionIndex + 1} of ${p.totalExecutions} (${p.workloadType})`;
 
     grid.innerHTML = `
       <div class="kpi">
-        <div class="kpi-label">GPU Kernel Time</div>
+        <div class="kpi-label">${esc(ac.unitNoun)} Execution Time</div>
         <div class="kpi-val">${fmtMs(p.gpuKernelTimeMs)}</div>
         <div class="kpi-sub">Span ${fmtMs(p.deviceSpanMs)} · Busy ${p.gpuBusyPct.toFixed(1)}% · Idle ${fmtMs(p.idleGapMs)}</div>
       </div>
@@ -620,28 +630,28 @@ canvas { display: block; width: 100%; }
       </div>
       <div class="kpi">
         <div class="kpi-label">Kernel Origin Split</div>
-        <div class="kpi-val">${tlalocOrg.sharePct.toFixed(1)}% Tlaloc</div>
-        <div class="kpi-sub">cuBLAS ${cublasOrg.sharePct.toFixed(1)}% · XLA ${xlaOrg.sharePct.toFixed(1)}%</div>
+        <div class="kpi-val">${tlalocOrg.sharePct.toFixed(1)}% Custom</div>
+        <div class="kpi-sub">Vendor ${cublasOrg.sharePct.toFixed(1)}% · Compiler ${xlaOrg.sharePct.toFixed(1)}%</div>
         <div class="mini-bar">
-          <div style="width:${tlalocOrg.sharePct}%;background:#22c55e" title="Tlaloc CUDA ${tlalocOrg.sharePct.toFixed(1)}%"></div>
-          <div style="width:${cublasOrg.sharePct}%;background:#3b82f6" title="cuBLAS/nvjet ${cublasOrg.sharePct.toFixed(1)}%"></div>
-          <div style="width:${xlaOrg.sharePct}%;background:#f59e0b" title="XLA Fusion ${xlaOrg.sharePct.toFixed(1)}%"></div>
+          <div style="width:${tlalocOrg.sharePct}%;background:#22c55e" title="Tlaloc Custom ${tlalocOrg.sharePct.toFixed(1)}%"></div>
+          <div style="width:${cublasOrg.sharePct}%;background:#3b82f6" title="Vendor GEMM / MXU ${cublasOrg.sharePct.toFixed(1)}%"></div>
+          <div style="width:${xlaOrg.sharePct}%;background:#f59e0b" title="XLA / Compiler Fusion ${xlaOrg.sharePct.toFixed(1)}%"></div>
         </div>
       </div>
       <div class="kpi">
-        <div class="kpi-label">CUDA Launches &amp; Graphs</div>
+        <div class="kpi-label">${esc(ac.label)} Launches</div>
         <div class="kpi-val">${p.launchCount.toLocaleString()}</div>
-        <div class="kpi-sub">${p.distinctGraphIds} graph(s) · ${p.graphCapturedPct.toFixed(0)}% graph-captured</div>
+        <div class="kpi-sub">${p.distinctGraphIds} ${esc(ac.graphNoun)} · ${p.graphCapturedPct.toFixed(0)}% captured</div>
       </div>
       <div class="kpi">
-        <div class="kpi-label">Peak GPU Resources</div>
-        <div class="kpi-val">${p.peakRegistersPerThread} regs</div>
-        <div class="kpi-sub">Max smem ${(p.maxSharedMemoryBytes / 1024).toFixed(1)} KiB${p.impliedBandwidthGbs ? ' · ' + p.impliedBandwidthGbs.toFixed(0) + ' GB/s' : ''}</div>
+        <div class="kpi-label">Peak ${esc(ac.resourceColLabel)} &amp; ${esc(ac.memoryColLabel)}</div>
+        <div class="kpi-val">${p.peakRegistersPerThread} ${esc(ac.resourceColLabel.toLowerCase())}</div>
+        <div class="kpi-sub">Max ${esc(ac.memoryColLabel)} ${(p.maxSharedMemoryBytes / 1024).toFixed(1)} KiB${p.impliedBandwidthGbs ? ' · ' + p.impliedBandwidthGbs.toFixed(0) + ' GB/s' : ''}</div>
       </div>
       <div class="kpi">
         <div class="kpi-label">${p.impliedTflops ? 'Estimated Compute' : 'Top Bottleneck'}</div>
         <div class="kpi-val">${p.impliedTflops ? p.impliedTflops.toFixed(1) + ' TFLOPS' : (p.bySubsystem[0] ? (SUB_MAP[p.bySubsystem[0].subsystem]?.shortLabel || p.bySubsystem[0].subsystem) + ' ' + p.bySubsystem[0].sharePct.toFixed(1) + '%' : '—')}</div>
-        <div class="kpi-sub">${p.bySubsystem[0] ? fmtMs(p.bySubsystem[0].totalMs) + ' across ' + p.bySubsystem[0].launches + ' launches' : ''}</div>
+        <div class="kpi-sub">${p.bySubsystem[0] ? fmtMs(p.bySubsystem[0].totalMs) + ' across ' + p.bySubsystem[0].launches + ' ops' : ''}</div>
       </div>
     `;
   }
@@ -690,7 +700,7 @@ canvas { display: block; width: 100%; }
       { id: 'draft', title: 'LM Head & Draft', ms: (headLayer ? headLayer.totalMs : 0) + (draftLayer ? draftLayer.totalMs : 0), launches: (headLayer ? headLayer.launchCount : 0) + (draftLayer ? draftLayer.launchCount : 0), color: '#14b8a6', layerJump: headLayer ? headLayer.layerIndex : (draftLayer ? draftLayer.layerIndex : null) },
     ].filter(st => st.ms > 0.001 || st.launches > 0);
 
-    const bw = 154, bh = 86, gap = 22, padX = 12, padY = 14;
+    const bw = 138, bh = 86, gap = 16, padX = 10, padY = 14;
     const totalW = padX * 2 + stages.length * bw + (stages.length - 1) * gap;
     const svgH = bh + padY * 2 + 10;
     const maxStageMs = Math.max(1e-6, ...stages.map(s => s.ms));
@@ -701,18 +711,18 @@ canvas { display: block; width: 100%; }
       const x = padX + i * (bw + gap);
       const y = padY;
       const pct = p.gpuKernelTimeMs > 0 ? (st.ms * 100 / p.gpuKernelTimeMs) : 0;
-      const fillW = Math.max(4, (bw - 20) * (st.ms / maxStageMs));
+      const fillW = Math.max(4, (bw - 16) * (st.ms / maxStageMs));
       if (i > 0) {
-        svg += `<line x1="${x - gap + 2}" y1="${y + bh / 2}" x2="${x - 3}" y2="${y + bh / 2}" stroke="#64748b" stroke-width="1.6" marker-end="url(#arr)"/>`;
+        svg += `<line x1="${x - gap + 2}" y1="${y + bh / 2}" x2="${x - 3}" y2="${y + bh / 2}" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>`;
       }
       svg += `<g class="pipe-node" data-idx="${i}" style="cursor:pointer">`;
       svg += `<rect x="${x}" y="${y}" width="${bw}" height="${bh}" rx="9" fill="var(--bg-elev)" stroke="${st.color}" stroke-width="1.6"/>`;
       svg += `<rect x="${x}" y="${y}" width="${bw}" height="6" rx="3" fill="${st.color}"/>`;
-      svg += `<text x="${x + 10}" y="${y + 24}" fill="var(--text)" font-size="11.5" font-weight="600">${esc(st.title)}</text>`;
-      svg += `<text x="${x + 10}" y="${y + 44}" fill="${st.color}" font-size="15" font-weight="700" font-family="var(--mono)">${fmtMs(st.ms)}</text>`;
-      svg += `<text x="${x + 10}" y="${y + 60}" fill="var(--text-muted)" font-size="10.5" font-family="var(--mono)">${pct.toFixed(1)}% · ${st.launches} launches</text>`;
-      svg += `<rect x="${x + 10}" y="${y + 69}" width="${bw - 20}" height="6" rx="3" fill="var(--bg-hover)"/>`;
-      svg += `<rect x="${x + 10}" y="${y + 69}" width="${fillW}" height="6" rx="3" fill="${st.color}"/>`;
+      svg += `<text x="${x + 8}" y="${y + 24}" fill="var(--text)" font-size="11" font-weight="600">${esc(st.title)}</text>`;
+      svg += `<text x="${x + 8}" y="${y + 44}" fill="${st.color}" font-size="14.5" font-weight="700" font-family="var(--mono)">${fmtMs(st.ms)}</text>`;
+      svg += `<text x="${x + 8}" y="${y + 60}" fill="var(--text-muted)" font-size="10" font-family="var(--mono)">${pct.toFixed(1)}% · ${st.launches} ops</text>`;
+      svg += `<rect x="${x + 8}" y="${y + 69}" width="${bw - 16}" height="6" rx="3" fill="var(--bg-hover)"/>`;
+      svg += `<rect x="${x + 8}" y="${y + 69}" width="${fillW}" height="6" rx="3" fill="${st.color}"/>`;
       svg += `</g>`;
     });
     svg += `</svg>`;
@@ -993,16 +1003,23 @@ canvas { display: block; width: 100%; }
       ctx.fillRect(x1, axisH + 2, bw - 1, bracketH - 4);
       ctx.strokeStyle = l.kind.includes('Attn') ? '#38bdf8' : '#7c3aed';
       ctx.strokeRect(x1 + 0.5, axisH + 2.5, Math.max(0, bw - 2), bracketH - 5);
-      if (bw > 28) {
+      if (bw > 18) {
+        const shortLbl = bw > 64 ? l.label : (l.layerIndex >= 0 && l.layerIndex < 1000 ? 'L' + l.layerIndex : l.label);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x1 + 2, axisH + 2, Math.max(0, bw - 4), bracketH - 4);
+        ctx.clip();
         ctx.fillStyle = textCol;
-        ctx.fillText(l.label, x1 + 4, axisH + 14);
+        ctx.fillText(shortLbl, x1 + 3, axisH + 14);
+        ctx.restore();
       }
     }
 
     let lanes = [];
+    const ac = accelMeta(p);
     if (tlGroupMode === 'stream') {
       const streams = [...new Set(p.timeline.map(k => k.st))].sort((a, b) => a - b);
-      lanes = streams.map(st => ({ id: String(st), label: `CUDA Stream ${st}`, match: k => k.st === st }));
+      lanes = streams.map(st => ({ id: String(st), label: `${ac.laneNoun} ${st}`, match: k => k.st === st }));
     } else if (tlGroupMode === 'subsystem') {
       lanes = p.bySubsystem.map(s => ({ id: s.subsystem, label: SUB_MAP[s.subsystem]?.shortLabel || s.subsystem, match: k => k.sub === s.subsystem }));
     } else {
@@ -1096,6 +1113,7 @@ canvas { display: block; width: 100%; }
         <div class="tl-insp-kv"><span>Source / HLO</span>${esc(k.src || k.hlo || '—')}</div>
         ${k.w && k.w.length ? `<div class="tl-insp-kv"><span>Weights</span>${esc(k.w.join(', '))}</div>` : ''}
         ${k.by ? `<div class="tl-insp-kv"><span>Est. Traffic / FLOPs</span>${fmtBytes(k.by)} · ${fmtFlops(k.fl)}</div>` : ''}
+        ${k.xm ? Object.entries(k.xm).map(([mk, mv]) => `<div class="tl-insp-kv"><span>${esc(mk)}</span>${esc(mv)}</div>`).join('') : ''}
       </div>
     `;
   }
@@ -1553,8 +1571,19 @@ canvas { display: block; width: 100%; }
 
   initHeader();
   initDiffSelectors();
-  switchTab(activeTab);
   renderAll();
+  if (urlParams.has('zoomLayer')) {
+    const p = curProfile();
+    const l = p && p.layers.find(x => x.layerIndex === +urlParams.get('zoomLayer'));
+    if (l) {
+      const sp = Math.max(50, l.endUs - l.startUs);
+      tlViewStart = Math.max(0, l.startUs - sp * 0.12);
+      tlViewEnd = l.endUs + sp * 0.12;
+      const topK = l.launchIndices.map(i => p.timeline[i]).filter(Boolean).sort((a, b) => b.d - a.d)[0];
+      if (topK) { tlSelectedLaunch = topK; renderTimelineInspector(); }
+    }
+  }
+  switchTab(activeTab);
   window.addEventListener('resize', () => {
     if (activeTab === 'timeline') drawTimeline();
     if (activeTab === 'kernels') renderKernelTreemap();

@@ -351,6 +351,56 @@ class ModelVisualizerTest {
         runSqlite(dbPath, sql)
     }
 
+    @Test
+    fun `ChromeTraceProfileReader parses TPU XProf JSON via ProfileReaderRegistry`() {
+        val tmpDir = Files.createTempDirectory("tlaloc-viz-tpu-test")
+        try {
+            val traceFile = tmpDir.resolve("qwen4_tpu_v6e.trace.json")
+            Files.writeString(
+                traceFile,
+                """
+                {
+                  "traceEvents": [
+                    {"ph":"M","pid":1,"name":"process_name","args":{"name":"/device:TPU:0 (TPU v6e)"}},
+                    {"ph":"X","pid":1,"tid":0,"ts":1000.0,"dur":420.0,"name":"pallas_flash_attention_layer3","cat":"TPU","args":{"flops":12000000000,"bytes_accessed":64000000,"vmem_bytes":16777216,"mxu_utilization_pct":74,"layer":3}},
+                    {"ph":"X","pid":1,"tid":0,"ts":1430.0,"dur":680.0,"name":"megablox_gmm_moe_layer3","cat":"TPU","args":{"flops":48000000000,"bytes_accessed":180000000,"vmem_bytes":12582912,"mxu_utilization_pct":81,"layer":3}},
+                    {"ph":"X","pid":1,"tid":0,"ts":2120.0,"dur":140.0,"name":"all-reduce.12","cat":"ICI","args":{"bytes_accessed":16777216,"layer":3}}
+                  ]
+                }
+                """.trimIndent(),
+            )
+
+            val reader = ProfileReaderRegistry.readerFor(traceFile)
+            assertEquals("chrome-trace", reader.id)
+
+            val bundle = ModelVisualizer.buildBundle(
+                artifactPath = null,
+                profiles = listOf(
+                    NsysProfileReader.ProfileInput(
+                        label = "TPU v6e Prefill",
+                        sqlitePath = traceFile,
+                        tokensProcessed = 4096,
+                    ),
+                ),
+            )
+            val p = bundle.profiles.single()
+            assertEquals(AcceleratorKind.TPU, p.accelerator)
+            assertEquals("/device:TPU:0 (TPU v6e)", p.hardwareName)
+            assertEquals(3, p.launchCount)
+            assertTrue(p.bySubsystem.any { it.subsystem == Subsystem.ATTENTION })
+            assertTrue(p.bySubsystem.any { it.subsystem == Subsystem.MOE })
+            assertTrue(p.impliedTflops != null && p.impliedTflops > 0.0)
+            assertTrue(p.impliedBandwidthGbs != null && p.impliedBandwidthGbs > 0.0)
+            assertTrue(p.timeline.any { it.extraMetrics["device_plane"] == "/device:TPU:0 (TPU v6e)" })
+
+            val html = KernelVizHtmlRenderer.render(bundle)
+            assertTrue("pallas_flash_attention_layer3" in html)
+            assertTrue("\"accelerator\":\"tpu\"" in html)
+        } finally {
+            tmpDir.toFile().deleteRecursively()
+        }
+    }
+
     private fun runSqlite(dbPath: Path, sql: String) {
         val proc = ProcessBuilder("sqlite3", dbPath.toAbsolutePath().toString()).start()
         proc.outputStream.bufferedWriter().use { it.write(sql) }
