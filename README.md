@@ -275,11 +275,11 @@ an idle GPU with a short context.
 | [Muse Glimmer 30B](https://huggingface.co/meta-models/Muse-Glimmer-30B), text only | bf16, 53 GB | 244 ms |
 | Muse Glimmer 30B, text only | int8 (opt-in), 29 GB | 140 ms |
 | [Ripple-65B Preview](https://www.ricursive.com/ripple) with DFlash2, 15 drafts | NVFP4 MLP, bf16 attention, 65 GB | 388 ms, 7.2 tokens |
-| [Qwen4-35B-A3B](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) with DFlash2, 7 drafts | NVFP4 MoE/heads/PLE, FP8 attn/KV, 32 GB | 28.9 ms, 2.4–3.1 tokens (**85–105 tok/s** ×1, **283–308 tok/s** ×16) |
+| [Qwen4-35B-A3B](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) with DFlash2, 7 drafts | NVFP4 MoE/heads/PLE, FP8 attn/KV, 32 GB | 28.3 ms, 2.4–2.9 tokens (**85–102 tok/s** ×1, **293–316 tok/s** ×16; **5,692–6,090 tok/s** prefill) |
 | [TwIL-8B](https://huggingface.co/webAI-Official/TwIL-8B) | bf16, 17 GB | 82 ms |
 | TwIL-8B | NVFP4 MLP, FP8 attention, 6.5 GB | 36 ms |
 
-**Qwen4-35B-A3B** (40-layer hybrid Gated DeltaNet + sparse-indexed attention, 4-stream gated residuals, per-layer n-gram memory / PLE, 256-expert MoE, DFlash2 speculative decoding) runs end to end in Kotlin + XLA + Tlaloc's CUDA custom calls on a single NVIDIA DGX Spark (GB10), passing **10/10** on the GSM8K/MATH quality gate and **9/9** Needle-in-a-Haystack up to 31.5K tokens. In sampled decode (`temp=0.7, top_k=20`, thinking on) Tlaloc outperforms published TensorFold numbers across ×1–×16 concurrency (**84.9 tok/s** prose ×1, **105.0 tok/s** code ×1, **283–308 tok/s** aggregate at ×16, **65 ms** TTFT); prefill has reached **4,892 tok/s** at 4K (2.56× over baseline) and remains under active optimization to close the remaining gap to TensorFold. → [QWEN4_PERFORMANCE.md](docs/QWEN4_PERFORMANCE.md)
+**Qwen4-35B-A3B** (40-layer hybrid Gated DeltaNet + sparse-indexed attention, 4-stream gated residuals, per-layer n-gram memory / PLE, 256-expert MoE, DFlash2 speculative decoding) runs end to end in Kotlin + XLA + Tlaloc's CUDA custom calls on a single NVIDIA DGX Spark (GB10), passing **10/10** on the GSM8K/MATH quality gate and **9/9** Needle-in-a-Haystack up to 31.5K tokens. In sampled decode (`temp=0.7, top_k=20`, thinking on) Tlaloc outperforms published TensorFold numbers across ×1–×16 concurrency (**84.7 tok/s** prose ×1, **102.1 tok/s** code ×1, **154.7 tok/s** code ×2, **293–316 tok/s** aggregate at ×16, **60 ms** TTFT); prefill reaches **6,002 / 6,090 / 5,890 / 5,692 tok/s** across 4K–32K (**3.14×** over baseline, beating TensorFold at 8K, 16K, and 32K). → [QWEN4_PERFORMANCE.md](docs/QWEN4_PERFORMANCE.md)
 
 Muse Glimmer runs contexts up to 32,768 tokens and several sequences at once. A
 31,744-token prompt prefills in 62 s. Int8 weights keep its fixture answers and

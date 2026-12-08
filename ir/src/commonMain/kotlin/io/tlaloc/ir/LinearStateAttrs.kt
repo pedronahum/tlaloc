@@ -373,14 +373,14 @@ object GatedDeltaRuleAttrs {
             "$layer: GATED_DELTA_RULE state must be [S, $hv, $dk, $dv], got ${st.dims}"
         }
         val dt = q.dtype
-        require(listOf(v, g, beta).all { it.dtype == dt }) {
-            "$layer: GATED_DELTA_RULE float operands share one dtype, got ${ts.take(5).map { it.dtype }}"
+        val qkvBf16UnderF32 = dt == io.tlaloc.core.BF16 && v.dtype == io.tlaloc.core.BF16 &&
+            g.dtype == io.tlaloc.core.F32 && beta.dtype == io.tlaloc.core.F32
+        require(qkvBf16UnderF32 || listOf(v, g, beta).all { it.dtype == dt }) {
+            "$layer: GATED_DELTA_RULE float operands share one dtype (or bf16 q/k/v with f32 g/beta), got ${ts.take(5).map { it.dtype }}"
         }
-        // The state pool may be bf16 under f32 operands: each row's state is
-        // widened when read, carried in f32 over the row's tokens and rounded
-        // to nearest even when written.
-        require(st.dtype == dt || (dt == io.tlaloc.core.F32 && st.dtype == io.tlaloc.core.BF16)) {
-            "$layer: GATED_DELTA_RULE state is ${st.dtype}; it takes the operands' $dt, or bf16 under f32"
+        // The state pool may be bf16 under f32 operands (or f32/bf16 under bf16 q/k/v).
+        require(st.dtype == dt || ((dt == io.tlaloc.core.F32 || dt == io.tlaloc.core.BF16) && (st.dtype == io.tlaloc.core.F32 || st.dtype == io.tlaloc.core.BF16))) {
+            "$layer: GATED_DELTA_RULE state is ${st.dtype}; it takes the operands' $dt, or f32/bf16"
         }
         val ints = listOf("tokenSlots" to ts[6], "positions" to ts[7]) +
             (if (ts.size == 9) listOf("writeSlots" to ts[8]) else emptyList())
@@ -389,9 +389,13 @@ object GatedDeltaRuleAttrs {
                 "$layer: GATED_DELTA_RULE $name must be integer [$b, $t], got $ty"
             }
         }
+        val outT = op.types.firstOrNull()
+        val outValid = outT != null && outT.dims == v.dims &&
+            (outT.dtype == v.dtype || ((v.dtype == io.tlaloc.core.F32 || v.dtype == io.tlaloc.core.BF16) &&
+                (outT.dtype == io.tlaloc.core.F32 || outT.dtype == io.tlaloc.core.BF16)))
         if (commit == null) {
-            require(op.types.size == 2 && op.types[0] == v && op.types[1] == st) {
-                "$layer: GATED_DELTA_RULE returns (out $v, state $st), got ${op.types}"
+            require(op.types.size == 2 && outValid && op.types[1] == st) {
+                "$layer: GATED_DELTA_RULE returns (out ${v.dims}, state $st), got ${op.types}"
             }
             return Parsed(b, t, hk, hv, dk, dv, st.dims[0], ts.size == 9)
         }
@@ -407,8 +411,8 @@ object GatedDeltaRuleAttrs {
         require(commit != Commit.RECORDS || rec.dims[1] >= t) {
             "$layer: GATED_DELTA_RULE commit '${Commit.RECORDS.attr}' keeps one record per token: R must be at least $t, got ${rec.dims[1]}"
         }
-        require(op.types.size == 3 && op.types[0] == v && op.types[1] == st && op.types[2] == rec) {
-            "$layer: a committed GATED_DELTA_RULE returns (out $v, state $st, records $rec), got ${op.types}"
+        require(op.types.size == 3 && outValid && op.types[1] == st && op.types[2] == rec) {
+            "$layer: a committed GATED_DELTA_RULE returns (out ${v.dims}, state $st, records $rec), got ${op.types}"
         }
         return Parsed(b, t, hk, hv, dk, dv, st.dims[0], false, commit, rec.dims[1])
     }

@@ -387,6 +387,8 @@ object OpCatalogue {
         none(INDEXER_TOPK, "PjrtFusedSparseAttentionTest and the qwen4_exp tests; inference only"),
         none(GATED_RESIDUAL_PREP, "PjrtGatedResidualTest; inference only"),
         none(GATED_RESIDUAL_MIX, "PjrtGatedResidualTest; inference only"),
+        none(GDN_PREP, "PjrtGdnFusedTest; inference only"),
+        none(GDN_OUT_NORM_FP8, "PjrtGdnFusedTest; inference only"),
         none(SAMPLE_TOKENS, "the sampler tests in :runtime-pjrt; inference only"),
         none(MOSAIC_KERNEL, "MosaicCustomCallEmitTest, TpuCustomCallParseCheckTest; a TPU custom call"),
         // Embedding, cross entropy, casts.

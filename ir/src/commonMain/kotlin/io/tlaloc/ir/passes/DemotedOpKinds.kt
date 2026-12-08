@@ -99,6 +99,8 @@ internal val INFERENCE_ONLY_OP_KINDS: Set<OpKind> = setOf(
     OpKind.INDEXER_TOPK,
     OpKind.GATED_RESIDUAL_PREP,
     OpKind.GATED_RESIDUAL_MIX,
+    OpKind.GDN_PREP,
+    OpKind.GDN_OUT_NORM_FP8,
     // A draw of tokens.
     OpKind.SAMPLE_TOKENS,
     // An opaque TPU kernel: the Mosaic body is device code with no checked
@@ -186,6 +188,10 @@ internal fun inferenceOnlyKindRefusal(kind: OpKind, layer: String): String? = wh
         "$layer: ${kind.name} is an inference-only fused gated-residual stream kernel with FP8 " +
             "quantization and has no adjoint or tangent. Spell gated residual streams via " +
             "differentiable RMSNorm/MUL/SIGMOID ops for training"
+    OpKind.GDN_PREP, OpKind.GDN_OUT_NORM_FP8 ->
+        "$layer: ${kind.name} is an inference-only fused GDN prefill kernel with FP8 " +
+            "quantization/dequantization and has no adjoint or tangent. Spell GDN via " +
+            "differentiable conv/norm/matmul ops for training"
     OpKind.SAMPLE_TOKENS ->
         "$layer: SAMPLE_TOKENS is inference-only and has no adjoint and no tangent: a token drawn " +
             "from the logits is piecewise constant in them. It has an interpreter arm and a CUDA kernel"

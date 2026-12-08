@@ -256,8 +256,62 @@ constexpr size_t kPrepSmemBytes = 64 * 136 * 2 + 64 * 68 * 4 + 64 * 72 * 2 + 4 *
 //         + sm_vn [64][72] bf16 (9216 B) + 3*64 floats (768 B) = 46848 B (~45.8 KB, 2 blocks/SM).
 constexpr size_t kRecSmemBytes = 128 * 72 * 2 + 128 * 72 * 2 + 64 * 72 * 2 + 3 * 64 * 4;
 
+template <typename QkvT>
+__device__ __forceinline__ float4 LoadQkv4(const QkvT* p);
+template <>
+__device__ __forceinline__ float4 LoadQkv4<float>(const float* p) { return *reinterpret_cast<const float4*>(p); }
+template <>
+__device__ __forceinline__ float4 LoadQkv4<__nv_bfloat16>(const __nv_bfloat16* p)
+{
+  const uint2 u = *reinterpret_cast<const uint2*>(p);
+  const float2 a = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&u.x));
+  const float2 b = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&u.y));
+  return make_float4(a.x, a.y, b.x, b.y);
+}
+
+template <typename QkvT>
+__device__ __forceinline__ uint2 LoadQkv4AsBf16(const QkvT* p);
+template <>
+__device__ __forceinline__ uint2 LoadQkv4AsBf16<float>(const float* p)
+{
+  const float4 v = *reinterpret_cast<const float4*>(p);
+  return make_uint2(Float2ToBf16x2(v.x, v.y), Float2ToBf16x2(v.z, v.w));
+}
+template <>
+__device__ __forceinline__ uint2 LoadQkv4AsBf16<__nv_bfloat16>(const __nv_bfloat16* p)
+{
+  return *reinterpret_cast<const uint2*>(p);
+}
+
+template <typename OutT>
+__device__ __forceinline__ void StoreOut2(OutT* p, float a, float b);
+template <>
+__device__ __forceinline__ void StoreOut2<float>(float* p, float a, float b)
+{
+  *reinterpret_cast<float2*>(p) = make_float2(a, b);
+}
+template <>
+__device__ __forceinline__ void StoreOut2<__nv_bfloat16>(__nv_bfloat16* p, float a, float b)
+{
+  *reinterpret_cast<uint32_t*>(p) = Float2ToBf16x2(a, b);
+}
+
+template <typename OutT>
+__device__ __forceinline__ void StoreOut4Zero(OutT* p);
+template <>
+__device__ __forceinline__ void StoreOut4Zero<float>(float* p)
+{
+  *reinterpret_cast<float4*>(p) = make_float4(0.f, 0.f, 0.f, 0.f);
+}
+template <>
+__device__ __forceinline__ void StoreOut4Zero<__nv_bfloat16>(__nv_bfloat16* p)
+{
+  *reinterpret_cast<uint2*>(p) = make_uint2(0u, 0u);
+}
+
+template <typename QkvT>
 __global__ void __launch_bounds__(kChunkThreads, 2) GdnChunkPrepKernel(
-    const float* __restrict__ q, const float* __restrict__ k, const float* __restrict__ v,
+    const QkvT* __restrict__ q, const QkvT* __restrict__ k, const QkvT* __restrict__ v,
     const float* __restrict__ g, const float* __restrict__ beta, const int* __restrict__ slots,
     __nv_bfloat16* __restrict__ uOut, __nv_bfloat16* __restrict__ wOut, __nv_bfloat16* __restrict__ intraOut,
     float* __restrict__ expCumOut, float* __restrict__ toEndOut, float* __restrict__ chunkDecayOut, Shape sh)
@@ -313,8 +367,7 @@ __global__ void __launch_bounds__(kChunkThreads, 2) GdnChunkPrepKernel(
     uint2 packed = make_uint2(0u, 0u);
     if (sm_liveF[i] != 0.f) {
       const size_t off = ((static_cast<size_t>(b) * sh.T + t) * sh.Hk + kh) * 128 + d4;
-      const float4 kv = *reinterpret_cast<const float4*>(k + off);
-      packed = make_uint2(Float2ToBf16x2(kv.x, kv.y), Float2ToBf16x2(kv.z, kv.w));
+      packed = LoadQkv4AsBf16(k + off);
     }
     *reinterpret_cast<uint2*>(sm_k + i * 136 + d4) = packed;
   }
@@ -468,7 +521,7 @@ __global__ void __launch_bounds__(kChunkThreads, 2) GdnChunkPrepKernel(
       if (sm_liveF[i] != 0.f) {
         const float sc = sm_beta[i];
         const size_t off = ((static_cast<size_t>(b) * sh.T + t) * sh.Hv + h) * sh.Dv + c0 + j4;
-        const float4 vv = *reinterpret_cast<const float4*>(v + off);
+        const float4 vv = LoadQkv4(v + off);
         packed = make_uint2(Float2ToBf16x2(vv.x * sc, vv.y * sc), Float2ToBf16x2(vv.z * sc, vv.w * sc));
       }
       *reinterpret_cast<uint2*>(sm_v + i * 72 + j4) = packed;
@@ -511,8 +564,7 @@ __global__ void __launch_bounds__(kChunkThreads, 2) GdnChunkPrepKernel(
         uint2 packed = make_uint2(0u, 0u);
         if (t < sh.T) {
           const size_t off = ((static_cast<size_t>(b) * sh.T + t) * sh.Hk + kh) * 128 + c0 + j4;
-          const float4 qv = *reinterpret_cast<const float4*>(q + off);
-          packed = make_uint2(Float2ToBf16x2(qv.x, qv.y), Float2ToBf16x2(qv.z, qv.w));
+          packed = LoadQkv4AsBf16(q + off);
         }
         *reinterpret_cast<uint2*>(sm_v + i * 72 + j4) = packed;
       }
@@ -551,13 +603,13 @@ __global__ void __launch_bounds__(kChunkThreads, 2) GdnChunkPrepKernel(
   }
 }
 
-template <typename State>
+template <typename State, typename QkvT, typename OutT>
 __global__ void __launch_bounds__(kChunkThreads, 2) GdnChunkRecurrenceKernel(
-    const float* __restrict__ q, const float* __restrict__ k,
+    const QkvT* __restrict__ q, const QkvT* __restrict__ k,
     const __nv_bfloat16* __restrict__ uAll, const __nv_bfloat16* __restrict__ wAll, const __nv_bfloat16* __restrict__ intraAll,
     const float* __restrict__ expCumAll, const float* __restrict__ toEndAll, const float* __restrict__ chunkDecayAll,
     State* pool, const int* __restrict__ slots, const int* __restrict__ positions,
-    float* __restrict__ out, Shape sh, Commit cm)
+    OutT* __restrict__ out, Shape sh, Commit cm)
 {
   extern __shared__ __align__(16) uint8_t raw[];
   __nv_bfloat16* sm_s = reinterpret_cast<__nv_bfloat16*>(raw);             // [128][72] bf16
@@ -584,7 +636,7 @@ __global__ void __launch_bounds__(kChunkThreads, 2) GdnChunkRecurrenceKernel(
     for (int e = tid; e < sh.T * 16; e += kChunkThreads) {
       const int t = e >> 4, j4 = (e & 15) << 2;
       const size_t off = ((static_cast<size_t>(b) * sh.T + t) * sh.Hv + h) * sh.Dv + c0 + j4;
-      *reinterpret_cast<float4*>(out + off) = make_float4(0.f, 0.f, 0.f, 0.f);
+      StoreOut4Zero(out + off);
     }
     return;
   }
@@ -702,7 +754,7 @@ __global__ void __launch_bounds__(kChunkThreads, 2) GdnChunkRecurrenceKernel(
       if (t < sh.T) {
         const float ec = sm_exp[i];
         const size_t off = ((static_cast<size_t>(b) * sh.T + t) * sh.Hk + kh) * 128 + d4;
-        const float4 qv = *reinterpret_cast<const float4*>(q + off);
+        const float4 qv = LoadQkv4(q + off);
         packed = make_uint2(Float2ToBf16x2(qv.x * ec, qv.y * ec), Float2ToBf16x2(qv.z * ec, qv.w * ec));
       }
       *reinterpret_cast<uint2*>(sm_wq + i * 136 + d4) = packed;
@@ -753,11 +805,11 @@ __global__ void __launch_bounds__(kChunkThreads, 2) GdnChunkRecurrenceKernel(
       const int j0 = (wn0 + tn) * 8 + 2 * c;
       if (t0 < sh.T) {
         const size_t o0 = ((static_cast<size_t>(b) * sh.T + t0) * sh.Hv + h) * sh.Dv + c0 + j0;
-        *reinterpret_cast<float2*>(out + o0) = make_float2(outAcc[tn][0] * l0, outAcc[tn][1] * l0);
+        StoreOut2(out + o0, outAcc[tn][0] * l0, outAcc[tn][1] * l0);
       }
       if (t1 < sh.T) {
         const size_t o1 = ((static_cast<size_t>(b) * sh.T + t1) * sh.Hv + h) * sh.Dv + c0 + j0;
-        *reinterpret_cast<float2*>(out + o1) = make_float2(outAcc[tn][2] * l1, outAcc[tn][3] * l1);
+        StoreOut2(out + o1, outAcc[tn][2] * l1, outAcc[tn][3] * l1);
       }
     }
     __syncthreads();
@@ -770,7 +822,7 @@ __global__ void __launch_bounds__(kChunkThreads, 2) GdnChunkRecurrenceKernel(
       if (sm_liveF[i] != 0.f) {
         const float te = sm_toEnd[i];
         const size_t off = ((static_cast<size_t>(b) * sh.T + t) * sh.Hk + kh) * 128 + d4;
-        kv = *reinterpret_cast<const float4*>(k + off);
+        kv = LoadQkv4(k + off);
         kv = make_float4(kv.x * te, kv.y * te, kv.z * te, kv.w * te);
       }
       sm_wq[(d4 + 0) * 72 + i] = __float2bfloat16_rn(kv.x);
@@ -830,18 +882,314 @@ __global__ void __launch_bounds__(kChunkThreads, 2) GdnChunkRecurrenceKernel(
   }
 }
 
+// Rec32 smem (kDvBlock32 = 32, 128 blocks across 48 SMs -> 3 blocks/SM = 1 wave!):
+// sm_s [128][36] bf16 (9216 B) + sm_wq 17408 B + sm_vn [64][36] bf16 (4608 B) + 3*64 floats (768 B) = 32000 B.
+constexpr int kDvBlock32 = 32;
+constexpr size_t kRec32SmemBytes = 128 * 36 * 2 + 128 * 68 * 2 + 64 * 36 * 2 + 3 * 64 * 4;
+
+template <typename State, typename QkvT, typename OutT>
+__global__ void __launch_bounds__(kChunkThreads, 3) GdnChunkRecurrence32Kernel(
+    const QkvT* __restrict__ q, const QkvT* __restrict__ k,
+    const __nv_bfloat16* __restrict__ uAll, const __nv_bfloat16* __restrict__ wAll, const __nv_bfloat16* __restrict__ intraAll,
+    const float* __restrict__ expCumAll, const float* __restrict__ toEndAll, const float* __restrict__ chunkDecayAll,
+    State* pool, const int* __restrict__ slots, const int* __restrict__ positions,
+    OutT* __restrict__ out, Shape sh, Commit cm)
+{
+  extern __shared__ __align__(16) uint8_t raw[];
+  __nv_bfloat16* sm_s = reinterpret_cast<__nv_bfloat16*>(raw);             // [128][36] bf16
+  __nv_bfloat16* sm_wq = sm_s + 128 * 36;                                  // [64][136] or [64][72] or [128][68] bf16
+  __nv_bfloat16* sm_vn = sm_wq + 128 * 68;                                 // [64][36] bf16
+  float* sm_exp = reinterpret_cast<float*>(sm_vn + 64 * 36);               // [64]
+  float* sm_toEnd = sm_exp + 64;                                           // [64]
+  float* sm_liveF = sm_toEnd + 64;                                         // [64]
+
+  const int c0 = blockIdx.x * kDvBlock32, h = blockIdx.y, b = blockIdx.z;
+  const int kh = h / (sh.Hv / sh.Hk);
+  const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  const int r = lane >> 2, c = lane & 3;
+  const int wm = warp >> 1, m0 = wm * 16, wn0 = (warp & 1) * 2;
+
+  int first = sh.T;
+  for (int t = 0; t < sh.T; ++t) {
+    if (slots[b * sh.T + t] >= 0) {
+      first = t;
+      break;
+    }
+  }
+  if (first == sh.T) {
+    for (int e = tid; e < sh.T * 8; e += kChunkThreads) {
+      const int t = e >> 3, j4 = (e & 7) << 2;
+      const size_t off = ((static_cast<size_t>(b) * sh.T + t) * sh.Hv + h) * sh.Dv + c0 + j4;
+      StoreOut4Zero(out + off);
+    }
+    return;
+  }
+
+  const bool committed = cm.mode != kPlain;
+  const int slot = committed ? cm.rows[b * 3] : slots[b * sh.T + first];
+  const bool reset = positions[b * sh.T + first] == 0;
+  const size_t headState = static_cast<size_t>(sh.Dk) * sh.Dv;
+  const State* srcPool = pool + (static_cast<size_t>(slot) * sh.Hv + h) * headState;
+
+  const int sRow0 = warp * 16 + r, sRow1 = sRow0 + 8;
+  float sReg[4][4];
+#pragma unroll
+  for (int tn = 0; tn < 4; ++tn) {
+    const int j0 = tn * 8 + 2 * c;
+    if (reset) {
+      sReg[tn][0] = sReg[tn][1] = sReg[tn][2] = sReg[tn][3] = 0.f;
+    } else {
+      const State* p0 = srcPool + static_cast<size_t>(sRow0) * sh.Dv + c0 + j0;
+      const State* p1 = srcPool + static_cast<size_t>(sRow1) * sh.Dv + c0 + j0;
+      if constexpr (sizeof(State) == 4) {
+        const float2 a = *reinterpret_cast<const float2*>(p0);
+        const float2 d = *reinterpret_cast<const float2*>(p1);
+        sReg[tn][0] = a.x; sReg[tn][1] = a.y; sReg[tn][2] = d.x; sReg[tn][3] = d.y;
+      } else {
+        const float2 a = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(p0));
+        const float2 d = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(p1));
+        sReg[tn][0] = a.x; sReg[tn][1] = a.y; sReg[tn][2] = d.x; sReg[tn][3] = d.y;
+      }
+    }
+  }
+
+  if (committed && !reset) {
+    const int count = cm.rows[b * 3 + 2];
+    const int W = sh.Dk + sh.Dv + 4;
+    for (int recIdx = 0; recIdx < count; ++recIdx) {
+      const float* rec = cm.records + ((static_cast<size_t>(slot) * cm.R + recIdx) * sh.Hv + h) * W;
+      const float decay = expf(rec[sh.Dk + sh.Dv]);
+      const float k0 = rec[sRow0], k1 = rec[sRow1];
+#pragma unroll
+      for (int tn = 0; tn < 4; ++tn) {
+        const int j0 = tn * 8 + 2 * c;
+        const float kv0 = rec[sh.Dk + c0 + j0], kv1 = rec[sh.Dk + c0 + j0 + 1];
+        sReg[tn][0] = fmaf(k0, kv0, sReg[tn][0] * decay);
+        sReg[tn][1] = fmaf(k0, kv1, sReg[tn][1] * decay);
+        sReg[tn][2] = fmaf(k1, kv0, sReg[tn][2] * decay);
+        sReg[tn][3] = fmaf(k1, kv1, sReg[tn][3] * decay);
+      }
+    }
+  }
+
+#pragma unroll
+  for (int tn = 0; tn < 4; ++tn) {
+    const int j0 = tn * 8 + 2 * c;
+    *reinterpret_cast<uint32_t*>(sm_s + sRow0 * 36 + j0) = Float2ToBf16x2(sReg[tn][0], sReg[tn][1]);
+    *reinterpret_cast<uint32_t*>(sm_s + sRow1 * 36 + j0) = Float2ToBf16x2(sReg[tn][2], sReg[tn][3]);
+  }
+  __syncthreads();
+
+  const int N = (sh.T + kChunk - 1) / kChunk;
+  const size_t baseHead = (static_cast<size_t>(b) * sh.Hv + h) * N;
+  const uint32_t* wq32 = reinterpret_cast<const uint32_t*>(sm_wq);
+
+  for (int n = 0; n < N; ++n) {
+    const size_t chunkBase = baseHead + n;
+    if (tid < kChunk) {
+      const int t = n * kChunk + tid;
+      sm_liveF[tid] = (t < sh.T && slots[b * sh.T + t] >= 0) ? 1.f : 0.f;
+      sm_exp[tid] = expCumAll[chunkBase * kChunk + tid];
+      sm_toEnd[tid] = toEndAll[chunkBase * kChunk + tid];
+    }
+
+    // A. Load w[n] [64, 128] bf16 -> sm_wq[64][136], compute vNew = u[n] - w[n] @ S -> sm_vn[64][36] bf16.
+    const __nv_bfloat16* wSrc = wAll + chunkBase * 64 * 128;
+    for (int e = tid; e < 64 * 16; e += kChunkThreads) {
+      const int i = e >> 4, d8 = (e & 15) << 3;
+      *reinterpret_cast<uint4*>(sm_wq + i * 136 + d8) = *reinterpret_cast<const uint4*>(wSrc + i * 128 + d8);
+    }
+    __syncthreads();
+    {
+      float ws[2][4] = {};
+      for (int k0 = 0; k0 < 128; k0 += 16) {
+        const int k2 = k0 >> 1;
+        const uint32_t a0 = wq32[(m0 + r) * 68 + k2 + c];
+        const uint32_t a1 = wq32[(m0 + r + 8) * 68 + k2 + c];
+        const uint32_t a2 = wq32[(m0 + r) * 68 + k2 + c + 4];
+        const uint32_t a3 = wq32[(m0 + r + 8) * 68 + k2 + c + 4];
+#pragma unroll
+        for (int tn = 0; tn < 2; ++tn) {
+          const int col = (wn0 + tn) * 8 + r;
+          const uint32_t b0 = PackBf16x2(sm_s[(k0 + 2 * c) * 36 + col], sm_s[(k0 + 2 * c + 1) * 36 + col]);
+          const uint32_t b1 = PackBf16x2(sm_s[(k0 + 2 * c + 8) * 36 + col], sm_s[(k0 + 2 * c + 9) * 36 + col]);
+          MmaBf16(ws[tn], a0, a1, a2, a3, b0, b1);
+        }
+      }
+      const __nv_bfloat16* uSrc = uAll + chunkBase * 64 * sh.Dv + c0;
+#pragma unroll
+      for (int tn = 0; tn < 2; ++tn) {
+        const int j0 = (wn0 + tn) * 8 + 2 * c;
+        const float2 u0 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(uSrc + (m0 + r) * sh.Dv + j0));
+        const float2 u1 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(uSrc + (m0 + r + 8) * sh.Dv + j0));
+        *reinterpret_cast<uint32_t*>(sm_vn + (m0 + r) * 36 + j0) = Float2ToBf16x2(u0.x - ws[tn][0], u0.y - ws[tn][1]);
+        *reinterpret_cast<uint32_t*>(sm_vn + (m0 + r + 8) * 36 + j0) = Float2ToBf16x2(u1.x - ws[tn][2], u1.y - ws[tn][3]);
+      }
+    }
+    __syncthreads();
+
+    // B. Load qd[n] = q[n] * expCum[n] -> sm_wq[64][136] bf16, compute outAcc = qd[n] @ S.
+    for (int e = tid; e < 64 * 32; e += kChunkThreads) {
+      const int i = e >> 5, d4 = (e & 31) << 2;
+      const int t = n * kChunk + i;
+      uint2 packed = make_uint2(0u, 0u);
+      if (t < sh.T) {
+        const float ec = sm_exp[i];
+        const size_t off = ((static_cast<size_t>(b) * sh.T + t) * sh.Hk + kh) * 128 + d4;
+        const float4 qv = LoadQkv4(q + off);
+        packed = make_uint2(Float2ToBf16x2(qv.x * ec, qv.y * ec), Float2ToBf16x2(qv.z * ec, qv.w * ec));
+      }
+      *reinterpret_cast<uint2*>(sm_wq + i * 136 + d4) = packed;
+    }
+    __syncthreads();
+    float outAcc[2][4] = {};
+    for (int k0 = 0; k0 < 128; k0 += 16) {
+      const int k2 = k0 >> 1;
+      const uint32_t a0 = wq32[(m0 + r) * 68 + k2 + c];
+      const uint32_t a1 = wq32[(m0 + r + 8) * 68 + k2 + c];
+      const uint32_t a2 = wq32[(m0 + r) * 68 + k2 + c + 4];
+      const uint32_t a3 = wq32[(m0 + r + 8) * 68 + k2 + c + 4];
+#pragma unroll
+      for (int tn = 0; tn < 2; ++tn) {
+        const int col = (wn0 + tn) * 8 + r;
+        const uint32_t b0 = PackBf16x2(sm_s[(k0 + 2 * c) * 36 + col], sm_s[(k0 + 2 * c + 1) * 36 + col]);
+        const uint32_t b1 = PackBf16x2(sm_s[(k0 + 2 * c + 8) * 36 + col], sm_s[(k0 + 2 * c + 9) * 36 + col]);
+        MmaBf16(outAcc[tn], a0, a1, a2, a3, b0, b1);
+      }
+    }
+    __syncthreads();
+
+    // C. Load intra[n] [64, 64] bf16 -> sm_wq (stride 72), accumulate outAcc += intra[n] @ vNew, write out.
+    const __nv_bfloat16* inSrc = intraAll + chunkBase * 64 * 64;
+    for (int e = tid; e < 64 * 8; e += kChunkThreads) {
+      const int i = e >> 3, j8 = (e & 7) << 3;
+      *reinterpret_cast<uint4*>(sm_wq + i * 72 + j8) = *reinterpret_cast<const uint4*>(inSrc + i * 64 + j8);
+    }
+    __syncthreads();
+    for (int k0 = 0; k0 <= m0 + 15; k0 += 16) {
+      const int k2 = k0 >> 1;
+      const uint32_t a0 = wq32[(m0 + r) * 36 + k2 + c];
+      const uint32_t a1 = wq32[(m0 + r + 8) * 36 + k2 + c];
+      const uint32_t a2 = wq32[(m0 + r) * 36 + k2 + c + 4];
+      const uint32_t a3 = wq32[(m0 + r + 8) * 36 + k2 + c + 4];
+#pragma unroll
+      for (int tn = 0; tn < 2; ++tn) {
+        const int col = (wn0 + tn) * 8 + r;
+        const uint32_t b0 = PackBf16x2(sm_vn[(k0 + 2 * c) * 36 + col], sm_vn[(k0 + 2 * c + 1) * 36 + col]);
+        const uint32_t b1 = PackBf16x2(sm_vn[(k0 + 2 * c + 8) * 36 + col], sm_vn[(k0 + 2 * c + 9) * 36 + col]);
+        MmaBf16(outAcc[tn], a0, a1, a2, a3, b0, b1);
+      }
+    }
+    const int t0 = n * kChunk + m0 + r, t1 = t0 + 8;
+    const float l0 = sm_liveF[m0 + r], l1 = sm_liveF[m0 + r + 8];
+#pragma unroll
+    for (int tn = 0; tn < 2; ++tn) {
+      const int j0 = (wn0 + tn) * 8 + 2 * c;
+      if (t0 < sh.T) {
+        const size_t o0 = ((static_cast<size_t>(b) * sh.T + t0) * sh.Hv + h) * sh.Dv + c0 + j0;
+        StoreOut2(out + o0, outAcc[tn][0] * l0, outAcc[tn][1] * l0);
+      }
+      if (t1 < sh.T) {
+        const size_t o1 = ((static_cast<size_t>(b) * sh.T + t1) * sh.Hv + h) * sh.Dv + c0 + j0;
+        StoreOut2(out + o1, outAcc[tn][2] * l1, outAcc[tn][3] * l1);
+      }
+    }
+    __syncthreads();
+
+    // D. Load kd[n]^T = (k[n] * toEnd[n])^T -> sm_wq as [128][68] bf16, update F32 sReg.
+    for (int e = tid; e < 64 * 32; e += kChunkThreads) {
+      const int i = e >> 5, d4 = (e & 31) << 2;
+      const int t = n * kChunk + i;
+      float4 kv = make_float4(0.f, 0.f, 0.f, 0.f);
+      if (sm_liveF[i] != 0.f) {
+        const float te = sm_toEnd[i];
+        const size_t off = ((static_cast<size_t>(b) * sh.T + t) * sh.Hk + kh) * 128 + d4;
+        kv = LoadQkv4(k + off);
+        kv = make_float4(kv.x * te, kv.y * te, kv.z * te, kv.w * te);
+      }
+      sm_wq[(d4 + 0) * 68 + i] = __float2bfloat16_rn(kv.x);
+      sm_wq[(d4 + 1) * 68 + i] = __float2bfloat16_rn(kv.y);
+      sm_wq[(d4 + 2) * 68 + i] = __float2bfloat16_rn(kv.z);
+      sm_wq[(d4 + 3) * 68 + i] = __float2bfloat16_rn(kv.w);
+    }
+    __syncthreads();
+    const float decay = chunkDecayAll[chunkBase];
+#pragma unroll
+    for (int tn = 0; tn < 4; ++tn) {
+      sReg[tn][0] *= decay;
+      sReg[tn][1] *= decay;
+      sReg[tn][2] *= decay;
+      sReg[tn][3] *= decay;
+    }
+    const int sm0 = warp * 16;
+    for (int k0 = 0; k0 < kChunk; k0 += 16) {
+      const int k2 = k0 >> 1;
+      const uint32_t a0 = wq32[(sm0 + r) * 34 + k2 + c];
+      const uint32_t a1 = wq32[(sm0 + r + 8) * 34 + k2 + c];
+      const uint32_t a2 = wq32[(sm0 + r) * 34 + k2 + c + 4];
+      const uint32_t a3 = wq32[(sm0 + r + 8) * 34 + k2 + c + 4];
+#pragma unroll
+      for (int tn = 0; tn < 4; ++tn) {
+        const int col = tn * 8 + r;
+        const uint32_t b0 = PackBf16x2(sm_vn[(k0 + 2 * c) * 36 + col], sm_vn[(k0 + 2 * c + 1) * 36 + col]);
+        const uint32_t b1 = PackBf16x2(sm_vn[(k0 + 2 * c + 8) * 36 + col], sm_vn[(k0 + 2 * c + 9) * 36 + col]);
+        MmaBf16(sReg[tn], a0, a1, a2, a3, b0, b1);
+      }
+    }
+    if (n + 1 < N) {
+#pragma unroll
+      for (int tn = 0; tn < 4; ++tn) {
+        const int j0 = tn * 8 + 2 * c;
+        *reinterpret_cast<uint32_t*>(sm_s + sRow0 * 36 + j0) = Float2ToBf16x2(sReg[tn][0], sReg[tn][1]);
+        *reinterpret_cast<uint32_t*>(sm_s + sRow1 * 36 + j0) = Float2ToBf16x2(sReg[tn][2], sReg[tn][3]);
+      }
+      __syncthreads();
+    }
+  }
+
+  State* dstPool = pool + (static_cast<size_t>(slot) * sh.Hv + h) * headState;
+#pragma unroll
+  for (int tn = 0; tn < 4; ++tn) {
+    const int j0 = tn * 8 + 2 * c;
+    State* p0 = dstPool + static_cast<size_t>(sRow0) * sh.Dv + c0 + j0;
+    State* p1 = dstPool + static_cast<size_t>(sRow1) * sh.Dv + c0 + j0;
+    if constexpr (sizeof(State) == 4) {
+      *reinterpret_cast<float2*>(p0) = make_float2(sReg[tn][0], sReg[tn][1]);
+      *reinterpret_cast<float2*>(p1) = make_float2(sReg[tn][2], sReg[tn][3]);
+    } else {
+      *reinterpret_cast<uint32_t*>(p0) = Float2ToBf16x2(sReg[tn][0], sReg[tn][1]);
+      *reinterpret_cast<uint32_t*>(p1) = Float2ToBf16x2(sReg[tn][2], sReg[tn][3]);
+    }
+  }
+}
+
 inline cudaError_t PrepareChunked()
 {
-  cudaError_t e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkPrepKernel);
-  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrenceKernel<float>);
-  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrenceKernel<__nv_bfloat16>);
+  cudaError_t e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkPrepKernel<float>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkPrepKernel<__nv_bfloat16>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrenceKernel<float, float, float>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrenceKernel<__nv_bfloat16, float, float>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrenceKernel<float, __nv_bfloat16, float>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrenceKernel<__nv_bfloat16, __nv_bfloat16, float>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrenceKernel<float, __nv_bfloat16, __nv_bfloat16>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrenceKernel<__nv_bfloat16, __nv_bfloat16, __nv_bfloat16>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrenceKernel<float, float, __nv_bfloat16>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrenceKernel<__nv_bfloat16, float, __nv_bfloat16>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrence32Kernel<float, float, float>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrence32Kernel<__nv_bfloat16, float, float>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrence32Kernel<float, __nv_bfloat16, float>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrence32Kernel<__nv_bfloat16, __nv_bfloat16, float>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrence32Kernel<float, __nv_bfloat16, __nv_bfloat16>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrence32Kernel<__nv_bfloat16, __nv_bfloat16, __nv_bfloat16>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrence32Kernel<float, float, __nv_bfloat16>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(GdnChunkRecurrence32Kernel<__nv_bfloat16, float, __nv_bfloat16>);
   return e;
 }
 
-template <typename State>
+template <typename State, typename QkvT, typename OutT>
 inline cudaError_t LaunchChunked(
-    const float* q, const float* k, const float* v, const float* g, const float* beta, State* pool, const int* slots,
-    const int* positions, float* out, void* scratch, const Shape& sh, cudaStream_t stream, Commit cm = {})
+    const QkvT* q, const QkvT* k, const QkvT* v, const float* g, const float* beta, State* pool, const int* slots,
+    const int* positions, OutT* out, void* scratch, const Shape& sh, cudaStream_t stream, Commit cm = {})
 {
   if (sh.Dk != 128 || sh.Dv % kDvBlock != 0 || sh.Hv % sh.Hk != 0 || cm.mode == kRecords) return cudaErrorInvalidValue;
   const int N = (sh.T + kChunk - 1) / kChunk;
@@ -859,12 +1207,17 @@ inline cudaError_t LaunchChunked(
   s += Align16(M * kChunk * sizeof(float));
   float* chunkDecayAll = reinterpret_cast<float*>(s);
 
-  GdnChunkPrepKernel<<<dim3(N, sh.Hv, sh.B), kChunkThreads, kPrepSmemBytes, stream>>>(
+  GdnChunkPrepKernel<QkvT><<<dim3(N, sh.Hv, sh.B), kChunkThreads, kPrepSmemBytes, stream>>>(
       q, k, v, g, beta, slots, uAll, wAll, intraAll, expCumAll, toEndAll, chunkDecayAll, sh);
   cudaError_t e = cudaGetLastError();
   if (e != cudaSuccess) return e;
-  GdnChunkRecurrenceKernel<State><<<dim3(sh.Dv / kDvBlock, sh.Hv, sh.B), kChunkThreads, kRecSmemBytes, stream>>>(
-      q, k, uAll, wAll, intraAll, expCumAll, toEndAll, chunkDecayAll, pool, slots, positions, out, sh, cm);
+  if (sh.B * sh.Hv * (sh.Dv / kDvBlock) <= 64) {
+    GdnChunkRecurrence32Kernel<State, QkvT, OutT><<<dim3(sh.Dv / kDvBlock32, sh.Hv, sh.B), kChunkThreads, kRec32SmemBytes, stream>>>(
+        q, k, uAll, wAll, intraAll, expCumAll, toEndAll, chunkDecayAll, pool, slots, positions, out, sh, cm);
+  } else {
+    GdnChunkRecurrenceKernel<State, QkvT, OutT><<<dim3(sh.Dv / kDvBlock, sh.Hv, sh.B), kChunkThreads, kRecSmemBytes, stream>>>(
+        q, k, uAll, wAll, intraAll, expCumAll, toEndAll, chunkDecayAll, pool, slots, positions, out, sh, cm);
+  }
   return cudaGetLastError();
 }
 

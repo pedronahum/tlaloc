@@ -36,6 +36,7 @@ object GatedResidualPrepAttrs {
         val streams: Int,
         val hidden: Int,
         val fuseInject: Boolean,
+        val scalePrev: Boolean,
         val eps: Double,
     ) {
         val flatDim: Int get() = streams * hidden
@@ -46,9 +47,10 @@ object GatedResidualPrepAttrs {
         require(op.attrs.keys.all { it == EPS }) {
             "$layer: GATED_RESIDUAL_PREP takes only $EPS, got ${op.attrs.keys}"
         }
-        val fuseInject = op.operands.size == 5
+        val fuseInject = op.operands.size == 5 || op.operands.size == 7
+        val scalePrev = op.operands.size == 7
         require(fuseInject || op.operands.size == 3) {
-            "$layer: GATED_RESIDUAL_PREP takes 3 or 5 operands, got ${op.operands.size}"
+            "$layer: GATED_RESIDUAL_PREP takes 3, 5, or 7 operands, got ${op.operands.size}"
         }
         val sT = op.operands[0].type
         val gT = op.operands[1].type
@@ -73,6 +75,16 @@ object GatedResidualPrepAttrs {
             require(pwT.dims == listOf(r, n) && pwT.dtype == F32) {
                 "$layer: GATED_RESIDUAL_PREP prevWts must be f32 [$r, $n], got $pwT"
             }
+            if (scalePrev) {
+                val psaT = op.operands[5].type
+                val psbT = op.operands[6].type
+                require(psaT.dims == listOf(r) && psaT.dtype == F32) {
+                    "$layer: GATED_RESIDUAL_PREP prevScaleA must be f32 [$r], got $psaT"
+                }
+                require(psbT.dims == listOf(d) && psbT.dtype == F32) {
+                    "$layer: GATED_RESIDUAL_PREP prevScaleB must be f32 [$d], got $psbT"
+                }
+            }
         }
         val eps = (op.attrs[EPS] as? Number)?.toDouble() ?: 1e-6
         val wantTypes = buildList {
@@ -85,7 +97,7 @@ object GatedResidualPrepAttrs {
         require(op.types == wantTypes) {
             "$layer: GATED_RESIDUAL_PREP results must be $wantTypes, got ${op.types}"
         }
-        return Parsed(r, n, d, fuseInject, eps)
+        return Parsed(r, n, d, fuseInject, scalePrev, eps)
     }
 
     /** Reference evaluation returning `(streamsOut?, flatFp8, aScale, invRms, nextWts)` as FloatArrays. */
@@ -96,6 +108,8 @@ object GatedResidualPrepAttrs {
         injectW: FloatArray,
         prevOut: FloatArray?,
         prevWts: FloatArray?,
+        prevScaleA: FloatArray? = null,
+        prevScaleB: FloatArray? = null,
     ): List<FloatArray> {
         val r = p.rows; val n = p.streams; val d = p.hidden; val nd = p.flatDim
         val sOut = if (p.fuseInject) FloatArray(r * nd) else null
@@ -106,6 +120,7 @@ object GatedResidualPrepAttrs {
         val snRow = FloatArray(nd)
         for (row in 0 until r) {
             val base = row * nd
+            val pSa = if (p.scalePrev) prevScaleA!![row].toDouble() else 1.0
             for (s in 0 until n) {
                 val pw = if (p.fuseInject) prevWts!![row * n + s].toDouble() else 0.0
                 var sumSq = 0.0
@@ -113,7 +128,9 @@ object GatedResidualPrepAttrs {
                     val idx = base + s * d + j
                     var v = bf16BitsToFloat(floatToBf16Bits(streams[idx])).toDouble()
                     if (p.fuseInject) {
-                        v = bf16BitsToFloat(floatToBf16Bits((v + pw * prevOut!![row * d + j]).toFloat())).toDouble()
+                        var pv = prevOut!![row * d + j].toDouble()
+                        if (p.scalePrev) pv *= pSa * prevScaleB!![j].toDouble()
+                        v = bf16BitsToFloat(floatToBf16Bits((v + pw * pv).toFloat())).toDouble()
                         sOut!![idx] = v.toFloat()
                     }
                     sumSq += v * v
@@ -167,7 +184,7 @@ object GatedResidualPrepAttrs {
  */
 object GatedResidualMixAttrs {
 
-    data class Parsed(val rows: Int, val streams: Int, val hidden: Int) {
+    data class Parsed(val rows: Int, val streams: Int, val hidden: Int, val emitFp8: Boolean = false) {
         val flatDim: Int get() = streams * hidden
     }
 
@@ -199,10 +216,42 @@ object GatedResidualMixAttrs {
         require(sbT.dims == listOf(nd) && sbT.dtype == F32) {
             "$layer: GATED_RESIDUAL_MIX upScaleB must be f32 [$nd], got $sbT"
         }
-        require(op.type == DxirType(F32, listOf(r, d))) {
-            "$layer: GATED_RESIDUAL_MIX result must be f32 [$r, $d], got ${op.type}"
+        val emitFp8 = op.types.size == 3
+        val wantTypes = if (emitFp8) {
+            listOf(DxirType(F32, listOf(r, d)), DxirType(F8E4M3FN, listOf(r, d)), DxirType(F32, listOf(r)))
+        } else {
+            listOf(DxirType(F32, listOf(r, d)))
         }
-        return Parsed(r, n, d)
+        require(op.types == wantTypes) {
+            "$layer: GATED_RESIDUAL_MIX results must be $wantTypes, got ${op.types}"
+        }
+        return Parsed(r, n, d, emitFp8)
+    }
+
+    fun referenceMulti(
+        p: Parsed,
+        streams: FloatArray,
+        invRms: FloatArray,
+        normGain: FloatArray,
+        rawUp: FloatArray,
+        upScaleA: FloatArray,
+        upScaleB: FloatArray,
+    ): List<FloatArray> {
+        val x = reference(p, streams, invRms, normGain, rawUp, upScaleA, upScaleB)
+        if (!p.emitFp8) return listOf(x)
+        val r = p.rows; val d = p.hidden
+        val fp8 = FloatArray(r * d)
+        val aScale = FloatArray(r)
+        for (row in 0 until r) {
+            val base = row * d
+            var maxAbs = 0.0f
+            for (j in 0 until d) maxAbs = max(maxAbs, abs(x[base + j]))
+            val safeMax = max(maxAbs, 1e-12f)
+            aScale[row] = safeMax / 447.5f
+            val invScale = 447.5f / safeMax
+            for (j in 0 until d) fp8[base + j] = saturateToF8e4m3fn(x[base + j] * invScale)
+        }
+        return listOf(x, fp8, aScale)
     }
 
     fun reference(

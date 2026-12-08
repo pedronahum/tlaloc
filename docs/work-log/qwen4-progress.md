@@ -328,7 +328,38 @@ Recipe: `qwen4-dflash2-v15b` — `RadixArk/Qwen4-35B-A3B-NVFP4` + `RadixArk/Qwen
 - `triton/build_backend.sh`: `stablehlo_text_test`, `executable_cache_test`, `bounded_manifest_test` (41 fixtures, 0 failures).
 - GB10 PJRT parity tests: `PjrtGatedResidualTest`, `PjrtFusedGatedDeltaTest` (chunked GDN + F32/BF16+SiLU CausalConv), `PjrtFusedSparseAttentionTest`, `PjrtMoeExpertsTest`, `PjrtFp8MatmulTest`, `PjrtQwen4Exp*`, plus `:ir:jvmTest` and `:stablehlo:jvmTest` — all green.
 
+## 2026-12-08 — Waves 1–3: Prefill past 5,690–6,090 tok/s across 4K–32K (`v15b` → `v17`)
+
+### Summary of landed changes
+
+1. **Wave 1 + 1b (Pure CUDA — `paged_attention.cu`, `indexer.cu`, `moe_fp4.cu`):**
+   - `PrefillKernelSparseF16` (`TQ=16`, dense 4-token sub-chunk compaction, 1 `__syncthreads()`/tile, 1-cycle per-warp skip mask; `REG:254, STACK:0`).
+   - Lock-free warp-private histogram `SelectKernel` via `__match_any_sync` (`256` threads, `kMaxCand=2048` shared-memory candidate compaction, barrier-free `int4` zero-fill; `REG:40, STACK:0`) + pinned-`Q` `ScoreKernelBf16` across `8×32`-chunk tiles (`REG:40, STACK:0`).
+   - `QuantizeRowsWarpKernel` (1 warp/row single-read FP4 quant for `K ≤ 512`, `REG:35, STACK:0`) + shared-expert-first launch + 512-element descending expert-count bitonic sort in `WideListsKernel` (`REG:22, STACK:0`, cutting `ExpertGemmFp4Kernel` by `-21.5 ms/4K`).
+2. **Wave 2 (CUDA + Kotlin IR/Interpreters/StableHLO/Graph — `gdn_fused.cu`, `gated_delta.cu`, `gated_residual.cu`, `OpKind.kt`, `GdnFusedAttrs.kt`, `HfDecoderGraph.kt`):**
+   - New DXIR ops `OpKind.GDN_PREP` (`@tlaloc_gdn_prep`) and `OpKind.GDN_OUT_NORM_FP8` (`@tlaloc_gdn_out_norm_fp8`) with CPU reference evaluators (`DxirInterpreter`, `DxirInterpreterF64`), `StablehloEmitter`, and GPU parity test `PjrtGdnFusedTest`.
+   - BF16 `q/k/v/out` I/O in `@tlaloc_gated_delta_chunked` under F32 `g/beta`.
+   - 7-operand `@tlaloc_hc_prep` fusing unscaled BF16 `OUT_PROJ`/`O_PROJ` scale into residual inject; 3-result `@tlaloc_hc_mix` emitting `(x, xFp8, xScale)` directly from registers (`fp8QuantCache`).
+   - Reused `@tlaloc_gdn_out_norm_fp8` on Attention's `sigmoid(qGate) * attnOut` + BF16 unscaled `Q_PROJ`.
+3. **Wave 3 (Pure CUDA — `moe_fp4.cu`, `gdn_fused.cu`, `gated_delta.cu`, `paged_attention.cu`):**
+   - Swapped `ExpertGemmFp4Kernel` grid to `dim3(yTiles, experts)` so all Y-tiles of the shared & hottest experts launch together at `t=0` (L2 `inCodes` reuse + zero wave tails) + vectorized `float4` `QuantizeRowsKernel<float>`.
+   - Rewrote `GdnPrepQkKernel` as 1 warp/head (`4` warps/block, zero smem/barriers in time loop; `REG:54, STACK:0`) and split `GdnPrepVzKernel` into `GdnPrepVKernel` (`REG:56`) + streaming `uint4` `GdnPrepZKernel` (`REG:30`).
+   - Added `GdnChunkRecurrence32Kernel` (`kDvBlock32=32`, `REG:80, STACK:0`, `32 KB` smem → **3 blocks/SM**, all 128 blocks in 1 single wave on GB10's 48 SMs).
+   - Added `PrefillKernelSparseF16_TQ8` (`4` warps, `36.8 KB` smem, `REG:254, STACK:0` → **2 blocks/SM**, default `TLALOC_ATTN_SPARSE_TQ=8`), cutting 32K prefill by **-241 ms** vs `TQ=16` (`5,433 → 5,692 tok/s`).
+
+### Verified `qwen4-dflash2-v17` results (17 entries, `stateDtype=bf16`, `CACHE_ONLY=1`, 70 GiB `MemAvailable`)
+
+- **Prefill (4K–32K):**
+  - **4K (4,096):** **6,002.1 tok/s** (`682.4 ms`, `+22.7%` vs `v15b`, **3.14×** vs `v10`)
+  - **8K (8,192):** **6,090.0 tok/s** (`1,345.2 ms`, `+25.6%` vs `v15b`, **+5.4% faster than TensorFold `5,776`**)
+  - **16K (16,384):** **5,889.9 tok/s** (`2,781.7 ms`, `+30.9%` vs `v15b`, **+6.1% faster than TensorFold `5,551`**)
+  - **32K (32,700):** **5,691.9 tok/s** (`5,745.0 ms`, `+41.6%` vs `v15b`, **+5.8% faster than TensorFold `5,378`**)
+- **Decode (`temp=0.7, topK=20, effort=high`, 256 tok):**
+  - **Prose:** ×1 **84.7 tok/s** (TTFT **60 ms**, `28.3 ms/step`), ×2 **125.2 agg**, ×4 **170.0 agg**, ×8 **219.6 agg**, ×16 **293.0 agg** (`20.6/str`).
+  - **Code:** ×1 **102.1 tok/s** (up to **113.0 tok/s**, `28.7 ms/step`), ×2 **154.7 agg** (`81.3/str`, beats TensorFold `148.7`), ×4 **174.2 agg**, ×8 **244.5 agg**, ×16 **315.7 agg** (`23.8/str`).
+- **Accuracy & Recall:** **9/9 Needle-in-a-Haystack** (`4K`: 689–690 ms, `16K`: 2,835–2,846 ms, `31.5K`: 5,496–5,557 ms) and **10/10 GSM8K/MATH Quality Gate** (AL `5.15–7.55`, `152.3–236.6 tok/s`).
+
 ## Next
-- Optional prefill push past 5,300+ tok/s (matching/beating TensorFold's FP8 prefill too): fuse `qkvz` split + `L2Norm` into `CausalConv` / `GdnChunkPrepKernel` (~45 ms) and investigate SM121 TMA FP8 GEMM (`nvjet_sm121`) selection for `qkvz`/`HC UP`/`o_proj` (~40 ms).
+- Investigate SM121 native TMA FP8 GEMM (`nvjet_sm121`) selection to push 4K single-chunk prefill past TensorFold's 6,444 tok/s too (~30–40 ms headroom).
 - Extend context bucket ladder beyond 32K (64K–256K) once KV page pool sizing is tuned for longer contexts.
 

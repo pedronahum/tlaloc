@@ -670,6 +670,8 @@ internal class StablehloEmitter(
             OpKind.INDEXER_TOPK -> emitIndexerTopk(step, name, ops, node)
             OpKind.GATED_RESIDUAL_PREP -> emitGatedResidualPrep(step, ops, node)
             OpKind.GATED_RESIDUAL_MIX -> emitGatedResidualMix(step, name, ops, node)
+            OpKind.GDN_PREP -> emitGdnPrep(step, ops, node)
+            OpKind.GDN_OUT_NORM_FP8 -> emitGdnOutNormFp8(step, ops, node)
             OpKind.SAMPLE_TOKENS -> emitSampleTokens(step, name, ops, node)
             OpKind.NVFP4_MATMUL -> emitNvfp4Matmul(step, name, ops, node)
             OpKind.NVFP4_EMBEDDING -> emitNvfp4Embedding(step, name, ops, node)
@@ -3707,7 +3709,9 @@ internal class StablehloEmitter(
      */
     private fun fusedGatedDelta(step: String, ops: List<String>, node: DxirOp, p: GatedDeltaRuleAttrs.Parsed): Boolean {
         val f32 = io.tlaloc.core.F32
-        if (node.operands[0].type.dtype != f32) return false
+        val bf16 = io.tlaloc.core.BF16
+        val qDt = node.operands[0].type.dtype
+        val outDt = node.types[0].dtype
         if (node.operands.drop(6).take(3).any { it.type.dtype != io.tlaloc.core.I32 }) return false
         fun alias(result: Int, operand: Int) =
             "#stablehlo.output_operand_alias<output_tuple_indices = [$result], operand_index = $operand, operand_tuple_indices = []>"
@@ -3715,6 +3719,7 @@ internal class StablehloEmitter(
         val operandTypes = node.operands.joinToString(", ") { it.type.toMlir() }
         val n = node.types.size
         if (p.tokens <= FUSED_GDR_MAX_TOKENS) {
+            if (qDt != f32 || outDt != f32) return false
             if (p.keyDim > 128 || p.valueDim % 32 != 0) return false
             val r = synth()
             // Committed: mode 1 (final) or 2 (records), and the records pool updated in place too.
@@ -3733,7 +3738,9 @@ internal class StablehloEmitter(
             ssa[node.id] = List(n) { "$r#$it" }
             return true
         }
-        // Chunked WY Tensor-Core prefill kernel (C = 64, Dk = 128, Dv % 64 == 0, non-records).
+        // Chunked WY Tensor-Core prefill kernel (C = 64, Dk = 128, Dv % 64 == 0, non-records; f32 or bf16 q/k/v/out).
+        if ((qDt != f32 && qDt != bf16) || (outDt != f32 && outDt != bf16)) return false
+        if (node.operands[3].type.dtype != f32 || node.operands[4].type.dtype != f32) return false
         if (p.perTokenWrites || p.commit == GatedDeltaRuleAttrs.Commit.RECORDS || p.keyDim != 128 || p.valueDim % 64 != 0) return false
         fun align16(v: Long) = (v + 15L) / 16L * 16L
         val chunks = ((p.tokens + 63) / 64).toLong()
@@ -3807,12 +3814,61 @@ internal class StablehloEmitter(
     private fun emitGatedResidualMix(step: String, name: String, ops: List<String>, node: DxirOp) {
         io.tlaloc.ir.GatedResidualMixAttrs.parse(node, "StablehloEmitter")
         val operandTypes = node.operands.joinToString(", ") { it.type.toMlir() }
+        val n = node.types.size
+        if (n == 1) {
+            out.appendLine(
+                "$step$name = stablehlo.custom_call @tlaloc_hc_mix(${ops.joinToString(", ")}) " +
+                    "{api_version = 4 : i32, backend_config = {}, has_side_effect = false, " +
+                    "${rowMajorLayouts(node.operands.map { it.type.rank }, listOf(node.type.rank))}} : " +
+                    "($operandTypes) -> ${node.type.toMlir()}",
+            )
+        } else {
+            val r = synth()
+            val resultTypes = node.types.joinToString(", ") { it.toMlir() }
+            out.appendLine(
+                "$step$r:$n = stablehlo.custom_call @tlaloc_hc_mix(${ops.joinToString(", ")}) " +
+                    "{api_version = 4 : i32, backend_config = {}, has_side_effect = false, " +
+                    "${rowMajorLayouts(node.operands.map { it.type.rank }, node.types.map { it.rank })}} : " +
+                    "($operandTypes) -> ($resultTypes)",
+            )
+            ssa[node.id] = List(n) { "$r#$it" }
+        }
+    }
+
+    private fun emitGdnPrep(step: String, ops: List<String>, node: DxirOp) {
+        val p = io.tlaloc.ir.GdnPrepAttrs.parse(node, "StablehloEmitter")
+        fun alias(result: Int, operand: Int) =
+            "#stablehlo.output_operand_alias<output_tuple_indices = [$result], operand_index = $operand, operand_tuple_indices = []>"
+        val aliases = listOf(alias(4, 4)) + if (p.committed) listOf(alias(5, 8)) else emptyList()
+        val operandTypes = node.operands.joinToString(", ") { it.type.toMlir() }
+        val resultTypes = node.types.joinToString(", ") { it.toMlir() }
+        val n = node.types.size
+        val r = synth()
         out.appendLine(
-            "$step$name = stablehlo.custom_call @tlaloc_hc_mix(${ops.joinToString(", ")}) " +
+            "$step$r:$n = stablehlo.custom_call @tlaloc_gdn_prep(${ops.joinToString(", ")}) " +
                 "{api_version = 4 : i32, backend_config = {}, has_side_effect = false, " +
-                "${rowMajorLayouts(node.operands.map { it.type.rank }, listOf(node.type.rank))}} : " +
-                "($operandTypes) -> ${node.type.toMlir()}",
+                "output_operand_aliases = [${aliases.joinToString(", ")}], " +
+                "${rowMajorLayouts(node.operands.map { it.type.rank }, node.types.map { it.rank })}} : " +
+                "($operandTypes) -> ($resultTypes)",
         )
+        ssa[node.id] = List(n) { "$r#$it" }
+    }
+
+    private fun emitGdnOutNormFp8(step: String, ops: List<String>, node: DxirOp) {
+        val p = io.tlaloc.ir.GdnOutNormFp8Attrs.parse(node, "StablehloEmitter")
+        val operandTypes = node.operands.joinToString(", ") { it.type.toMlir() }
+        val resultTypes = node.types.joinToString(", ") { it.toMlir() }
+        val n = node.types.size
+        val r = synth()
+        val sig = if (p.sigmoidGate) 1 else 0
+        out.appendLine(
+            "$step$r:$n = stablehlo.custom_call @tlaloc_gdn_out_norm_fp8(${ops.joinToString(", ")}) " +
+                "{api_version = 4 : i32, backend_config = {dv = ${p.dv} : i32, eps = ${p.eps.toFloat()} : f32, " +
+                "hv = ${p.hv} : i32, sigmoid_gate = $sig : i32}, has_side_effect = false, " +
+                "${rowMajorLayouts(node.operands.map { it.type.rank }, node.types.map { it.rank })}} : " +
+                "($operandTypes) -> ($resultTypes)",
+        )
+        ssa[node.id] = List(n) { "$r#$it" }
     }
 
     /**

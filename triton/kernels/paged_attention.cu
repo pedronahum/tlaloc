@@ -1222,12 +1222,652 @@ __global__ void __launch_bounds__(kF16Threads, 1) PrefillKernelF16(
   }
 }
 
-// Prefill attention with f16 queries and probabilities: tiles of 128 / G tokens per block.
+// Sparse prefill attention with f16 queries and probabilities: an 8-warp (256-thread)
+// block takes 128 / G tokens (16 tokens for Qwen4's G = 8) so K/V DRAM reads are shared
+// across 16 tokens, while compacting kept sh.chunk-sized sub-chunks across 256-sub-chunk
+// scan windows (with persistent tail carry-over) into dense 16-position tiles (kSpChunk = 16).
+// Each warp owns 16 query rows over all 256 dims (zero cross-warp score reduction, one
+// __syncthreads() per double-buffered tile) and skips any tile none of its tokens keeps.
+constexpr int kSpWarps = 8;
+constexpr int kSpThreads = 32 * kSpWarps;
+constexpr int kSpRows = 16 * kSpWarps;
+constexpr int kSpChunk = 16;
+constexpr int kSpWindow = 256;
+constexpr int kSpMaxKeep = kSpWindow + kSpChunk;
+
+struct SpF16Layout {
+  size_t kc, vc, kh, vh, len, keptSub, keptMask, bytes;
+  __host__ __device__ SpF16Layout()
+  {
+    size_t o = 0;
+    auto take = [&](size_t n) { const size_t at = o; o = (o + n + 15) / 16 * 16; return at; };
+    kc = take(2 * kSpChunk * kKStride);              //  8,192 B: e4m3 K double-buffered
+    vc = take(2 * kSpChunk * kKStride);              //  8,192 B: e4m3 V double-buffered
+    kh = take(2 * 2 * kSpChunk * kF16Stride);        // 16,896 B: widened f16 K double-buffered
+    vh = take(2 * 2 * kSpChunk * kF16Stride);        // 16,896 B: widened f16 V double-buffered
+    len = take(sizeof(int) * kSpRows);               //    512 B
+    keptSub = take(sizeof(int) * kSpMaxKeep);        //  1,088 B
+    keptMask = take(sizeof(uint64_t) * kSpMaxKeep);  //  2,176 B (supports up to 64 tokens/block)
+    bytes = o;
+  }
+};
+
+__global__ void __launch_bounds__(kSpThreads, 1) PrefillKernelSparseF16(
+    const float* __restrict__ q, const uint8_t* __restrict__ kpool, const uint8_t* __restrict__ vpool,
+    const int* __restrict__ tables, const int* __restrict__ lens, float* __restrict__ outp, Shape sh, int TQ)
+{
+  extern __shared__ __align__(16) unsigned char raw[];
+  __shared__ int s_wcnt[kSpWarps];
+  const int tileIdx = blockIdx.x, hk = blockIdx.y, tid = threadIdx.x;
+  const int lane = tid & 31, warp = tid >> 5;
+  const int G = sh.H / sh.Hkv, Qr = sh.R / sh.Tb;
+  const int tilesPerTable = (Qr + TQ - 1) / TQ;
+  const int t = tileIdx / tilesPerTable;
+  const int row0 = t * Qr + (tileIdx % tilesPerTable) * TQ;
+  const int NQ = min(TQ, t * Qr + Qr - row0) * G;
+  const int nRows = (NQ + G - 1) / G;
+  const SpF16Layout ly;
+  uint8_t* kcAll = raw + ly.kc;
+  uint8_t* vcAll = raw + ly.vc;
+  __half* khAll = reinterpret_cast<__half*>(raw + ly.kh);
+  __half* vhAll = reinterpret_cast<__half*>(raw + ly.vh);
+  int* sm_len = reinterpret_cast<int*>(raw + ly.len);
+  int* sm_keptSub = reinterpret_cast<int*>(raw + ly.keptSub);
+  uint64_t* sm_keptMask = reinterpret_cast<uint64_t*>(raw + ly.keptMask);
+  const int r = lane >> 2, c2 = 2 * (lane & 3);
+  const int lm = lane >> 3, lr = lane & 7;
+
+  if (tid < kSpRows) sm_len[tid] = tid < NQ ? lens[row0 + tid / G] : 0;
+  __syncthreads();
+  int n = 0;
+  for (int j = 0; j < kSpRows; ++j) n = max(n, sm_len[j]);
+  const int qr0 = warp * 16 + r, qr1 = qr0 + 8;
+  const int len0 = sm_len[qr0], len1 = sm_len[qr1];
+  const int tok0 = qr0 / G, tok1 = qr1 / G;
+  uint64_t warpMask = 0;
+  if (warp * 16 < NQ) {
+    const int firstTok = (warp * 16) / G;
+    const int lastTok = (min(warp * 16 + 16, NQ) - 1) / G;
+    for (int tk = firstTok; tk <= lastTok; ++tk) warpMask |= (1ull << tk);
+  }
+
+  const float qscale = sh.scale * 1.4426950408889634f;
+  uint32_t qa[kD / 16][4];
+  {
+    auto qv = [&](int i, int d) -> float {
+      if (i >= NQ) return 0.f;
+      return q[(static_cast<size_t>(row0 + i / G) * sh.H + hk * G + i % G) * kD + d] * qscale;
+    };
+#pragma unroll
+    for (int ks = 0; ks < kD / 16; ++ks) {
+      const int d = ks * 16 + c2;
+      const int rr[4] = {qr0, qr1, qr0, qr1};
+      const int cc[4] = {d, d, d + 8, d + 8};
+#pragma unroll
+      for (int f = 0; f < 4; ++f) qa[ks][f] = PackHalf2(__float2half_rn(qv(rr[f], cc[f])), __float2half_rn(qv(rr[f], cc[f] + 1)));
+    }
+  }
+
+  float acc[kD / 8][4];
+#pragma unroll
+  for (int i = 0; i < kD / 8; ++i) acc[i][0] = acc[i][1] = acc[i][2] = acc[i][3] = 0.f;
+  float m0 = -INFINITY, m1 = -INFINITY, l0 = 0.f, l1 = 0.f;
+
+  const size_t rowStride = static_cast<size_t>(sh.Hkv) * kD;
+  const int subSz = sh.chunk;
+  const int per = kSpChunk / subSz;
+  const int totalSub = (n + subSz - 1) / subSz;
+
+  auto fetchTile = [&](int ti, int total, int buf) {
+    // 16 positions * (256 / 16) = 256 16-byte chunks -> 1 iteration per thread.
+    const int p = tid / (kD / 16), o = (tid % (kD / 16)) * 16;
+    const int subIdx = ti * per + p / subSz;
+    size_t at = 0;
+    bool valid = false;
+    if (subIdx < total) {
+      const int pos = sm_keptSub[subIdx] * subSz + (p % subSz);
+      if (pos < n) {
+        valid = true;
+        at = (static_cast<size_t>(tables[t * sh.M + pos / sh.bs]) * sh.bs + pos % sh.bs) * rowStride + hk * kD + o;
+      }
+    }
+    __pipeline_memcpy_async(kcAll + buf * kSpChunk * kKStride + p * kKStride + o, kpool + at, 16, valid ? 0 : 16);
+    __pipeline_memcpy_async(vcAll + buf * kSpChunk * kKStride + p * kKStride + o, vpool + at, 16, valid ? 0 : 16);
+  };
+
+  auto widenBuf = [&](int buf) {
+    for (int e = tid; e < 2 * kSpChunk * (kD / 16); e += kSpThreads) {
+      const bool isV = e >= kSpChunk * (kD / 16);
+      const int i = isV ? e - kSpChunk * (kD / 16) : e;
+      const int p = i / (kD / 16), o = (i % (kD / 16)) * 16;
+      const uint4 w = *reinterpret_cast<const uint4*>((isV ? vcAll : kcAll) + buf * kSpChunk * kKStride + p * kKStride + o);
+      const uint32_t ws[4] = {w.x, w.y, w.z, w.w};
+      uint32_t h[8];
+#pragma unroll
+      for (int j = 0; j < 4; ++j) {
+        h[2 * j] = E4m3x2ToF16x2(static_cast<uint16_t>(ws[j] & 0xffffu));
+        h[2 * j + 1] = E4m3x2ToF16x2(static_cast<uint16_t>(ws[j] >> 16));
+      }
+      uint4* dst = reinterpret_cast<uint4*>((isV ? vhAll : khAll) + buf * kSpChunk * kF16Stride + p * kF16Stride + o);
+      dst[0] = make_uint4(h[0], h[1], h[2], h[3]);
+      dst[1] = make_uint4(h[4], h[5], h[6], h[7]);
+    }
+  };
+
+  auto attendTile = [&](int ti, int total, int buf) {
+    if (warpMask == 0) return;
+    const int sBase = ti * per;
+    uint64_t tileMask = 0;
+#pragma unroll
+    for (int s = 0; s < 8; ++s) {
+      if (s < per && sBase + s < total) tileMask |= sm_keptMask[sBase + s];
+    }
+    if ((tileMask & warpMask) == 0) return;
+
+    const __half* kh = khAll + buf * kSpChunk * kF16Stride;
+    const __half* vh = vhAll + buf * kSpChunk * kF16Stride;
+    float s[kSpChunk / 8][4];
+#pragma unroll
+    for (int nt = 0; nt < kSpChunk / 8; ++nt) s[nt][0] = s[nt][1] = s[nt][2] = s[nt][3] = 0.f;
+#pragma unroll
+    for (int ks = 0; ks < kD / 16; ks += 2) {
+#pragma unroll
+      for (int nt = 0; nt < kSpChunk / 8; ++nt) {
+        uint32_t b[4];
+        Ldmatrix4(b, kh + (nt * 8 + lr) * kF16Stride + ks * 16 + lm * 8, false);
+        MmaF16(s[nt], qa[ks], b[0], b[1]);
+        MmaF16(s[nt], qa[ks + 1], b[2], b[3]);
+      }
+    }
+    float mx0 = -INFINITY, mx1 = -INFINITY;
+#pragma unroll
+    for (int nt = 0; nt < kSpChunk / 8; ++nt) {
+      const int p = nt * 8 + c2;
+      const int subIdx = sBase + p / subSz;
+      if (subIdx >= total) {
+        s[nt][0] = s[nt][1] = s[nt][2] = s[nt][3] = -INFINITY;
+      } else {
+        const int pos = sm_keptSub[subIdx] * subSz + (p % subSz);
+        const uint64_t kbit = sm_keptMask[subIdx];
+        const bool ok0 = pos < len0 && ((kbit >> tok0) & 1ull);
+        const bool ok1 = pos < len1 && ((kbit >> tok1) & 1ull);
+        if (!ok0) s[nt][0] = s[nt][1] = -INFINITY;
+        else if (pos + 1 >= len0) s[nt][1] = -INFINITY;
+        if (!ok1) s[nt][2] = s[nt][3] = -INFINITY;
+        else if (pos + 1 >= len1) s[nt][3] = -INFINITY;
+      }
+      mx0 = fmaxf(mx0, fmaxf(s[nt][0], s[nt][1]));
+      mx1 = fmaxf(mx1, fmaxf(s[nt][2], s[nt][3]));
+    }
+#pragma unroll
+    for (int o = 1; o <= 2; o <<= 1) {
+      mx0 = fmaxf(mx0, __shfl_xor_sync(0xffffffffu, mx0, o));
+      mx1 = fmaxf(mx1, __shfl_xor_sync(0xffffffffu, mx1, o));
+    }
+    const float mn0 = fmaxf(m0, mx0), mn1 = fmaxf(m1, mx1);
+    const float a0 = m0 == -INFINITY ? 1.f : exp2f(m0 - mn0), a1 = m1 == -INFINITY ? 1.f : exp2f(m1 - mn1);
+    m0 = mn0;
+    m1 = mn1;
+    float sum0 = 0.f, sum1 = 0.f;
+    uint32_t pa[4];
+#pragma unroll
+    for (int nt = 0; nt < kSpChunk / 8; ++nt) {
+      float p[4];
+#pragma unroll
+      for (int f = 0; f < 4; ++f) {
+        const float mref = f < 2 ? mn0 : mn1;
+        p[f] = s[nt][f] == -INFINITY ? 0.f : exp2f(s[nt][f] - mref);
+      }
+      sum0 += p[0] + p[1];
+      sum1 += p[2] + p[3];
+      pa[nt * 2] = PackHalf2(__float2half_rn(p[0]), __float2half_rn(p[1]));
+      pa[nt * 2 + 1] = PackHalf2(__float2half_rn(p[2]), __float2half_rn(p[3]));
+    }
+#pragma unroll
+    for (int o = 1; o <= 2; o <<= 1) {
+      sum0 += __shfl_xor_sync(0xffffffffu, sum0, o);
+      sum1 += __shfl_xor_sync(0xffffffffu, sum1, o);
+    }
+    l0 = l0 * a0 + sum0;
+    l1 = l1 * a1 + sum1;
+    if (!__all_sync(0xffffffffu, a0 == 1.f && a1 == 1.f)) {
+#pragma unroll
+      for (int nt = 0; nt < kD / 8; ++nt) {
+        acc[nt][0] *= a0;
+        acc[nt][1] *= a0;
+        acc[nt][2] *= a1;
+        acc[nt][3] *= a1;
+      }
+    }
+#pragma unroll
+    for (int nt = 0; nt < kD / 8; nt += 2) {
+      uint32_t b[4];
+      Ldmatrix4(b, vh + ((lm & 1) * 8 + lr) * kF16Stride + nt * 8 + (lm >> 1) * 8, true);
+      MmaF16(acc[nt], pa, b[0], b[1]);
+      MmaF16(acc[nt + 1], pa, b[2], b[3]);
+    }
+  };
+
+  int carry = 0;
+  for (int scan0 = 0; scan0 < totalSub; scan0 += kSpWindow) {
+    const int sc = scan0 + tid;
+    uint64_t km = 0;
+    if (sc < totalSub) {
+      for (int rr = 0; rr < nRows; ++rr) {
+        if (__ldg(sh.keep + static_cast<size_t>(row0 + rr) * sh.keepChunks + sc) != 0) {
+          km |= (1ull << rr);
+        }
+      }
+    }
+    const bool keepMe = km != 0;
+    const unsigned mask = __ballot_sync(0xffffffffu, keepMe);
+    if (lane == 0) s_wcnt[warp] = __popc(mask);
+    __syncthreads();
+    int numNew = 0, base = 0;
+#pragma unroll
+    for (int w = 0; w < kSpWarps; ++w) {
+      if (w < warp) base += s_wcnt[w];
+      numNew += s_wcnt[w];
+    }
+    if (keepMe) {
+      const int dst = carry + base + __popc(mask & ((1u << lane) - 1u));
+      sm_keptSub[dst] = sc;
+      sm_keptMask[dst] = km;
+    }
+    __syncthreads();
+
+    const int total = carry + numNew;
+    const bool isLast = (scan0 + kSpWindow >= totalSub);
+    const int numTiles = isLast ? (total + per - 1) / per : total / per;
+
+    if (numTiles > 0) {
+      fetchTile(0, total, 0);
+      __pipeline_commit();
+      __pipeline_wait_prior(0);
+      __syncthreads();
+      if (numTiles > 1) fetchTile(1, total, 1);
+      __pipeline_commit();
+      widenBuf(0);
+      for (int ti = 0, buf = 0; ti < numTiles; ++ti, buf ^= 1) {
+        __pipeline_wait_prior(0);
+        __syncthreads();
+        if (ti + 2 < numTiles) fetchTile(ti + 2, total, buf);
+        __pipeline_commit();
+        if (ti + 1 < numTiles) widenBuf(buf ^ 1);
+        attendTile(ti, total, buf);
+      }
+      __syncthreads();
+    }
+
+    if (!isLast) {
+      const int consumed = numTiles * per;
+      const int rem = total - consumed;
+      if (tid < rem) {
+        sm_keptSub[tid] = sm_keptSub[consumed + tid];
+        sm_keptMask[tid] = sm_keptMask[consumed + tid];
+      }
+      carry = rem;
+      __syncthreads();
+    }
+  }
+
+  const float inv0 = l0 > 0.f ? 1.f / l0 : 0.f, inv1 = l1 > 0.f ? 1.f / l1 : 0.f;
+#pragma unroll
+  for (int nt = 0; nt < kD / 8; ++nt) {
+#pragma unroll
+    for (int h = 0; h < 2; ++h) {
+      const int qi = h == 0 ? qr0 : qr1;
+      if (qi >= NQ) continue;
+      const float inv = h == 0 ? inv0 : inv1;
+      float* o = outp + (static_cast<size_t>(row0 + qi / G) * sh.H + hk * G + qi % G) * kD + nt * 8 + c2;
+      *reinterpret_cast<float2*>(o) = make_float2(acc[nt][2 * h] * inv, acc[nt][2 * h + 1] * inv);
+    }
+  }
+}
+
+// 4-warp (128-thread, 64 query rows -> TQ = 8 tokens for Qwen4 G=8) sparse prefill kernel:
+// uses single-buffered kh/vh + double-buffered kc/vc (36.8 KB smem) and 4 warps so 2 blocks/SM
+// run concurrently while cutting sparse union bloat in half vs TQ=16 at 16K-32K contexts.
+constexpr int kSp8Warps = 4;
+constexpr int kSp8Threads = 32 * kSp8Warps;
+constexpr int kSp8Rows = 16 * kSp8Warps;
+constexpr int kSp8Window = 128;
+constexpr int kSp8MaxKeep = kSp8Window + kSpChunk;
+
+struct Sp8F16Layout {
+  size_t kc, vc, kh, vh, len, keptSub, keptMask, bytes;
+  __host__ __device__ Sp8F16Layout()
+  {
+    size_t o = 0;
+    auto take = [&](size_t n) { const size_t at = o; o = (o + n + 15) / 16 * 16; return at; };
+    kc = take(2 * kSpChunk * kKStride);               // 8,192 B: e4m3 K double-buffered
+    vc = take(2 * kSpChunk * kKStride);               // 8,192 B: e4m3 V double-buffered
+    kh = take(2 * kSpChunk * kF16Stride);             // 8,448 B: widened f16 K single-buffered
+    vh = take(2 * kSpChunk * kF16Stride);             // 8,448 B: widened f16 V single-buffered
+    len = take(sizeof(int) * kSp8Rows);               //   256 B
+    keptSub = take(sizeof(int) * kSp8MaxKeep);        //   576 B
+    keptMask = take(sizeof(uint32_t) * kSp8MaxKeep);  //   576 B (supports up to 32 tokens/block)
+    bytes = o;
+  }
+};
+
+__global__ void __launch_bounds__(kSp8Threads, 2) PrefillKernelSparseF16_TQ8(
+    const float* __restrict__ q, const uint8_t* __restrict__ kpool, const uint8_t* __restrict__ vpool,
+    const int* __restrict__ tables, const int* __restrict__ lens, float* __restrict__ outp, Shape sh, int TQ)
+{
+  extern __shared__ __align__(16) unsigned char raw[];
+  __shared__ int s_wcnt[kSp8Warps];
+  const int tileIdx = blockIdx.x, hk = blockIdx.y, tid = threadIdx.x;
+  const int lane = tid & 31, warp = tid >> 5;
+  const int G = sh.H / sh.Hkv, Qr = sh.R / sh.Tb;
+  const int tilesPerTable = (Qr + TQ - 1) / TQ;
+  const int t = tileIdx / tilesPerTable;
+  const int row0 = t * Qr + (tileIdx % tilesPerTable) * TQ;
+  const int NQ = min(TQ, t * Qr + Qr - row0) * G;
+  const int nRows = (NQ + G - 1) / G;
+  const Sp8F16Layout ly;
+  uint8_t* kcAll = raw + ly.kc;
+  uint8_t* vcAll = raw + ly.vc;
+  __half* kh = reinterpret_cast<__half*>(raw + ly.kh);
+  __half* vh = reinterpret_cast<__half*>(raw + ly.vh);
+  int* sm_len = reinterpret_cast<int*>(raw + ly.len);
+  int* sm_keptSub = reinterpret_cast<int*>(raw + ly.keptSub);
+  uint32_t* sm_keptMask = reinterpret_cast<uint32_t*>(raw + ly.keptMask);
+  const int r = lane >> 2, c2 = 2 * (lane & 3);
+  const int lm = lane >> 3, lr = lane & 7;
+
+  if (tid < kSp8Rows) sm_len[tid] = tid < NQ ? lens[row0 + tid / G] : 0;
+  __syncthreads();
+  int n = 0;
+  for (int j = 0; j < kSp8Rows; ++j) n = max(n, sm_len[j]);
+  const int qr0 = warp * 16 + r, qr1 = qr0 + 8;
+  const int len0 = sm_len[qr0], len1 = sm_len[qr1];
+  const int tok0 = qr0 / G, tok1 = qr1 / G;
+  uint32_t warpMask = 0;
+  if (warp * 16 < NQ) {
+    const int firstTok = (warp * 16) / G;
+    const int lastTok = (min(warp * 16 + 16, NQ) - 1) / G;
+    for (int tk = firstTok; tk <= lastTok; ++tk) warpMask |= (1u << tk);
+  }
+
+  const float qscale = sh.scale * 1.4426950408889634f;
+  uint32_t qa[kD / 16][4];
+  {
+    auto qv = [&](int i, int d) -> float {
+      if (i >= NQ) return 0.f;
+      return q[(static_cast<size_t>(row0 + i / G) * sh.H + hk * G + i % G) * kD + d] * qscale;
+    };
+#pragma unroll
+    for (int ks = 0; ks < kD / 16; ++ks) {
+      const int d = ks * 16 + c2;
+      const int rr[4] = {qr0, qr1, qr0, qr1};
+      const int cc[4] = {d, d, d + 8, d + 8};
+#pragma unroll
+      for (int f = 0; f < 4; ++f) qa[ks][f] = PackHalf2(__float2half_rn(qv(rr[f], cc[f])), __float2half_rn(qv(rr[f], cc[f] + 1)));
+    }
+  }
+
+  float acc[kD / 8][4];
+#pragma unroll
+  for (int i = 0; i < kD / 8; ++i) acc[i][0] = acc[i][1] = acc[i][2] = acc[i][3] = 0.f;
+  float m0 = -INFINITY, m1 = -INFINITY, l0 = 0.f, l1 = 0.f;
+
+  const size_t rowStride = static_cast<size_t>(sh.Hkv) * kD;
+  const int subSz = sh.chunk;
+  const int per = kSpChunk / subSz;
+  const int totalSub = (n + subSz - 1) / subSz;
+
+  auto fetchTile = [&](int ti, int total, int buf) {
+    for (int e = tid; e < kSpChunk * (kD / 16); e += kSp8Threads) {
+      const int p = e / (kD / 16), o = (e % (kD / 16)) * 16;
+      const int subIdx = ti * per + p / subSz;
+      size_t at = 0;
+      bool valid = false;
+      if (subIdx < total) {
+        const int pos = sm_keptSub[subIdx] * subSz + (p % subSz);
+        if (pos < n) {
+          valid = true;
+          at = (static_cast<size_t>(tables[t * sh.M + pos / sh.bs]) * sh.bs + pos % sh.bs) * rowStride + hk * kD + o;
+        }
+      }
+      __pipeline_memcpy_async(kcAll + buf * kSpChunk * kKStride + p * kKStride + o, kpool + at, 16, valid ? 0 : 16);
+      __pipeline_memcpy_async(vcAll + buf * kSpChunk * kKStride + p * kKStride + o, vpool + at, 16, valid ? 0 : 16);
+    }
+  };
+
+  auto widenBuf = [&](int buf) {
+    for (int e = tid; e < 2 * kSpChunk * (kD / 16); e += kSp8Threads) {
+      const bool isV = e >= kSpChunk * (kD / 16);
+      const int i = isV ? e - kSpChunk * (kD / 16) : e;
+      const int p = i / (kD / 16), o = (i % (kD / 16)) * 16;
+      const uint4 w = *reinterpret_cast<const uint4*>((isV ? vcAll : kcAll) + buf * kSpChunk * kKStride + p * kKStride + o);
+      const uint32_t ws[4] = {w.x, w.y, w.z, w.w};
+      uint32_t h[8];
+#pragma unroll
+      for (int j = 0; j < 4; ++j) {
+        h[2 * j] = E4m3x2ToF16x2(static_cast<uint16_t>(ws[j] & 0xffffu));
+        h[2 * j + 1] = E4m3x2ToF16x2(static_cast<uint16_t>(ws[j] >> 16));
+      }
+      uint4* dst = reinterpret_cast<uint4*>((isV ? vh : kh) + p * kF16Stride + o);
+      dst[0] = make_uint4(h[0], h[1], h[2], h[3]);
+      dst[1] = make_uint4(h[4], h[5], h[6], h[7]);
+    }
+  };
+
+  auto attendTile = [&](int ti, int total) {
+    if (warpMask == 0) return;
+    const int sBase = ti * per;
+    uint32_t tileMask = 0;
+#pragma unroll
+    for (int s = 0; s < 8; ++s) {
+      if (s < per && sBase + s < total) tileMask |= sm_keptMask[sBase + s];
+    }
+    if ((tileMask & warpMask) == 0) return;
+
+    float s[kSpChunk / 8][4];
+#pragma unroll
+    for (int nt = 0; nt < kSpChunk / 8; ++nt) s[nt][0] = s[nt][1] = s[nt][2] = s[nt][3] = 0.f;
+#pragma unroll
+    for (int ks = 0; ks < kD / 16; ks += 2) {
+#pragma unroll
+      for (int nt = 0; nt < kSpChunk / 8; ++nt) {
+        uint32_t b[4];
+        Ldmatrix4(b, kh + (nt * 8 + lr) * kF16Stride + ks * 16 + lm * 8, false);
+        MmaF16(s[nt], qa[ks], b[0], b[1]);
+        MmaF16(s[nt], qa[ks + 1], b[2], b[3]);
+      }
+    }
+    float mx0 = -INFINITY, mx1 = -INFINITY;
+#pragma unroll
+    for (int nt = 0; nt < kSpChunk / 8; ++nt) {
+      const int p = nt * 8 + c2;
+      const int subIdx = sBase + p / subSz;
+      if (subIdx >= total) {
+        s[nt][0] = s[nt][1] = s[nt][2] = s[nt][3] = -INFINITY;
+      } else {
+        const int pos = sm_keptSub[subIdx] * subSz + (p % subSz);
+        const uint32_t kbit = sm_keptMask[subIdx];
+        const bool ok0 = pos < len0 && ((kbit >> tok0) & 1u);
+        const bool ok1 = pos < len1 && ((kbit >> tok1) & 1u);
+        if (!ok0) s[nt][0] = s[nt][1] = -INFINITY;
+        else if (pos + 1 >= len0) s[nt][1] = -INFINITY;
+        if (!ok1) s[nt][2] = s[nt][3] = -INFINITY;
+        else if (pos + 1 >= len1) s[nt][3] = -INFINITY;
+      }
+      mx0 = fmaxf(mx0, fmaxf(s[nt][0], s[nt][1]));
+      mx1 = fmaxf(mx1, fmaxf(s[nt][2], s[nt][3]));
+    }
+#pragma unroll
+    for (int o = 1; o <= 2; o <<= 1) {
+      mx0 = fmaxf(mx0, __shfl_xor_sync(0xffffffffu, mx0, o));
+      mx1 = fmaxf(mx1, __shfl_xor_sync(0xffffffffu, mx1, o));
+    }
+    const float mn0 = fmaxf(m0, mx0), mn1 = fmaxf(m1, mx1);
+    const float a0 = m0 == -INFINITY ? 1.f : exp2f(m0 - mn0), a1 = m1 == -INFINITY ? 1.f : exp2f(m1 - mn1);
+    m0 = mn0;
+    m1 = mn1;
+    float sum0 = 0.f, sum1 = 0.f;
+    uint32_t pa[4];
+#pragma unroll
+    for (int nt = 0; nt < kSpChunk / 8; ++nt) {
+      float p[4];
+#pragma unroll
+      for (int f = 0; f < 4; ++f) {
+        const float mref = f < 2 ? mn0 : mn1;
+        p[f] = s[nt][f] == -INFINITY ? 0.f : exp2f(s[nt][f] - mref);
+      }
+      sum0 += p[0] + p[1];
+      sum1 += p[2] + p[3];
+      pa[nt * 2] = PackHalf2(__float2half_rn(p[0]), __float2half_rn(p[1]));
+      pa[nt * 2 + 1] = PackHalf2(__float2half_rn(p[2]), __float2half_rn(p[3]));
+    }
+#pragma unroll
+    for (int o = 1; o <= 2; o <<= 1) {
+      sum0 += __shfl_xor_sync(0xffffffffu, sum0, o);
+      sum1 += __shfl_xor_sync(0xffffffffu, sum1, o);
+    }
+    l0 = l0 * a0 + sum0;
+    l1 = l1 * a1 + sum1;
+    if (!__all_sync(0xffffffffu, a0 == 1.f && a1 == 1.f)) {
+#pragma unroll
+      for (int nt = 0; nt < kD / 8; ++nt) {
+        acc[nt][0] *= a0;
+        acc[nt][1] *= a0;
+        acc[nt][2] *= a1;
+        acc[nt][3] *= a1;
+      }
+    }
+#pragma unroll
+    for (int nt = 0; nt < kD / 8; nt += 2) {
+      uint32_t b[4];
+      Ldmatrix4(b, vh + ((lm & 1) * 8 + lr) * kF16Stride + nt * 8 + (lm >> 1) * 8, true);
+      MmaF16(acc[nt], pa, b[0], b[1]);
+      MmaF16(acc[nt + 1], pa, b[2], b[3]);
+    }
+  };
+
+  int carry = 0;
+  for (int scan0 = 0; scan0 < totalSub; scan0 += kSp8Window) {
+    const int sc = scan0 + tid;
+    uint32_t km = 0;
+    if (sc < totalSub) {
+      for (int rr = 0; rr < nRows; ++rr) {
+        if (__ldg(sh.keep + static_cast<size_t>(row0 + rr) * sh.keepChunks + sc) != 0) {
+          km |= (1u << rr);
+        }
+      }
+    }
+    const bool keepMe = km != 0;
+    const unsigned mask = __ballot_sync(0xffffffffu, keepMe);
+    if (lane == 0) s_wcnt[warp] = __popc(mask);
+    __syncthreads();
+    int numNew = 0, base = 0;
+#pragma unroll
+    for (int w = 0; w < kSp8Warps; ++w) {
+      if (w < warp) base += s_wcnt[w];
+      numNew += s_wcnt[w];
+    }
+    if (keepMe) {
+      const int dst = carry + base + __popc(mask & ((1u << lane) - 1u));
+      sm_keptSub[dst] = sc;
+      sm_keptMask[dst] = km;
+    }
+    __syncthreads();
+
+    const int total = carry + numNew;
+    const bool isLast = (scan0 + kSp8Window >= totalSub);
+    const int numTiles = isLast ? (total + per - 1) / per : total / per;
+
+    if (numTiles > 0) {
+      fetchTile(0, total, 0);
+      __pipeline_commit();
+      if (numTiles > 1) fetchTile(1, total, 1);
+      __pipeline_commit();
+      for (int ti = 0, buf = 0; ti < numTiles; ++ti, buf ^= 1) {
+        __pipeline_wait_prior(1);
+        __syncthreads();
+        widenBuf(buf);
+        __syncthreads();
+        if (ti + 2 < numTiles) fetchTile(ti + 2, total, buf);
+        __pipeline_commit();
+        attendTile(ti, total);
+      }
+      __pipeline_wait_prior(0);
+      __syncthreads();
+    }
+
+    if (!isLast) {
+      const int consumed = numTiles * per;
+      const int rem = total - consumed;
+      if (tid < rem) {
+        sm_keptSub[tid] = sm_keptSub[consumed + tid];
+        sm_keptMask[tid] = sm_keptMask[consumed + tid];
+      }
+      carry = rem;
+      __syncthreads();
+    }
+  }
+
+  const float inv0 = l0 > 0.f ? 1.f / l0 : 0.f, inv1 = l1 > 0.f ? 1.f / l1 : 0.f;
+#pragma unroll
+  for (int nt = 0; nt < kD / 8; ++nt) {
+#pragma unroll
+    for (int h = 0; h < 2; ++h) {
+      const int qi = h == 0 ? qr0 : qr1;
+      if (qi >= NQ) continue;
+      const float inv = h == 0 ? inv0 : inv1;
+      float* o = outp + (static_cast<size_t>(row0 + qi / G) * sh.H + hk * G + qi % G) * kD + nt * 8 + c2;
+      *reinterpret_cast<float2*>(o) = make_float2(acc[nt][2 * h] * inv, acc[nt][2 * h + 1] * inv);
+    }
+  }
+}
+
+inline int SparsePrefillTqMode()
+{
+  static const int mode = [] {
+    const char* e = std::getenv("TLALOC_ATTN_SPARSE_TQ");
+    return e != nullptr ? std::atoi(e) : 8;
+  }();
+  return mode;
+}
+
+inline bool UseSparsePrefillF16()
+{
+  static const bool enabled = [] {
+    const char* e = std::getenv("TLALOC_ATTN_SPARSE_F16");
+    return e == nullptr || std::strcmp(e, "0") != 0;
+  }();
+  return enabled;
+}
+
+// Prefill attention with f16 queries and probabilities: tiles of 128 / G tokens per block,
+// using dense sub-chunk compaction (kSpChunk = 16) when sparse (TQ = 8 with 2 blocks/SM default).
 inline cudaError_t LaunchPrefillF16(const void* q, const void* k, const void* v, const void* tables, const void* lens,
                                     void* out, const Shape& sh, cudaStream_t stream)
 {
   const int G = sh.H / sh.Hkv, Qr = sh.R / sh.Tb;
   if (G > kF16Rows || sh.D != kD) return cudaErrorInvalidValue;
+  if (UseSparsePrefillF16() && sh.keep != nullptr && sh.chunk >= 2 && (kSpChunk % sh.chunk == 0) &&
+      G >= 2 && G <= kSpRows) {
+    if (SparsePrefillTqMode() == 8 && G <= kSp8Rows) {
+      const int TQ = kSp8Rows / G;
+      const int tiles = sh.Tb * ((Qr + TQ - 1) / TQ);
+      cudaError_t e = tlaloc_kernels::AllowMaxSharedMemory(PrefillKernelSparseF16_TQ8);
+      if (e != cudaSuccess) return e;
+      PrefillKernelSparseF16_TQ8<<<dim3(tiles, sh.Hkv), kSp8Threads, Sp8F16Layout().bytes, stream>>>(
+          static_cast<const float*>(q), static_cast<const uint8_t*>(k), static_cast<const uint8_t*>(v),
+          static_cast<const int*>(tables), static_cast<const int*>(lens), static_cast<float*>(out), sh, TQ);
+      return cudaGetLastError();
+    }
+    const int TQ = kSpRows / G;
+    const int tiles = sh.Tb * ((Qr + TQ - 1) / TQ);
+    cudaError_t e = tlaloc_kernels::AllowMaxSharedMemory(PrefillKernelSparseF16);
+    if (e != cudaSuccess) return e;
+    PrefillKernelSparseF16<<<dim3(tiles, sh.Hkv), kSpThreads, SpF16Layout().bytes, stream>>>(
+        static_cast<const float*>(q), static_cast<const uint8_t*>(k), static_cast<const uint8_t*>(v),
+        static_cast<const int*>(tables), static_cast<const int*>(lens), static_cast<float*>(out), sh, TQ);
+    return cudaGetLastError();
+  }
   const int TQ = kF16Rows / G;
   const int tiles = sh.Tb * ((Qr + TQ - 1) / TQ);
   cudaError_t e = tlaloc_kernels::AllowMaxSharedMemory(PrefillKernelF16);
@@ -1332,6 +1972,8 @@ inline cudaError_t PrepareAttentionKernels()
   if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(tc::PrefillKernelTc<false>);
   if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(tc::PrefillKernelTc<true>);
   if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(tc::PrefillKernelF16);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(tc::PrefillKernelSparseF16);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(tc::PrefillKernelSparseF16_TQ8);
   return e;
 }
 

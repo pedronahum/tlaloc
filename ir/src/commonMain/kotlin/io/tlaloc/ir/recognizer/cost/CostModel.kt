@@ -353,6 +353,14 @@ private fun computeFlops(op: DxirOp): Double = when (op.op) {
         val p = io.tlaloc.ir.GatedResidualMixAttrs.parse(op, "CostModel")
         6.0 * p.rows * p.flatDim
     }
+    OpKind.GDN_PREP -> {
+        val p = io.tlaloc.ir.GdnPrepAttrs.parse(op, "CostModel")
+        12.0 * p.rows * p.totalWidth
+    }
+    OpKind.GDN_OUT_NORM_FP8 -> {
+        val p = io.tlaloc.ir.GdnOutNormFp8Attrs.parse(op, "CostModel")
+        8.0 * p.rows * p.width
+    }
     // A few passes over each row's logits.
     OpKind.SAMPLE_TOKENS -> {
         val p = io.tlaloc.ir.SampleTokensAttrs.parse(op, "CostModel")

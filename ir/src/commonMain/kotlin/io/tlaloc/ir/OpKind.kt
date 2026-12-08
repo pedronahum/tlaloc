@@ -789,6 +789,13 @@ enum class OpKind {
     GATED_RESIDUAL_PREP,
     GATED_RESIDUAL_MIX,
 
+    // Fused GDN prefill ops (Qwen4 linear attention): GDN_PREP combines FP8 dequant scale,
+    // K=4 causal conv + SiLU, head-wise L2-norm, and split into BF16 (qn, kn, v, z);
+    // GDN_OUT_NORM_FP8 combines optional per-head RMSNorm * gate activation (SiLU or Sigmoid)
+    // and row-absmax FP8 quantization. INFERENCE-ONLY. See [GdnPrepAttrs], [GdnOutNormFp8Attrs].
+    GDN_PREP,
+    GDN_OUT_NORM_FP8,
+
     // One token per row of logits: greedy, or sampled with temperature, top-k and top-p, with
     // the speculative acceptance of a greedy draft; random numbers keyed by (seed, position).
     //

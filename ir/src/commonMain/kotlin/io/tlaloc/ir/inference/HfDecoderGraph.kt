@@ -629,7 +629,9 @@ object HfDecoderGraph {
              * config's weight dtype (exact), multiplied the same way, and each
              * output column of the f32 result is multiplied by its scale.
              */
-            fun quantizeRowFp8(x: DxirNode): Pair<DxirNode, DxirNode> {
+            val fp8QuantCache = HashMap<DxirNode, Pair<DxirNode, DxirNode>>()
+
+            fun quantizeRowFp8(x: DxirNode): Pair<DxirNode, DxirNode> = fp8QuantCache.getOrPut(x) {
                 val rows = x.type.dims[0]
                 val tRow = DxirType(F32, listOf(rows))
                 // Compute row absmax in x's own dtype (exact for BF16/F32) so f32(x) has a single
@@ -644,7 +646,20 @@ object HfDecoderGraph {
                 val xf = f32(x)
                 val invB = op(OpKind.BROADCAST, listOf(invScale), xf.type, attrs = mapOf("broadcast_dimensions" to listOf(0)))
                 val xFp8 = op(OpKind.CAST, listOf(op(OpKind.MUL, listOf(xf, invB), xf.type)), DxirType(F8E4M3FN, xf.type.dims))
-                return xFp8 to aScale
+                xFp8 to aScale
+            }
+
+            fun canRawFp8Proj(rows: Int, inDim: Int, wt: DxirNode, out: Int): Boolean =
+                scaleOf[wt] != null && wt.type.dtype == F8E4M3FN &&
+                    spec.kind == DecodeGraphKind.PREFILL && rows >= 128 &&
+                    rows % 16 == 0 && inDim % 16 == 0 && out % 16 == 0
+
+            fun projRawFp8(x: DxirNode, wt: DxirNode, out: Int): Triple<DxirNode, DxirNode, DxirNode>? {
+                val rows = x.type.dims[0]
+                if (!canRawFp8Proj(rows, x.type.dims[1], wt, out)) return null
+                val (xFp8, aScale) = quantizeRowFp8(x)
+                val raw = op(OpKind.MATMUL, listOf(xFp8, wt), DxirType(BF16, listOf(rows, out)))
+                return Triple(raw, aScale, scaleOf[wt]!!)
             }
 
             fun proj(x: DxirNode, wt: DxirNode, out: Int, outDtype: io.tlaloc.core.DType = F32): DxirNode {
@@ -1229,6 +1244,8 @@ object HfDecoderGraph {
                 kvOutO: Int? = null,
                 rdO: Int? = null,
                 qkNormPlusOneO: Boolean? = null,
+                bf16GateAndRawOProj: Boolean = false,
+                rawOutConsumer: ((DxirNode, DxirNode, DxirNode) -> Unit)? = null,
             ): Triple<DxirNode, DxirNode, DxirNode> {
                 // A DFlash2 draft's own head dim, projection widths and rotary width, when they differ.
                 val hd = hdO ?: hd
@@ -1240,28 +1257,28 @@ object HfDecoderGraph {
                 val tQ3 = DxirType(F32, listOf(r, config.numHeads, hd))
                 val tKv3 = DxirType(F32, listOf(r, config.numKvHeads, hd))
                 // With a query gate, q_proj gives [query | gate] per head.
+                val qWideDt = if (bf16GateAndRawOProj && layerSpec.queryGate) BF16 else F32
                 val qWide = proj(
-                    hn, layerWeight(l, DecoderLayerPart.Q_PROJ), if (layerSpec.queryGate) 2 * qOut else qOut,
+                    hn, layerWeight(l, DecoderLayerPart.Q_PROJ), if (layerSpec.queryGate) 2 * qOut else qOut, qWideDt,
                 )
                 val (q, queryGate) = if (!layerSpec.queryGate) {
                     qWide to null
                 } else {
-                    val w3 = op(OpKind.RESHAPE, listOf(qWide), DxirType(F32, listOf(r, config.numHeads, 2 * hd)))
-                    fun half(from: Int) = op(
-                        OpKind.RESHAPE,
-                        listOf(
-                            op(
-                                OpKind.SLICE, listOf(w3), tQ3,
-                                attrs = mapOf(
-                                    "start_indices" to listOf(0, 0, from),
-                                    "limit_indices" to listOf(r, config.numHeads, from + hd),
-                                    "strides" to listOf(1, 1, 1),
-                                ),
+                    val w3 = op(OpKind.RESHAPE, listOf(qWide), DxirType(qWideDt, listOf(r, config.numHeads, 2 * hd)))
+                    val tSlice = DxirType(qWideDt, listOf(r, config.numHeads, hd))
+                    fun half(from: Int, asF32: Boolean): DxirNode {
+                        val sliced = op(
+                            OpKind.SLICE, listOf(w3), tSlice,
+                            attrs = mapOf(
+                                "start_indices" to listOf(0, 0, from),
+                                "limit_indices" to listOf(r, config.numHeads, from + hd),
+                                "strides" to listOf(1, 1, 1),
                             ),
-                        ),
-                        DxirType(F32, listOf(r, qOut)),
-                    )
-                    half(0) to half(hd)
+                        )
+                        val flat = op(OpKind.RESHAPE, listOf(sliced), DxirType(qWideDt, listOf(r, qOut)))
+                        return if (asF32) f32(flat) else flat
+                    }
+                    half(0, asF32 = true) to half(hd, asF32 = !bf16GateAndRawOProj)
                 }
                 val k = proj(hn, layerWeight(l, DecoderLayerPart.K_PROJ), kvOut)
                 val valueIn = if (!layerSpec.valueResidual) hn else {
@@ -1312,9 +1329,35 @@ object HfDecoderGraph {
                     ),
                 )
                 var attFlat = op(OpKind.RESHAPE, listOf(att), DxirType(F32, listOf(r, qOut)))
+                val oProjW = layerWeight(l, DecoderLayerPart.O_PROJ)
+                val fuseAttnGateFp8 = bf16GateAndRawOProj && m.cudaKernels && queryGate != null &&
+                    !layerSpec.attentionOutputGate && !layerSpec.postAttentionOutputNorm && h == null &&
+                    canRawFp8Proj(r, qOut, oProjW, d)
+                if (fuseAttnGateFp8) {
+                    val qGateOp = opMulti(
+                        OpKind.GDN_OUT_NORM_FP8,
+                        listOf(attFlat, queryGate!!),
+                        listOf(DxirType(F8E4M3FN, listOf(r, qOut)), DxirType(F32, listOf(r))),
+                        mapOf(
+                            io.tlaloc.ir.GdnOutNormFp8Attrs.HV to 1,
+                            io.tlaloc.ir.GdnOutNormFp8Attrs.DV to qOut,
+                            io.tlaloc.ir.GdnOutNormFp8Attrs.SIGMOID_GATE to true,
+                        ),
+                    )
+                    val attFp8 = qGateOp.result(0)
+                    val attScaleA = qGateOp.result(1)
+                    if (rawOutConsumer != null) {
+                        val rawO = op(OpKind.MATMUL, listOf(attFp8, oProjW), DxirType(BF16, listOf(r, d)))
+                        rawOutConsumer(rawO, attScaleA, scaleOf[oProjW]!!)
+                        return Triple(rawO, kc, vc)
+                    }
+                    val attProj = op(OpKind.FP8_MATMUL, listOf(attFp8, oProjW, attScaleA, scaleOf[oProjW]!!), DxirType(F32, listOf(r, d)))
+                    return Triple(attProj, kc, vc)
+                }
                 if (queryGate != null) {
+                    val qgF32 = f32(queryGate)
                     attFlat = op(
-                        OpKind.MUL, listOf(attFlat, op(OpKind.SIGMOID, listOf(queryGate), queryGate.type)), attFlat.type,
+                        OpKind.MUL, listOf(attFlat, op(OpKind.SIGMOID, listOf(qgF32), qgF32.type)), attFlat.type,
                     )
                 }
                 if (layerSpec.attentionOutputGate) {
@@ -1323,7 +1366,13 @@ object HfDecoderGraph {
                         OpKind.MUL, listOf(attFlat, op(OpKind.SIGMOID, listOf(gate), gate.type)), attFlat.type,
                     )
                 }
-                var attProj = proj(attFlat, layerWeight(l, DecoderLayerPart.O_PROJ), d)
+                if (rawOutConsumer != null && !layerSpec.postAttentionOutputNorm && h == null) {
+                    projRawFp8(attFlat, oProjW, d)?.let { (rawO, sA, sB) ->
+                        rawOutConsumer(rawO, sA, sB)
+                        return Triple(rawO, kc, vc)
+                    }
+                }
+                var attProj = proj(attFlat, oProjW, d)
                 if (layerSpec.postAttentionOutputNorm) {
                     attProj = rmsNorm(
                         attProj, layerWeight(l, DecoderLayerPart.ATTENTION_OUTPUT_NORM), listOf(r, d),
@@ -1391,15 +1440,22 @@ object HfDecoderGraph {
                 down: DxirNode,
                 up: DxirNode,
                 injectW: DxirNode,
-                prevInject: Pair<DxirNode, DxirNode>? = null,
+                prevInject: PendingInject? = null,
+                emitXFp8: Boolean = false,
             ): Triple<DxirNode, DxirNode, DxirNode> {
                 val (rr, n, dd) = s.type.dims
                 val nd = n * dd
                 val prepAttrs = mapOf<String, Any>(io.tlaloc.ir.GatedResidualPrepAttrs.EPS to config.rmsNormEps)
                 val (sOut, flatFp8, aScale, invRms, nextWts) = if (prevInject != null) {
+                    val prepOps = buildList {
+                        add(s); add(norm); add(injectW); add(prevInject.subOut); add(prevInject.wts)
+                        if (prevInject.scaleA != null && prevInject.scaleB != null) {
+                            add(prevInject.scaleA); add(prevInject.scaleB)
+                        }
+                    }
                     val prep = opMulti(
                         OpKind.GATED_RESIDUAL_PREP,
-                        listOf(s, norm, injectW, prevInject.first, prevInject.second),
+                        prepOps,
                         listOf(
                             s.type,
                             DxirType(F8E4M3FN, listOf(rr, nd)),
@@ -1433,11 +1489,26 @@ object HfDecoderGraph {
                 val (lowFp8, lowScale) = quantizeRowFp8(lowAct)
                 // Unscaled FP8 -> BF16 dot_general; row/col scales are applied in registers inside GATED_RESIDUAL_MIX.
                 val rawUp = op(OpKind.MATMUL, listOf(lowFp8, up), DxirType(BF16, listOf(rr, nd)))
-                val x = op(
-                    OpKind.GATED_RESIDUAL_MIX,
-                    listOf(sOut, invRms, norm, rawUp, lowScale, scaleOf[up]!!),
-                    DxirType(F32, listOf(rr, dd)),
-                )
+                val x = if (emitXFp8) {
+                    val mix = opMulti(
+                        OpKind.GATED_RESIDUAL_MIX,
+                        listOf(sOut, invRms, norm, rawUp, lowScale, scaleOf[up]!!),
+                        listOf(
+                            DxirType(F32, listOf(rr, dd)),
+                            DxirType(F8E4M3FN, listOf(rr, dd)),
+                            DxirType(F32, listOf(rr)),
+                        ),
+                    )
+                    val xNode = mix.result(0)
+                    fp8QuantCache[xNode] = mix.result(1) to mix.result(2)
+                    xNode
+                } else {
+                    op(
+                        OpKind.GATED_RESIDUAL_MIX,
+                        listOf(sOut, invRms, norm, rawUp, lowScale, scaleOf[up]!!),
+                        DxirType(F32, listOf(rr, dd)),
+                    )
+                }
                 return Triple(sOut, x, nextWts)
             }
 
@@ -1640,10 +1711,18 @@ object HfDecoderGraph {
                 val hInit = if (bf16Streams) op(OpKind.CAST, listOf(h), DxirType(BF16, h.type.dims)) else h
                 bcast(hInit, listOf(r, n, d), listOf(0, 2))
             }
-            var pendingInject: Pair<DxirNode, DxirNode>? = null
+            var pendingInject: PendingInject? = null
             fun flushPendingInject() {
-                pendingInject?.let { (subOut, wts) ->
-                    streams = injectWithWts(streams!!, wts, subOut)
+                pendingInject?.let { pi ->
+                    val scaledOut = if (pi.scaleA != null && pi.scaleB != null) {
+                        val rawF = f32(pi.subOut)
+                        val saB = bcast(pi.scaleA, rawF.type.dims, listOf(0))
+                        val sbB = bcast(pi.scaleB, rawF.type.dims, listOf(1))
+                        op(OpKind.MUL, listOf(op(OpKind.MUL, listOf(rawF, saB), rawF.type), sbB), rawF.type)
+                    } else {
+                        pi.subOut
+                    }
+                    streams = injectWithWts(streams!!, pi.wts, scaledOut)
                     pendingInject = null
                 }
             }
@@ -1664,10 +1743,13 @@ object HfDecoderGraph {
                     if (l in spec.tapLayers) debugTaps += f32(streams!!)
                     val attnDown = lw(DecoderLayerPart.ATTN_HC_DOWN)
                     val attnUp = lw(DecoderLayerPart.ATTN_HC_UP)
+                    val mlpDown = lw(DecoderLayerPart.MLP_HC_DOWN)
+                    val mlpUp = lw(DecoderLayerPart.MLP_HC_UP)
+                    val nextMlpFuses = canFuseGatedMix(streams!!, mlpDown, mlpUp)
                     val (s0, x, attnInjectWts) = if (canFuseGatedMix(streams!!, attnDown, attnUp)) {
                         gatedMixFused(
                             streams!!, lw(DecoderLayerPart.ATTN_HC_NORM), attnDown, attnUp,
-                            lw(DecoderLayerPart.ATTN_HC_INJECT), pendingInject,
+                            lw(DecoderLayerPart.ATTN_HC_INJECT), pendingInject, emitXFp8 = true,
                         ).also { pendingInject = null }
                     } else {
                         flushPendingInject()
@@ -1678,6 +1760,7 @@ object HfDecoderGraph {
                         Triple(streams!!, xx, wts)
                     }
                     streams = s0
+                    var rawSubOut: Triple<DxirNode, DxirNode, DxirNode>? = null
                     val mixed = if (layerSpec.mixer == TokenMixer.GATED_DELTA_NET) {
                         val (convIn, stateIn) = pools[l]
                         val net = gatedDeltaNet(
@@ -1688,11 +1771,17 @@ object HfDecoderGraph {
                             bf16Prefill = bf16Streams,
                             commit = commitOf("recurrentRecords$l"),
                             convCommit = commitOf("convRecords$l"),
+                            projRawFp8 = { xx, wt, out -> projRawFp8(xx, wt, out) },
+                            fp8ScaleOf = { wt -> scaleOf[wt] },
+                            allowRawOutProj = nextMlpFuses,
                         )
                         poolOuts += net.conv
                         poolOuts += net.state
                         net.records?.let { extraOut["recurrentRecords$l"] = it }
                         net.convRecords?.let { extraOut["convRecords$l"] = it }
+                        if (net.outScaleA != null && net.outScaleB != null) {
+                            rawSubOut = Triple(net.out, net.outScaleA, net.outScaleB)
+                        }
                         net.out
                     } else {
                         val (keyIn, valIn) = pools[l]
@@ -1707,7 +1796,11 @@ object HfDecoderGraph {
                         } else {
                             null
                         }
-                        val (att, kc, vc) = attention(l, layerSpec, null, x, keyIn, valIn, slotMapping, rowTables, rowLens, ropeQ, ropeK, false, keep)
+                        val (att, kc, vc) = attention(
+                            l, layerSpec, null, x, keyIn, valIn, slotMapping, rowTables, rowLens, ropeQ, ropeK, false, keep,
+                            bf16GateAndRawOProj = bf16Streams,
+                            rawOutConsumer = if (nextMlpFuses) { raw, sA, sB -> rawSubOut = Triple(raw, sA, sB) } else null,
+                        )
                         poolOuts += kc
                         poolOuts += vc
                         att
@@ -1716,9 +1809,11 @@ object HfDecoderGraph {
                     // target_layer_id t is captured at layer t + 1's attention-stage entry
                     // (attn_boundary.prepare = the GR Read's mixed hidden x entering layer t + 1).
                     if (dflash != null && (l - 1) in dflash.targetLayers) draftTaps += x
-                    pendingInject = mixed to attnInjectWts
-                    val mlpDown = lw(DecoderLayerPart.MLP_HC_DOWN)
-                    val mlpUp = lw(DecoderLayerPart.MLP_HC_UP)
+                    pendingInject = if (rawSubOut != null) {
+                        PendingInject(rawSubOut!!.first, attnInjectWts, rawSubOut!!.second, rawSubOut!!.third)
+                    } else {
+                        PendingInject(mixed, attnInjectWts)
+                    }
                     val (s1, x2, mlpInjectWts) = if (canFuseGatedMix(streams!!, mlpDown, mlpUp)) {
                         gatedMixFused(
                             streams!!, lw(DecoderLayerPart.MLP_HC_NORM), mlpDown, mlpUp,
@@ -1733,7 +1828,7 @@ object HfDecoderGraph {
                         Triple(streams!!, xx, wts)
                     }
                     streams = s1
-                    pendingInject = mlpOut(x2, l, layerSpec) to mlpInjectWts
+                    pendingInject = PendingInject(mlpOut(x2, l, layerSpec), mlpInjectWts)
                     if (l in spec.tapLayers) {
                         flushPendingInject()
                         debugTaps += f32(streams!!)
@@ -2601,6 +2696,9 @@ object HfDecoderGraph {
         // A speculative entry: the delta rule and the conv committed through these (no per-token state writes).
         commit: StateCommit? = null,
         convCommit: StateCommit? = null,
+        projRawFp8: ((DxirNode, DxirNode, Int) -> Triple<DxirNode, DxirNode, DxirNode>?)? = null,
+        fp8ScaleOf: ((DxirNode) -> DxirNode?)? = null,
+        allowRawOutProj: Boolean = false,
     ): DeltaNetOut = with(bld) {
         val la = config.linearAttention!!
         val r = hn.type.dims[0]
@@ -2616,61 +2714,97 @@ object HfDecoderGraph {
         val qkvDt = if (bf16Conv) BF16 else F32
 
         val group = fusedGroups(config)[DecoderLayerPart.IN_PROJ_QKV].orEmpty()
-        val (qkv, z, bLogit, aIn) = if (group.isNotEmpty()) {
-            // One matmul against [qkv | z (| b | a)], then the column ranges.
-            val widths = listOf(c, la.valueWidth, hv, hv).take(1 + group.size)
-            val all = proj(hn, w(DecoderLayerPart.IN_PROJ_QKV), widths.sum(), qkvDt)
-            var from = 0
-            widths.map { width ->
-                op(
-                    OpKind.SLICE, listOf(all), DxirType(qkvDt, listOf(r, width)),
-                    attrs = mapOf(
-                        "start_indices" to listOf(0, from),
-                        "limit_indices" to listOf(r, from + width),
-                        "strides" to listOf(1, 1),
-                    ),
-                ).also { from += width }
-            } + listOf(DecoderLayerPart.IN_PROJ_B to hv, DecoderLayerPart.IN_PROJ_A to hv).drop(group.size - 1).map { (p, n) -> proj(hn, w(p), n, F32) }
+        val canFuseGdnPrep = bf16Conv && t >= 16 && r == b * t &&
+            la.convKernel == 4 && dk == 128 && dv % 64 == 0 && hv % hk == 0 && (hv * dv) % 4 == 0 &&
+            group == listOf(DecoderLayerPart.IN_PROJ_Z) &&
+            commit?.mode != io.tlaloc.ir.GatedDeltaRuleAttrs.Commit.RECORDS &&
+            convCommit?.mode != io.tlaloc.ir.GatedDeltaRuleAttrs.Commit.RECORDS &&
+            projRawFp8 != null
+
+        val rawQkvzTriple = if (canFuseGdnPrep) projRawFp8!!(hn, w(DecoderLayerPart.IN_PROJ_QKV), c + la.valueWidth) else null
+        val (qn, kn, v4, z, convPoolOut, convRecOut, bLogit, aIn) = if (rawQkvzTriple != null) {
+            val (rawQkvz, sA, sB) = rawQkvzTriple
+            val qnT = DxirType(BF16, listOf(b, t, hk, dk))
+            val vT = DxirType(BF16, listOf(b, t, hv, dv))
+            val zT = DxirType(BF16, listOf(r, la.valueWidth))
+            val prepOps = buildList {
+                add(rawQkvz); add(sA); add(sB); add(f32(w(DecoderLayerPart.CONV1D)))
+                add(convIn); add(tokenSlots); add(positions)
+                if (convCommit != null) { add(convCommit.rows); add(convCommit.records) }
+            }
+            val prepTypes = buildList {
+                add(qnT); add(qnT); add(vT); add(zT); add(convIn.type)
+                if (convCommit != null) add(convCommit.records.type)
+            }
+            val prep = opMulti(OpKind.GDN_PREP, prepOps, prepTypes)
+            val bProj = proj(hn, w(DecoderLayerPart.IN_PROJ_B), hv, F32)
+            val aProj = proj(hn, w(DecoderLayerPart.IN_PROJ_A), hv, F32)
+            GdnPrepared(
+                prep.result(0), prep.result(1), prep.result(2), prep.result(3),
+                prep.result(4), if (convCommit != null) prep.result(5) else null,
+                bProj, aProj,
+            )
         } else {
-            listOf(
-                proj(hn, w(DecoderLayerPart.IN_PROJ_QKV), c, qkvDt),
-                proj(hn, w(DecoderLayerPart.IN_PROJ_Z), la.valueWidth, qkvDt),
-                proj(hn, w(DecoderLayerPart.IN_PROJ_B), hv, F32),
-                proj(hn, w(DecoderLayerPart.IN_PROJ_A), hv, F32),
-            )
-        }
-
-        val x3 = op(OpKind.RESHAPE, listOf(unpack(qkv)), DxirType(qkvDt, listOf(b, t, c)))
-        val conv = causalConv(bld, x3, f32(w(DecoderLayerPart.CONV1D)), convIn, tokenSlots, positions, convCommit, cudaKernels, silu = fusedSiluConv)
-        val act = if (fusedSiluConv) conv.result(0) else op(OpKind.SILU, listOf(conv.result(0)), x3.type)
-        fun channels(from: Int, width: Int) = f32(
-            op(
-                OpKind.SLICE, listOf(act), DxirType(act.type.dtype, listOf(b, t, width)),
-                attrs = mapOf(
-                    "start_indices" to listOf(0, 0, from),
-                    "limit_indices" to listOf(b, t, from + width),
-                    "strides" to listOf(1, 1, 1),
+            val (qkv, zNode, bNode, aNode) = if (group.isNotEmpty()) {
+                // One matmul against [qkv | z (| b | a)], then the column ranges.
+                val widths = listOf(c, la.valueWidth, hv, hv).take(1 + group.size)
+                val all = proj(hn, w(DecoderLayerPart.IN_PROJ_QKV), widths.sum(), qkvDt)
+                var from = 0
+                widths.map { width ->
+                    op(
+                        OpKind.SLICE, listOf(all), DxirType(qkvDt, listOf(r, width)),
+                        attrs = mapOf(
+                            "start_indices" to listOf(0, from),
+                            "limit_indices" to listOf(r, from + width),
+                            "strides" to listOf(1, 1),
+                        ),
+                    ).also { from += width }
+                } + listOf(DecoderLayerPart.IN_PROJ_B to hv, DecoderLayerPart.IN_PROJ_A to hv).drop(group.size - 1).map { (p, n) -> proj(hn, w(p), n, F32) }
+            } else {
+                listOf(
+                    proj(hn, w(DecoderLayerPart.IN_PROJ_QKV), c, qkvDt),
+                    proj(hn, w(DecoderLayerPart.IN_PROJ_Z), la.valueWidth, qkvDt),
+                    proj(hn, w(DecoderLayerPart.IN_PROJ_B), hv, F32),
+                    proj(hn, w(DecoderLayerPart.IN_PROJ_A), hv, F32),
+                )
+            }
+            val x3 = op(OpKind.RESHAPE, listOf(unpack(qkv)), DxirType(qkvDt, listOf(b, t, c)))
+            val conv = causalConv(bld, x3, f32(w(DecoderLayerPart.CONV1D)), convIn, tokenSlots, positions, convCommit, cudaKernels, silu = fusedSiluConv)
+            val act = if (fusedSiluConv) conv.result(0) else op(OpKind.SILU, listOf(conv.result(0)), x3.type)
+            fun channels(from: Int, width: Int) = f32(
+                op(
+                    OpKind.SLICE, listOf(act), DxirType(act.type.dtype, listOf(b, t, width)),
+                    attrs = mapOf(
+                        "start_indices" to listOf(0, 0, from),
+                        "limit_indices" to listOf(b, t, from + width),
+                        "strides" to listOf(1, 1, 1),
+                    ),
                 ),
-            ),
-        )
-        val kw = la.keyWidth
-        val q4 = op(OpKind.RESHAPE, listOf(channels(0, kw)), t3(hk, dk))
-        val k4 = op(OpKind.RESHAPE, listOf(channels(kw, kw)), t3(hk, dk))
-        val v4 = op(OpKind.RESHAPE, listOf(channels(2 * kw, la.valueWidth)), t3(hv, dv))
-
-        // transformers' l2norm: x * rsqrt(sum(x^2) + 1e-6), over each head.
-        fun l2norm(x: DxirNode): DxirNode {
-            val rowT = t3(hk, 1)
-            val ss = op(
-                OpKind.SUM, listOf(op(OpKind.MUL, listOf(x, x), x.type)), rowT,
-                attrs = mapOf("reduction_dims" to listOf(3)),
             )
-            val inv = op(OpKind.RSQRT, listOf(op(OpKind.ADD, listOf(ss, const(1e-6f, rowT)), rowT)), rowT)
-            val invB = op(OpKind.BROADCAST, listOf(inv), x.type, attrs = mapOf("broadcast_dimensions" to listOf(0, 1, 2, 3)))
-            return op(OpKind.MUL, listOf(x, invB), x.type)
+            val kw = la.keyWidth
+            val q4 = op(OpKind.RESHAPE, listOf(channels(0, kw)), t3(hk, dk))
+            val k4 = op(OpKind.RESHAPE, listOf(channels(kw, kw)), t3(hk, dk))
+            val vNode = op(OpKind.RESHAPE, listOf(channels(2 * kw, la.valueWidth)), t3(hv, dv))
+
+            // transformers' l2norm: x * rsqrt(sum(x^2) + 1e-6), over each head.
+            fun l2norm(x: DxirNode): DxirNode {
+                val rowT = t3(hk, 1)
+                val ss = op(
+                    OpKind.SUM, listOf(op(OpKind.MUL, listOf(x, x), x.type)), rowT,
+                    attrs = mapOf("reduction_dims" to listOf(3)),
+                )
+                val inv = op(OpKind.RSQRT, listOf(op(OpKind.ADD, listOf(ss, const(1e-6f, rowT)), rowT)), rowT)
+                val invB = op(OpKind.BROADCAST, listOf(inv), x.type, attrs = mapOf("broadcast_dimensions" to listOf(0, 1, 2, 3)))
+                return op(OpKind.MUL, listOf(x, invB), x.type)
+            }
+            val qnNode = op(OpKind.MUL, listOf(l2norm(q4), const((1.0 / sqrt(dk.toDouble())).toFloat(), q4.type)), q4.type)
+            val knNode = l2norm(k4)
+            GdnPrepared(
+                qnNode, knNode, vNode, zNode,
+                conv.result(1), if (convCommit != null) conv.result(2) else null,
+                bNode, aNode,
+            )
         }
-        val qn = op(OpKind.MUL, listOf(l2norm(q4), const((1.0 / sqrt(dk.toDouble())).toFloat(), q4.type)), q4.type)
-        val kn = l2norm(k4)
 
         val tH = t3(hv)
         val beta = op(OpKind.SIGMOID, listOf(op(OpKind.RESHAPE, listOf(unpack(f32(bLogit))), tH)), tH)
@@ -2701,35 +2835,74 @@ object HfDecoderGraph {
         val rate = op(OpKind.EXP, listOf(headRow(w(DecoderLayerPart.A_LOG))), tH)
         val g = op(OpKind.NEG, listOf(op(OpKind.MUL, listOf(rate, softplus), tH)), tH)
 
+        val outProjW = w(DecoderLayerPart.OUT_PROJ)
+        val outProjScaleB = fp8ScaleOf?.invoke(outProjW)
+        val canFuseOutNormFp8 = rawQkvzTriple != null && outProjScaleB != null &&
+            outProjW.type.dtype == F8E4M3FN && r >= 128 && r % 16 == 0 &&
+            la.valueWidth % 16 == 0 && config.hiddenSize % 16 == 0 && hv <= 64
+        val ruleOutT = if (canFuseOutNormFp8) DxirType(BF16, v4.type.dims) else DxirType(F32, v4.type.dims)
+
         val kernelAttrs: Map<String, Any> = if (cudaKernels) mapOf(io.tlaloc.ir.GatedDeltaRuleAttrs.FUSED_KERNEL to true) else emptyMap()
         val rule = if (commit != null) {
             opMulti(
                 OpKind.GATED_DELTA_RULE,
                 listOf(qn, kn, v4, g, beta, stateIn, tokenSlots, positions, commit.rows, commit.records),
-                listOf(v4.type, stateIn.type, commit.records.type),
+                listOf(ruleOutT, stateIn.type, commit.records.type),
                 kernelAttrs + (io.tlaloc.ir.GatedDeltaRuleAttrs.COMMIT to commit.mode.attr),
             )
         } else {
             opMulti(
                 OpKind.GATED_DELTA_RULE,
                 listOf(qn, kn, v4, g, beta, stateIn, tokenSlots, positions),
-                listOf(v4.type, stateIn.type),
+                listOf(ruleOutT, stateIn.type),
                 kernelAttrs,
+            )
+        }
+        if (canFuseOutNormFp8) {
+            val oFlat = op(OpKind.RESHAPE, listOf(rule.result(0)), DxirType(ruleOutT.dtype, listOf(r, la.valueWidth)))
+            val normFp8 = opMulti(
+                OpKind.GDN_OUT_NORM_FP8,
+                listOf(oFlat, z, w(DecoderLayerPart.LINEAR_NORM)),
+                listOf(DxirType(F8E4M3FN, listOf(r, la.valueWidth)), DxirType(F32, listOf(r))),
+                mapOf(
+                    io.tlaloc.ir.GdnOutNormFp8Attrs.HV to hv,
+                    io.tlaloc.ir.GdnOutNormFp8Attrs.DV to dv,
+                    io.tlaloc.ir.GdnOutNormFp8Attrs.EPS to config.rmsNormEps,
+                    io.tlaloc.ir.GdnOutNormFp8Attrs.SIGMOID_GATE to config.linearGateSigmoid,
+                ),
+            )
+            val gatedFp8 = normFp8.result(0)
+            val gatedScaleA = normFp8.result(1)
+            if (allowRawOutProj) {
+                val rawOut = op(OpKind.MATMUL, listOf(gatedFp8, outProjW), DxirType(BF16, listOf(r, config.hiddenSize)))
+                return@with DeltaNetOut(
+                    rawOut, convPoolOut, rule.result(1), if (commit != null) rule.result(2) else null,
+                    convRecOut, outScaleA = gatedScaleA, outScaleB = outProjScaleB,
+                )
+            }
+            val out = op(
+                OpKind.FP8_MATMUL,
+                listOf(gatedFp8, outProjW, gatedScaleA, outProjScaleB!!),
+                DxirType(F32, listOf(r, config.hiddenSize)),
+            )
+            return@with DeltaNetOut(
+                out, convPoolOut, rule.result(1), if (commit != null) rule.result(2) else null,
+                convRecOut,
             )
         }
         // The gated RMSNorm per value head: w * norm(o) * silu(z).
         val o2 = op(
-            OpKind.RESHAPE, listOf(pack(op(OpKind.RESHAPE, listOf(rule.result(0)), DxirType(F32, listOf(b * t, hv * dv))))),
+            OpKind.RESHAPE, listOf(pack(op(OpKind.RESHAPE, listOf(f32(rule.result(0))), DxirType(F32, listOf(b * t, hv * dv))))),
             DxirType(F32, listOf(r * hv, dv)),
         )
         val normed = rmsNorm(o2, w(DecoderLayerPart.LINEAR_NORM), listOf(r * hv, dv))
         val zRows = op(OpKind.RESHAPE, listOf(f32(z)), DxirType(F32, listOf(r * hv, dv)))
         val gateAct = if (config.linearGateSigmoid) OpKind.SIGMOID else OpKind.SILU
         val gated = op(OpKind.MUL, listOf(normed, op(gateAct, listOf(zRows), zRows.type)), zRows.type)
-        val out = proj(op(OpKind.RESHAPE, listOf(gated), DxirType(F32, listOf(r, la.valueWidth))), w(DecoderLayerPart.OUT_PROJ), config.hiddenSize, F32)
+        val out = proj(op(OpKind.RESHAPE, listOf(gated), DxirType(F32, listOf(r, la.valueWidth))), outProjW, config.hiddenSize, F32)
         DeltaNetOut(
-            out, conv.result(1), rule.result(1), if (commit != null) rule.result(2) else null,
-            if (convCommit != null) conv.result(2) else null,
+            out, convPoolOut, rule.result(1), if (commit != null) rule.result(2) else null,
+            convRecOut,
         )
     }
 
@@ -2757,7 +2930,33 @@ object HfDecoderGraph {
 private class StateCommit(val rows: DxirNode, val records: DxirNode, val mode: io.tlaloc.ir.GatedDeltaRuleAttrs.Commit)
 
 /** A Gated DeltaNet layer's output and updated pools (its records with a [StateCommit]). */
-private class DeltaNetOut(val out: DxirNode, val conv: DxirNode, val state: DxirNode, val records: DxirNode?, val convRecords: DxirNode?)
+private class DeltaNetOut(
+    val out: DxirNode,
+    val conv: DxirNode,
+    val state: DxirNode,
+    val records: DxirNode?,
+    val convRecords: DxirNode?,
+    val outScaleA: DxirNode? = null,
+    val outScaleB: DxirNode? = null,
+)
+
+private data class PendingInject(
+    val subOut: DxirNode,
+    val wts: DxirNode,
+    val scaleA: DxirNode? = null,
+    val scaleB: DxirNode? = null,
+)
+
+private data class GdnPrepared(
+    val qn: DxirNode,
+    val kn: DxirNode,
+    val v: DxirNode,
+    val z: DxirNode,
+    val convPool: DxirNode,
+    val convRecords: DxirNode?,
+    val bLogit: DxirNode,
+    val aIn: DxirNode,
+)
 
 /** [OpKind.CAUSAL_CONV1D] of [x] by [w] on the pool [stateIn]: in place, or committed through [commit] (then with its records as result 2). */
 private fun causalConv(

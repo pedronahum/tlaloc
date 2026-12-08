@@ -13,6 +13,7 @@
 #include "moe_fp4.cu"
 #include "gated_delta.cu"
 #include "causal_conv.cu"
+#include "gdn_fused.cu"
 #include "gated_residual.cu"
 #include "moe_route.cu"
 #include "sample.cu"
@@ -320,11 +321,15 @@ XLA_FFI_Error* GatedDeltaChunkedHandler(XLA_FFI_CallFrame* frame)
   }
   auto arg = [&](int i) { return static_cast<XLA_FFI_Buffer*>(frame->args.args[i]); };
   auto ret = [&](int i) { return static_cast<XLA_FFI_Buffer*>(frame->rets.rets[i]); };
-  const XLA_FFI_Buffer *q = arg(0), *v = arg(2), *pool = arg(5), *slots = arg(6), *outPool = ret(1);
+  const XLA_FFI_Buffer *q = arg(0), *k = arg(1), *v = arg(2), *pool = arg(5), *slots = arg(6), *outBuf = ret(0), *outPool = ret(1);
   const XLA_FFI_Buffer* scratch = ret(committed ? 3 : 2);
-  const bool bf16 = pool->dtype == XLA_FFI_DataType_BF16;
-  if (q->rank != 4 || v->rank != 4 || pool->rank != 4 || q->dtype != XLA_FFI_DataType_F32 ||
-      (pool->dtype != XLA_FFI_DataType_F32 && !bf16) || slots->dtype != XLA_FFI_DataType_S32) {
+  const bool stateBf16 = pool->dtype == XLA_FFI_DataType_BF16;
+  const bool qkvBf16 = q->dtype == XLA_FFI_DataType_BF16;
+  const bool outBf16 = outBuf->dtype == XLA_FFI_DataType_BF16;
+  if (q->rank != 4 || k->rank != 4 || v->rank != 4 || pool->rank != 4 ||
+      (!qkvBf16 && q->dtype != XLA_FFI_DataType_F32) || k->dtype != q->dtype || v->dtype != q->dtype ||
+      (!outBf16 && outBuf->dtype != XLA_FFI_DataType_F32) ||
+      (pool->dtype != XLA_FFI_DataType_F32 && !stateBf16) || slots->dtype != XLA_FFI_DataType_S32) {
     return invalid("unexpected operand ranks or dtypes");
   }
   if (outPool->data != pool->data) return invalid("the pool result must alias operand 5");
@@ -357,14 +362,24 @@ XLA_FFI_Error* GatedDeltaChunkedHandler(XLA_FFI_CallFrame* frame)
   sa.struct_size = XLA_FFI_Stream_Get_Args_STRUCT_SIZE;
   sa.ctx = frame->ctx;
   if (XLA_FFI_Error* err = api->XLA_FFI_Stream_Get(&sa)) return err;
-  auto launch = [&](auto* statePool) {
+  auto launch = [&](auto* statePool, auto* qPtr, auto* outPtr) {
+    using QkvT = std::remove_const_t<std::remove_pointer_t<decltype(qPtr)>>;
     return gdr::LaunchChunked(
-        static_cast<const float*>(q->data), static_cast<const float*>(arg(1)->data), static_cast<const float*>(v->data),
+        qPtr, static_cast<const QkvT*>(k->data), static_cast<const QkvT*>(v->data),
         static_cast<const float*>(arg(3)->data), static_cast<const float*>(arg(4)->data), statePool,
-        static_cast<const int*>(slots->data), static_cast<const int*>(arg(7)->data), static_cast<float*>(ret(0)->data),
-        scratch->data, sh, static_cast<cudaStream_t>(sa.stream), cm);
+        static_cast<const int*>(slots->data), static_cast<const int*>(arg(7)->data),
+        outPtr, scratch->data, sh, static_cast<cudaStream_t>(sa.stream), cm);
   };
-  const cudaError_t e = bf16 ? launch(static_cast<__nv_bfloat16*>(pool->data)) : launch(static_cast<float*>(pool->data));
+  auto dispatchOut = [&](auto* statePool, auto* qPtr) {
+    return outBf16 ? launch(statePool, qPtr, static_cast<__nv_bfloat16*>(outBuf->data))
+                   : launch(statePool, qPtr, static_cast<float*>(outBuf->data));
+  };
+  auto dispatchQkv = [&](auto* statePool) {
+    return qkvBf16 ? dispatchOut(statePool, static_cast<const __nv_bfloat16*>(q->data))
+                   : dispatchOut(statePool, static_cast<const float*>(q->data));
+  };
+  const cudaError_t e = stateBf16 ? dispatchQkv(static_cast<__nv_bfloat16*>(pool->data))
+                                  : dispatchQkv(static_cast<float*>(pool->data));
   if (e != cudaSuccess) return Fail(api, XLA_FFI_Error_Code_INTERNAL, std::string("tlaloc_gated_delta_chunked: ") + cudaGetErrorString(e));
   return nullptr;
 }
@@ -631,6 +646,7 @@ XLA_FFI_Error* IndexerTopkHandler(XLA_FFI_CallFrame* frame)
 //   operands (3): streams bf16 [R,N,D], normGain bf16/f32 [N*D], injectW bf16/f32 [N*D,N]
 //   results  (4): flatFp8 f8e4m3fn [R,N*D], aScale f32 [R], invRms f32 [R,N], nextWts f32 [R,N]
 //   operands (5): + prevOut f32/bf16 [R,D], prevWts f32 [R,N]
+//   operands (7): + prevOut f32/bf16 [R,D], prevWts f32 [R,N], prevScaleA f32 [R], prevScaleB f32 [D]
 //   results  (5): streamsOut bf16 [R,N,D], flatFp8, aScale, invRms, nextWts
 //   attrs       : eps f32 (default 1e-6)
 XLA_FFI_Error* HcPrepHandler(XLA_FFI_CallFrame* frame)
@@ -647,9 +663,10 @@ XLA_FFI_Error* HcPrepHandler(XLA_FFI_CallFrame* frame)
   const XLA_FFI_Api* api = frame->api;
   if (frame->stage != XLA_FFI_ExecutionStage_EXECUTE) return nullptr;
   auto invalid = [&](const std::string& m) { return Fail(api, XLA_FFI_Error_Code_INVALID_ARGUMENT, "tlaloc_hc_prep: " + m); };
-  const bool fuseInject = frame->args.size == 5;
+  const bool fuseInject = frame->args.size == 5 || frame->args.size == 7;
+  const bool scalePrev = frame->args.size == 7;
   if (fuseInject ? frame->rets.size != 5 : (frame->args.size != 3 || frame->rets.size != 4)) {
-    return invalid("takes 3 operands / 4 results or 5 operands / 5 results");
+    return invalid("takes 3 operands / 4 results or 5/7 operands / 5 results");
   }
   auto arg = [&](int i) { return static_cast<XLA_FFI_Buffer*>(frame->args.args[i]); };
   auto ret = [&](int i) { return static_cast<XLA_FFI_Buffer*>(frame->rets.rets[i]); };
@@ -676,6 +693,8 @@ XLA_FFI_Error* HcPrepHandler(XLA_FFI_CallFrame* frame)
   const void* prevOut = nullptr;
   bool prevBf16 = false;
   const float* prevWts = nullptr;
+  const float* prevScaleA = nullptr;
+  const float* prevScaleB = nullptr;
   __nv_bfloat16* streamsOut = nullptr;
   int ro = 0;
   if (fuseInject) {
@@ -689,6 +708,14 @@ XLA_FFI_Error* HcPrepHandler(XLA_FFI_CallFrame* frame)
     prevOut = po->data;
     prevWts = static_cast<const float*>(pw->data);
     streamsOut = static_cast<__nv_bfloat16*>(so->data);
+    if (scalePrev) {
+      const XLA_FFI_Buffer *psa = arg(5), *psb = arg(6);
+      if (psa->dtype != XLA_FFI_DataType_F32 || psb->dtype != XLA_FFI_DataType_F32) {
+        return invalid("prevScaleA and prevScaleB must be f32");
+      }
+      prevScaleA = static_cast<const float*>(psa->data);
+      prevScaleB = static_cast<const float*>(psb->data);
+    }
     ro = 1;
   }
   const XLA_FFI_Buffer *fp8 = ret(ro), *aScale = ret(ro + 1), *invRms = ret(ro + 2), *nextWts = ret(ro + 3);
@@ -703,7 +730,7 @@ XLA_FFI_Error* HcPrepHandler(XLA_FFI_CallFrame* frame)
   if (XLA_FFI_Error* err = api->XLA_FFI_Stream_Get(&sa)) return err;
   const cudaError_t e = hc::LaunchPrep(
       static_cast<const __nv_bfloat16*>(streams->data), gain->data, gainBf16, injW->data, injBf16,
-      prevOut, prevBf16, prevWts, fuseInject, streamsOut,
+      prevOut, prevBf16, prevWts, fuseInject, prevScaleA, prevScaleB, streamsOut,
       static_cast<uint8_t*>(fp8->data), static_cast<float*>(aScale->data),
       static_cast<float*>(invRms->data), static_cast<float*>(nextWts->data),
       sh, static_cast<cudaStream_t>(sa.stream));
@@ -715,6 +742,7 @@ XLA_FFI_Error* HcPrepHandler(XLA_FFI_CallFrame* frame)
 //   operands (6): streams bf16 [R,N,D], invRms f32 [R,N], normGain bf16/f32 [N*D],
 //                 rawUp bf16/f32 [R,N*D], upScaleA f32 [R], upScaleB f32 [N*D]
 //   results  (1): x f32 [R,D]
+//   results  (3): x f32 [R,D], xFp8 f8e4m3fn [R,D], xScale f32 [R]
 XLA_FFI_Error* HcMixHandler(XLA_FFI_CallFrame* frame)
 {
   for (XLA_FFI_InternalExtension* ext = frame->extension_start; ext != nullptr; ext = ext->next) {
@@ -729,7 +757,10 @@ XLA_FFI_Error* HcMixHandler(XLA_FFI_CallFrame* frame)
   const XLA_FFI_Api* api = frame->api;
   if (frame->stage != XLA_FFI_ExecutionStage_EXECUTE) return nullptr;
   auto invalid = [&](const std::string& m) { return Fail(api, XLA_FFI_Error_Code_INVALID_ARGUMENT, "tlaloc_hc_mix: " + m); };
-  if (frame->args.size != 6 || frame->rets.size != 1) return invalid("takes 6 operands and 1 result");
+  const bool emitFp8 = frame->rets.size == 3;
+  if (frame->args.size != 6 || (frame->rets.size != 1 && !emitFp8)) {
+    return invalid("takes 6 operands and 1 or 3 results");
+  }
   auto arg = [&](int i) { return static_cast<XLA_FFI_Buffer*>(frame->args.args[i]); };
   auto ret = [&](int i) { return static_cast<XLA_FFI_Buffer*>(frame->rets.rets[i]); };
   const XLA_FFI_Buffer *streams = arg(0), *invRms = arg(1), *gain = arg(2), *rawUp = arg(3), *saBuf = arg(4), *sbBuf = arg(5), *xOut = ret(0);
@@ -742,6 +773,16 @@ XLA_FFI_Error* HcMixHandler(XLA_FFI_CallFrame* frame)
       saBuf->dtype != XLA_FFI_DataType_F32 || sbBuf->dtype != XLA_FFI_DataType_F32 ||
       xOut->dtype != XLA_FFI_DataType_F32) {
     return invalid("unexpected operand or result ranks/dtypes");
+  }
+  uint8_t* xFp8 = nullptr;
+  float* xScale = nullptr;
+  if (emitFp8) {
+    const XLA_FFI_Buffer *fp8Buf = ret(1), *scBuf = ret(2);
+    if (fp8Buf->dtype != XLA_FFI_DataType_F8E4M3FN || scBuf->dtype != XLA_FFI_DataType_F32) {
+      return invalid("xFp8 must be f8e4m3fn and xScale must be f32");
+    }
+    xFp8 = static_cast<uint8_t*>(fp8Buf->data);
+    xScale = static_cast<float*>(scBuf->data);
   }
   hc::Shape sh;
   sh.R = static_cast<int>(streams->dims[0]);
@@ -756,8 +797,160 @@ XLA_FFI_Error* HcMixHandler(XLA_FFI_CallFrame* frame)
       static_cast<const __nv_bfloat16*>(streams->data), static_cast<const float*>(invRms->data),
       gain->data, gainBf16, rawUp->data, upBf16,
       static_cast<const float*>(saBuf->data), static_cast<const float*>(sbBuf->data),
-      static_cast<float*>(xOut->data), sh, static_cast<cudaStream_t>(sa.stream));
+      static_cast<float*>(xOut->data), xFp8, xScale, sh, static_cast<cudaStream_t>(sa.stream));
   if (e != cudaSuccess) return Fail(api, XLA_FFI_Error_Code_INTERNAL, std::string("tlaloc_hc_mix: ") + cudaGetErrorString(e));
+  return nullptr;
+}
+
+// tlaloc_gdn_prep (GDN_PREP): fused FP8 scale + K=4 causal conv + SiLU + L2-norm + split.
+//   operands (7): rawQkvz bf16 [R, C+Vw], scaleA f32 [R], scaleB f32 [C+Vw], convW f32 [4, C],
+//                 pool f32 [S, 3, C], slots i32 [B, T], positions i32 [B, T]
+//            (9): + commitRows i32 [B, 3], convRecords f32 [S, Rrec, C]
+//   results  (5): qn bf16 [B,T,Hk,Dk], kn bf16 [B,T,Hk,Dk], v bf16 [B,T,Hv,Dv], z bf16 [R,Vw],
+//                 poolOut (aliases operand 4)
+//            (6): + convRecordsOut (aliases operand 8)
+XLA_FFI_Error* GdnPrepHandler(XLA_FFI_CallFrame* frame)
+{
+  for (XLA_FFI_InternalExtension* ext = frame->extension_start; ext != nullptr; ext = ext->next) {
+    if (ext->type == XLA_FFI_Extension_Metadata) {
+      XLA_FFI_Metadata* md = reinterpret_cast<XLA_FFI_Metadata_Extension*>(ext)->metadata;
+      md->api_version.major_version = XLA_FFI_API_MAJOR;
+      md->api_version.minor_version = XLA_FFI_API_MINOR;
+      md->traits = XLA_FFI_HANDLER_TRAITS_COMMAND_BUFFER_COMPATIBLE;
+      return nullptr;
+    }
+  }
+  const XLA_FFI_Api* api = frame->api;
+  if (frame->stage != XLA_FFI_ExecutionStage_EXECUTE) return nullptr;
+  auto invalid = [&](const std::string& m) { return Fail(api, XLA_FFI_Error_Code_INVALID_ARGUMENT, "tlaloc_gdn_prep: " + m); };
+  const bool committed = frame->args.size == 9;
+  if (committed ? frame->rets.size != 6 : (frame->args.size != 7 || frame->rets.size != 5)) {
+    return invalid("takes 7 operands / 5 results, or 9 / 6 when committed");
+  }
+  auto arg = [&](int i) { return static_cast<XLA_FFI_Buffer*>(frame->args.args[i]); };
+  auto ret = [&](int i) { return static_cast<XLA_FFI_Buffer*>(frame->rets.rets[i]); };
+  const XLA_FFI_Buffer *raw = arg(0), *sA = arg(1), *sB = arg(2), *w = arg(3), *pool = arg(4), *slots = arg(5), *pos = arg(6);
+  const XLA_FFI_Buffer *qn = ret(0), *kn = ret(1), *v = ret(2), *z = ret(3), *poolOut = ret(4);
+  if (raw->rank != 2 || raw->dtype != XLA_FFI_DataType_BF16 ||
+      sA->dtype != XLA_FFI_DataType_F32 || sB->dtype != XLA_FFI_DataType_F32 ||
+      w->rank != 2 || w->dtype != XLA_FFI_DataType_F32 || w->dims[0] != 4 ||
+      pool->rank != 3 || pool->dtype != XLA_FFI_DataType_F32 || pool->dims[1] != 3 ||
+      slots->rank != 2 || slots->dtype != XLA_FFI_DataType_S32 ||
+      pos->rank != 2 || pos->dtype != XLA_FFI_DataType_S32 ||
+      qn->rank != 4 || qn->dtype != XLA_FFI_DataType_BF16 ||
+      kn->rank != 4 || kn->dtype != XLA_FFI_DataType_BF16 ||
+      v->rank != 4 || v->dtype != XLA_FFI_DataType_BF16 ||
+      z->rank != 2 || z->dtype != XLA_FFI_DataType_BF16) {
+    return invalid("unexpected operand or result ranks/dtypes");
+  }
+  if (poolOut->data != pool->data) return invalid("pool result must alias operand 4");
+  cconv::Commit cm;
+  if (committed) {
+    const XLA_FFI_Buffer *rows = arg(7), *rec = arg(8);
+    if (rows->dtype != XLA_FFI_DataType_S32 || rec->dtype != XLA_FFI_DataType_F32 || rec->rank != 3) {
+      return invalid("unexpected commit or records operand");
+    }
+    if (ret(5)->data != rec->data) return invalid("records result must alias operand 8");
+    cm.rows = static_cast<const int*>(rows->data);
+    cm.records = static_cast<const float*>(rec->data);
+    cm.R = static_cast<int>(rec->dims[1]);
+    cm.committed = true;
+  }
+  gdn_prep::Shape sh;
+  sh.B = static_cast<int>(qn->dims[0]);
+  sh.T = static_cast<int>(qn->dims[1]);
+  sh.Hk = static_cast<int>(qn->dims[2]);
+  sh.Dk = static_cast<int>(qn->dims[3]);
+  sh.Hv = static_cast<int>(v->dims[2]);
+  sh.Dv = static_cast<int>(v->dims[3]);
+  sh.S = static_cast<int>(pool->dims[0]);
+  XLA_FFI_Stream_Get_Args sa;
+  std::memset(&sa, 0, sizeof(sa));
+  sa.struct_size = XLA_FFI_Stream_Get_Args_STRUCT_SIZE;
+  sa.ctx = frame->ctx;
+  if (XLA_FFI_Error* err = api->XLA_FFI_Stream_Get(&sa)) return err;
+  const cudaError_t e = gdn_prep::Launch(
+      static_cast<const __nv_bfloat16*>(raw->data), static_cast<const float*>(sA->data),
+      static_cast<const float*>(sB->data), static_cast<const float*>(w->data),
+      static_cast<float*>(pool->data), static_cast<const int*>(slots->data),
+      static_cast<const int*>(pos->data), static_cast<__nv_bfloat16*>(qn->data),
+      static_cast<__nv_bfloat16*>(kn->data), static_cast<__nv_bfloat16*>(v->data),
+      static_cast<__nv_bfloat16*>(z->data), sh, static_cast<cudaStream_t>(sa.stream), cm);
+  if (e != cudaSuccess) return Fail(api, XLA_FFI_Error_Code_INTERNAL, std::string("tlaloc_gdn_prep: ") + cudaGetErrorString(e));
+  return nullptr;
+}
+
+// tlaloc_gdn_out_norm_fp8 (GDN_OUT_NORM_FP8): fused optional per-head RMSNorm(o) * act(z) + FP8 quant.
+//   operands (2 or 3): o bf16/f32 [R, W], z bf16/f32 [R, W], [w bf16/f32 [Dv] when do_norm=1]
+//   results  (2): outFp8 f8e4m3fn [R, W], aScale f32 [R]
+//   attrs       : hv s32, dv s32, eps f32, sigmoid_gate s32
+XLA_FFI_Error* GdnOutNormFp8Handler(XLA_FFI_CallFrame* frame)
+{
+  for (XLA_FFI_InternalExtension* ext = frame->extension_start; ext != nullptr; ext = ext->next) {
+    if (ext->type == XLA_FFI_Extension_Metadata) {
+      XLA_FFI_Metadata* md = reinterpret_cast<XLA_FFI_Metadata_Extension*>(ext)->metadata;
+      md->api_version.major_version = XLA_FFI_API_MAJOR;
+      md->api_version.minor_version = XLA_FFI_API_MINOR;
+      md->traits = XLA_FFI_HANDLER_TRAITS_COMMAND_BUFFER_COMPATIBLE;
+      return nullptr;
+    }
+  }
+  const XLA_FFI_Api* api = frame->api;
+  if (frame->stage != XLA_FFI_ExecutionStage_EXECUTE) return nullptr;
+  auto invalid = [&](const std::string& m) { return Fail(api, XLA_FFI_Error_Code_INVALID_ARGUMENT, "tlaloc_gdn_out_norm_fp8: " + m); };
+  const bool doNorm = frame->args.size == 3;
+  if ((!doNorm && frame->args.size != 2) || frame->rets.size != 2) {
+    return invalid("takes 2 or 3 operands and returns 2 results");
+  }
+  auto arg = [&](int i) { return static_cast<XLA_FFI_Buffer*>(frame->args.args[i]); };
+  auto ret = [&](int i) { return static_cast<XLA_FFI_Buffer*>(frame->rets.rets[i]); };
+  const XLA_FFI_Buffer *o = arg(0), *z = arg(1), *fp8 = ret(0), *aScale = ret(1);
+  const bool oBf16 = o->dtype == XLA_FFI_DataType_BF16;
+  const bool zBf16 = z->dtype == XLA_FFI_DataType_BF16;
+  if (o->rank != 2 || (!oBf16 && o->dtype != XLA_FFI_DataType_F32) ||
+      z->rank != 2 || (!zBf16 && z->dtype != XLA_FFI_DataType_F32) ||
+      fp8->rank != 2 || fp8->dtype != XLA_FFI_DataType_F8E4M3FN ||
+      aScale->rank != 1 || aScale->dtype != XLA_FFI_DataType_F32) {
+    return invalid("unexpected operand or result ranks/dtypes");
+  }
+  const void* wData = nullptr;
+  bool wBf16 = false;
+  if (doNorm) {
+    const XLA_FFI_Buffer* w = arg(2);
+    wBf16 = w->dtype == XLA_FFI_DataType_BF16;
+    if (w->rank != 1 || (!wBf16 && w->dtype != XLA_FFI_DataType_F32)) return invalid("w must be 1D bf16 or f32");
+    wData = w->data;
+  }
+  gdn_out::Shape sh;
+  sh.R = static_cast<int>(o->dims[0]);
+  sh.Hv = 1;
+  sh.Dv = static_cast<int>(o->dims[1]);
+  sh.doNorm = doNorm;
+  for (int64_t i = 0; i < frame->attrs.size; ++i) {
+    const XLA_FFI_ByteSpan* name = frame->attrs.names[i];
+    if (frame->attrs.types[i] != XLA_FFI_AttrType_SCALAR) continue;
+    const XLA_FFI_Scalar* sc = static_cast<XLA_FFI_Scalar*>(frame->attrs.attrs[i]);
+    if (name->len == 2 && std::memcmp(name->ptr, "hv", 2) == 0 && sc->dtype == XLA_FFI_DataType_S32) {
+      sh.Hv = *static_cast<const int32_t*>(sc->value);
+    } else if (name->len == 2 && std::memcmp(name->ptr, "dv", 2) == 0 && sc->dtype == XLA_FFI_DataType_S32) {
+      sh.Dv = *static_cast<const int32_t*>(sc->value);
+    } else if (name->len == 3 && std::memcmp(name->ptr, "eps", 3) == 0 && sc->dtype == XLA_FFI_DataType_F32) {
+      sh.eps = *static_cast<const float*>(sc->value);
+    } else if (name->len == 12 && std::memcmp(name->ptr, "sigmoid_gate", 12) == 0 && sc->dtype == XLA_FFI_DataType_S32) {
+      sh.sigmoidGate = *static_cast<const int32_t*>(sc->value) != 0;
+    }
+  }
+  if (static_cast<int64_t>(sh.Hv) * sh.Dv != o->dims[1]) return invalid("hv * dv must equal o width");
+  XLA_FFI_Stream_Get_Args sa;
+  std::memset(&sa, 0, sizeof(sa));
+  sa.struct_size = XLA_FFI_Stream_Get_Args_STRUCT_SIZE;
+  sa.ctx = frame->ctx;
+  if (XLA_FFI_Error* err = api->XLA_FFI_Stream_Get(&sa)) return err;
+  const cudaError_t e = gdn_out::Launch(
+      o->data, oBf16, z->data, zBf16, wData, wBf16,
+      static_cast<uint8_t*>(fp8->data), static_cast<float*>(aScale->data), sh,
+      static_cast<cudaStream_t>(sa.stream));
+  if (e != cudaSuccess) return Fail(api, XLA_FFI_Error_Code_INTERNAL, std::string("tlaloc_gdn_out_norm_fp8: ") + cudaGetErrorString(e));
   return nullptr;
 }
 
@@ -784,6 +977,7 @@ extern "C" __attribute__((visibility("default"))) const char* TlalocRegisterKern
                  {"tlaloc_moe_fp4", &MoeFp4Handler},
                  {"tlaloc_gated_delta", &GatedDeltaHandler}, {"tlaloc_gated_delta_chunked", &GatedDeltaChunkedHandler},
                  {"tlaloc_causal_conv1d", &CausalConv1dHandler},
+                 {"tlaloc_gdn_prep", &GdnPrepHandler}, {"tlaloc_gdn_out_norm_fp8", &GdnOutNormFp8Handler},
                  {"tlaloc_hc_prep", &HcPrepHandler}, {"tlaloc_hc_mix", &HcMixHandler},
                  {"tlaloc_moe_route", &MoeRouteHandler}, {"tlaloc_sample", &SampleHandler},
                  {"tlaloc_indexer_topk", &IndexerTopkHandler}};

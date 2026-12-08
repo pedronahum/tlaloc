@@ -1198,6 +1198,8 @@ object DxirInterpreter {
             OpKind.INDEXER_TOPK -> evalIndexerTopk(op, env, multiResults)
             OpKind.GATED_RESIDUAL_PREP -> evalGatedResidualPrep(op, env, multiResults)
             OpKind.GATED_RESIDUAL_MIX -> evalGatedResidualMix(op, env, multiResults)
+            OpKind.GDN_PREP -> evalGdnPrep(op, env, multiResults)
+            OpKind.GDN_OUT_NORM_FP8 -> evalGdnOutNormFp8(op, env, multiResults)
             OpKind.SAMPLE_TOKENS -> evalSampleTokens(op, env, multiResults)
             OpKind.NVFP4_MATMUL -> evalNvfp4Matmul(op, env, multiResults)
             OpKind.NVFP4_EMBEDDING -> evalNvfp4Embedding(op, env, multiResults)
@@ -2400,6 +2402,8 @@ object DxirInterpreter {
             p, f(0), f(1), f(2),
             if (p.fuseInject) f(3) else null,
             if (p.fuseInject) f(4) else null,
+            if (p.scalePrev) f(5) else null,
+            if (p.scalePrev) f(6) else null,
         )
         for (i in 1 until outs.size) multiResults[multiResultKey(op.id, i)] = outs[i]
         return outs[0]
@@ -2412,7 +2416,41 @@ object DxirInterpreter {
     ): FloatArray {
         val p = io.tlaloc.ir.GatedResidualMixAttrs.parse(op, "DxirInterpreter")
         fun f(i: Int) = evalNode(op.operands[i], env, multiResults)
-        return io.tlaloc.ir.GatedResidualMixAttrs.reference(p, f(0), f(1), f(2), f(3), f(4), f(5))
+        val outs = io.tlaloc.ir.GatedResidualMixAttrs.referenceMulti(p, f(0), f(1), f(2), f(3), f(4), f(5))
+        for (i in 1 until outs.size) multiResults[multiResultKey(op.id, i)] = outs[i]
+        return outs[0]
+    }
+
+    private fun evalGdnPrep(
+        op: DxirOp,
+        env: MutableMap<Int, FloatArray>,
+        multiResults: MutableMap<Long, FloatArray>,
+    ): FloatArray {
+        val p = io.tlaloc.ir.GdnPrepAttrs.parse(op, "DxirInterpreter")
+        fun f(i: Int) = evalNode(op.operands[i], env, multiResults)
+        val outs = io.tlaloc.ir.GdnPrepAttrs.reference(
+            p, f(0), f(1), f(2), f(3), f(4),
+            evalCsrIntOperand(op, 5, "slots", env, multiResults),
+            evalCsrIntOperand(op, 6, "positions", env, multiResults),
+            if (p.committed) evalCsrIntOperand(op, 7, "commit", env, multiResults) else null,
+            if (p.committed) f(8) else null,
+        )
+        for (i in 1 until outs.size) multiResults[multiResultKey(op.id, i)] = outs[i]
+        return outs[0]
+    }
+
+    private fun evalGdnOutNormFp8(
+        op: DxirOp,
+        env: MutableMap<Int, FloatArray>,
+        multiResults: MutableMap<Long, FloatArray>,
+    ): FloatArray {
+        val p = io.tlaloc.ir.GdnOutNormFp8Attrs.parse(op, "DxirInterpreter")
+        fun f(i: Int) = evalNode(op.operands[i], env, multiResults)
+        val outs = io.tlaloc.ir.GdnOutNormFp8Attrs.reference(
+            p, f(0), f(1), if (p.doNorm) f(2) else null,
+        )
+        for (i in 1 until outs.size) multiResults[multiResultKey(op.id, i)] = outs[i]
+        return outs[0]
     }
 
     /** [OpKind.CAUSAL_CONV1D] through [LinearStateWalk.causalConv1d]; the new pool is result 1. */
