@@ -257,6 +257,7 @@ tasks.register<JavaExec>("visualizeModel") {
     val tools = kotlin.jvm().compilations.getByName("tools")
     dependsOn(tools.compileTaskProvider)
     classpath(tools.output.allOutputs, tools.runtimeDependencyFiles)
+    workingDir = rootProject.projectDir
     mainClass.set("io.tlaloc.maestro.serving.VisualizeModelKt")
 }
 

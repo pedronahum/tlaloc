@@ -38,6 +38,7 @@ fun main(args: Array<String>) {
     var title: String? = null
     var bandwidth = 273.0
     var servePort: Int? = null
+    var bindHost = "127.0.0.1"
 
     for (raw in args) {
         val eq = raw.indexOf('=')
@@ -45,13 +46,14 @@ fun main(args: Array<String>) {
         val key = raw.substring(0, eq).trim()
         val value = raw.substring(eq + 1).trim()
         when (key) {
-            "artifact" -> artifactPath = Path.of(value)
+            "artifact" -> artifactPath = expandPath(value)
             "profile" -> profiles.add(parseProfileSpec(value))
-            "out" -> outPath = Path.of(value)
-            "json" -> jsonPath = Path.of(value)
+            "out" -> outPath = expandPath(value)
+            "json" -> jsonPath = expandPath(value)
             "title" -> title = value
             "bandwidth" -> bandwidth = value.toDouble()
             "serve" -> servePort = value.toInt()
+            "bind" -> bindHost = value
             else -> throw IllegalArgumentException("visualizeModel: unknown option '$key'")
         }
     }
@@ -71,7 +73,7 @@ fun main(args: Array<String>) {
 
     if (servePort != null) {
         val bytes = Files.readAllBytes(htmlFile)
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", servePort), 0)
+        val server = HttpServer.create(InetSocketAddress(bindHost, servePort), 0)
         server.createContext("/") { ex ->
             ex.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
             ex.sendResponseHeaders(200, bytes.size.toLong())
@@ -84,10 +86,13 @@ fun main(args: Array<String>) {
             ex.responseBody.use { it.write(jb) }
         }
         server.start()
-        println("Serving visualizer at http://127.0.0.1:$servePort/ (Ctrl+C to stop)")
+        println("Serving visualizer at http://$bindHost:$servePort/ (Ctrl+C to stop)")
         Thread.currentThread().join()
     }
 }
+
+private fun expandPath(raw: String): Path =
+    if (raw.startsWith("~/")) Path.of(System.getProperty("user.home"), raw.removePrefix("~/")) else Path.of(raw)
 
 private fun parseProfileSpec(spec: String): NsysProfileReader.ProfileInput {
     // Split optional @key=val modifiers from the right
@@ -114,8 +119,8 @@ private fun parseProfileSpec(spec: String): NsysProfileReader.ProfileInput {
     }
     return NsysProfileReader.ProfileInput(
         label = segs[0],
-        sqlitePath = Path.of(segs[1]),
-        xlaDumpDir = segs.getOrNull(2)?.takeIf { it.isNotBlank() }?.let { Path.of(it) },
+        sqlitePath = expandPath(segs[1]),
+        xlaDumpDir = segs.getOrNull(2)?.takeIf { it.isNotBlank() }?.let { expandPath(it) },
         tokensProcessed = tokens,
         executionIndex = execIdx,
         workloadType = workloadType,
