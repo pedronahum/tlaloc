@@ -20,12 +20,13 @@ public final class io/tlaloc/ir/AllReduceAttrs$Parsed {
 public final class io/tlaloc/ir/CausalConv1dAttrs {
 	public static final field COMMIT Ljava/lang/String;
 	public static final field INSTANCE Lio/tlaloc/ir/CausalConv1dAttrs;
+	public static final field SILU Ljava/lang/String;
 	public final fun parse (Lio/tlaloc/ir/DxirOp;Ljava/lang/String;)Lio/tlaloc/ir/CausalConv1dAttrs$Parsed;
 }
 
 public final class io/tlaloc/ir/CausalConv1dAttrs$Parsed {
-	public fun <init> (IIIIIZLio/tlaloc/ir/GatedDeltaRuleAttrs$Commit;I)V
-	public synthetic fun <init> (IIIIIZLio/tlaloc/ir/GatedDeltaRuleAttrs$Commit;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (IIIIIZLio/tlaloc/ir/GatedDeltaRuleAttrs$Commit;IZ)V
+	public synthetic fun <init> (IIIIIZLio/tlaloc/ir/GatedDeltaRuleAttrs$Commit;IZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()I
 	public final fun component2 ()I
 	public final fun component3 ()I
@@ -34,8 +35,9 @@ public final class io/tlaloc/ir/CausalConv1dAttrs$Parsed {
 	public final fun component6 ()Z
 	public final fun component7 ()Lio/tlaloc/ir/GatedDeltaRuleAttrs$Commit;
 	public final fun component8 ()I
-	public final fun copy (IIIIIZLio/tlaloc/ir/GatedDeltaRuleAttrs$Commit;I)Lio/tlaloc/ir/CausalConv1dAttrs$Parsed;
-	public static synthetic fun copy$default (Lio/tlaloc/ir/CausalConv1dAttrs$Parsed;IIIIIZLio/tlaloc/ir/GatedDeltaRuleAttrs$Commit;IILjava/lang/Object;)Lio/tlaloc/ir/CausalConv1dAttrs$Parsed;
+	public final fun component9 ()Z
+	public final fun copy (IIIIIZLio/tlaloc/ir/GatedDeltaRuleAttrs$Commit;IZ)Lio/tlaloc/ir/CausalConv1dAttrs$Parsed;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/CausalConv1dAttrs$Parsed;IIIIIZLio/tlaloc/ir/GatedDeltaRuleAttrs$Commit;IZILjava/lang/Object;)Lio/tlaloc/ir/CausalConv1dAttrs$Parsed;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBatch ()I
 	public final fun getChannels ()I
@@ -44,6 +46,7 @@ public final class io/tlaloc/ir/CausalConv1dAttrs$Parsed {
 	public final fun getNumSlots ()I
 	public final fun getPerTokenWrites ()Z
 	public final fun getRecordTokens ()I
+	public final fun getSilu ()Z
 	public final fun getTokens ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -456,6 +459,62 @@ public final class io/tlaloc/ir/GatedDeltaRuleAttrs$Parsed {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/tlaloc/ir/GatedResidualMixAttrs {
+	public static final field INSTANCE Lio/tlaloc/ir/GatedResidualMixAttrs;
+	public final fun parse (Lio/tlaloc/ir/DxirOp;Ljava/lang/String;)Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;
+	public final fun reference (Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;[F[F[F[F[F[F)[F
+	public final fun referenceMulti (Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;[F[F[F[F[F[F)Ljava/util/List;
+}
+
+public final class io/tlaloc/ir/GatedResidualMixAttrs$Parsed {
+	public fun <init> (IIIZ)V
+	public synthetic fun <init> (IIIZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()Z
+	public final fun copy (IIIZ)Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;IIIZILjava/lang/Object;)Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEmitFp8 ()Z
+	public final fun getFlatDim ()I
+	public final fun getHidden ()I
+	public final fun getRows ()I
+	public final fun getStreams ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/ir/GatedResidualPrepAttrs {
+	public static final field EPS Ljava/lang/String;
+	public static final field INSTANCE Lio/tlaloc/ir/GatedResidualPrepAttrs;
+	public final fun parse (Lio/tlaloc/ir/DxirOp;Ljava/lang/String;)Lio/tlaloc/ir/GatedResidualPrepAttrs$Parsed;
+	public final fun reference (Lio/tlaloc/ir/GatedResidualPrepAttrs$Parsed;[F[F[F[F[F[F[F)Ljava/util/List;
+	public static synthetic fun reference$default (Lio/tlaloc/ir/GatedResidualPrepAttrs;Lio/tlaloc/ir/GatedResidualPrepAttrs$Parsed;[F[F[F[F[F[F[FILjava/lang/Object;)Ljava/util/List;
+}
+
+public final class io/tlaloc/ir/GatedResidualPrepAttrs$Parsed {
+	public fun <init> (IIIZZD)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()Z
+	public final fun component5 ()Z
+	public final fun component6 ()D
+	public final fun copy (IIIZZD)Lio/tlaloc/ir/GatedResidualPrepAttrs$Parsed;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/GatedResidualPrepAttrs$Parsed;IIIZZDILjava/lang/Object;)Lio/tlaloc/ir/GatedResidualPrepAttrs$Parsed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEps ()D
+	public final fun getFlatDim ()I
+	public final fun getFuseInject ()Z
+	public final fun getHidden ()I
+	public final fun getRows ()I
+	public final fun getScalePrev ()Z
+	public final fun getStreams ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/tlaloc/ir/GatherScatterAttrs {
 	public static final field INSTANCE Lio/tlaloc/ir/GatherScatterAttrs;
 	public final fun evaluate (Lio/tlaloc/ir/DxirOp;[DLjava/lang/String;)[D
@@ -473,6 +532,77 @@ public final class io/tlaloc/ir/GatherScatterAttrs$Parsed {
 	public final fun getGroupSize ()I
 	public final fun getGroups ()Ljava/util/List;
 	public final fun getPlaceOfReplicaZero ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/ir/GdnOutNormFp8Attrs {
+	public static final field DV Ljava/lang/String;
+	public static final field EPS Ljava/lang/String;
+	public static final field HV Ljava/lang/String;
+	public static final field INSTANCE Lio/tlaloc/ir/GdnOutNormFp8Attrs;
+	public static final field SIGMOID_GATE Ljava/lang/String;
+	public final fun parse (Lio/tlaloc/ir/DxirOp;Ljava/lang/String;)Lio/tlaloc/ir/GdnOutNormFp8Attrs$Parsed;
+	public final fun reference (Lio/tlaloc/ir/GdnOutNormFp8Attrs$Parsed;[F[F[F)Ljava/util/List;
+}
+
+public final class io/tlaloc/ir/GdnOutNormFp8Attrs$Parsed {
+	public fun <init> (IIIDZZ)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()D
+	public final fun component5 ()Z
+	public final fun component6 ()Z
+	public final fun copy (IIIDZZ)Lio/tlaloc/ir/GdnOutNormFp8Attrs$Parsed;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/GdnOutNormFp8Attrs$Parsed;IIIDZZILjava/lang/Object;)Lio/tlaloc/ir/GdnOutNormFp8Attrs$Parsed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDoNorm ()Z
+	public final fun getDv ()I
+	public final fun getEps ()D
+	public final fun getHv ()I
+	public final fun getRows ()I
+	public final fun getSigmoidGate ()Z
+	public final fun getWidth ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/ir/GdnPrepAttrs {
+	public static final field INSTANCE Lio/tlaloc/ir/GdnPrepAttrs;
+	public final fun parse (Lio/tlaloc/ir/DxirOp;Ljava/lang/String;)Lio/tlaloc/ir/GdnPrepAttrs$Parsed;
+	public final fun reference (Lio/tlaloc/ir/GdnPrepAttrs$Parsed;[F[F[F[F[F[I[I[I[F)Ljava/util/List;
+}
+
+public final class io/tlaloc/ir/GdnPrepAttrs$Parsed {
+	public fun <init> (IIIIIIIZI)V
+	public synthetic fun <init> (IIIIIIIZIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun component6 ()I
+	public final fun component7 ()I
+	public final fun component8 ()Z
+	public final fun component9 ()I
+	public final fun copy (IIIIIIIZI)Lio/tlaloc/ir/GdnPrepAttrs$Parsed;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/GdnPrepAttrs$Parsed;IIIIIIIZIILjava/lang/Object;)Lio/tlaloc/ir/GdnPrepAttrs$Parsed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBatch ()I
+	public final fun getCommitted ()Z
+	public final fun getConvChannels ()I
+	public final fun getKeyDim ()I
+	public final fun getKeyHeads ()I
+	public final fun getKeyWidth ()I
+	public final fun getNumSlots ()I
+	public final fun getRecordTokens ()I
+	public final fun getRows ()I
+	public final fun getTokens ()I
+	public final fun getTotalWidth ()I
+	public final fun getValueDim ()I
+	public final fun getValueHeads ()I
+	public final fun getValueWidth ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -794,7 +924,11 @@ public final class io/tlaloc/ir/OpKind : java/lang/Enum {
 	public static final field EXPM1 Lio/tlaloc/ir/OpKind;
 	public static final field FP8_MATMUL Lio/tlaloc/ir/OpKind;
 	public static final field GATED_DELTA_RULE Lio/tlaloc/ir/OpKind;
+	public static final field GATED_RESIDUAL_MIX Lio/tlaloc/ir/OpKind;
+	public static final field GATED_RESIDUAL_PREP Lio/tlaloc/ir/OpKind;
 	public static final field GATHER Lio/tlaloc/ir/OpKind;
+	public static final field GDN_OUT_NORM_FP8 Lio/tlaloc/ir/OpKind;
+	public static final field GDN_PREP Lio/tlaloc/ir/OpKind;
 	public static final field GELU Lio/tlaloc/ir/OpKind;
 	public static final field IF Lio/tlaloc/ir/OpKind;
 	public static final field INDEXER_TOPK Lio/tlaloc/ir/OpKind;
@@ -1008,24 +1142,35 @@ public final class io/tlaloc/ir/inference/ContextParallel {
 public final class io/tlaloc/ir/inference/DFlash2Config {
 	public static final field Companion Lio/tlaloc/ir/inference/DFlash2Config$Companion;
 	public static final field TRAINING_CONTEXT I
-	public fun <init> (Ljava/util/List;IIIIILjava/util/List;)V
+	public fun <init> (Ljava/util/List;IIIIILjava/util/List;ZIIIZ)V
+	public synthetic fun <init> (Ljava/util/List;IIIIILjava/util/List;ZIIIZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/List;
+	public final fun component10 ()I
+	public final fun component11 ()I
+	public final fun component12 ()Z
 	public final fun component2 ()I
 	public final fun component3 ()I
 	public final fun component4 ()I
 	public final fun component5 ()I
 	public final fun component6 ()I
 	public final fun component7 ()Ljava/util/List;
-	public final fun copy (Ljava/util/List;IIIIILjava/util/List;)Lio/tlaloc/ir/inference/DFlash2Config;
-	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/DFlash2Config;Ljava/util/List;IIIIILjava/util/List;ILjava/lang/Object;)Lio/tlaloc/ir/inference/DFlash2Config;
+	public final fun component8 ()Z
+	public final fun component9 ()I
+	public final fun copy (Ljava/util/List;IIIIILjava/util/List;ZIIIZ)Lio/tlaloc/ir/inference/DFlash2Config;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/DFlash2Config;Ljava/util/List;IIIIILjava/util/List;ZIIIZILjava/lang/Object;)Lio/tlaloc/ir/inference/DFlash2Config;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCausal ()Z
 	public final fun getConvGroupSize ()I
 	public final fun getConvTaps ()I
+	public final fun getHeadDim ()I
+	public final fun getIntermediateSize ()I
 	public final fun getLayers ()Ljava/util/List;
 	public final fun getMaskTokenId ()I
+	public final fun getRotaryDim ()I
 	public final fun getSelectorRank ()I
 	public final fun getSelectorTopK ()I
 	public final fun getTargetLayers ()Ljava/util/List;
+	public final fun getUseGemmaNorm ()Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -1081,8 +1226,8 @@ public final class io/tlaloc/ir/inference/DecodeGraphKind : java/lang/Enum {
 public final class io/tlaloc/ir/inference/DecodeGraphSpec {
 	public static final field Companion Lio/tlaloc/ir/inference/DecodeGraphSpec$Companion;
 	public static final field KV_POOL_INPUT_BASE I
-	public fun <init> (Lio/tlaloc/ir/inference/DecodeModelShape;Lio/tlaloc/ir/inference/DecodeBucket;Lio/tlaloc/ir/inference/DecodeGraphKind;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;)V
-	public synthetic fun <init> (Lio/tlaloc/ir/inference/DecodeModelShape;Lio/tlaloc/ir/inference/DecodeBucket;Lio/tlaloc/ir/inference/DecodeGraphKind;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lio/tlaloc/ir/inference/DecodeModelShape;Lio/tlaloc/ir/inference/DecodeBucket;Lio/tlaloc/ir/inference/DecodeGraphKind;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/util/List;)V
+	public synthetic fun <init> (Lio/tlaloc/ir/inference/DecodeModelShape;Lio/tlaloc/ir/inference/DecodeBucket;Lio/tlaloc/ir/inference/DecodeGraphKind;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun chainType (Lio/tlaloc/ir/inference/DecodeSlotRole;)Lio/tlaloc/ir/DxirType;
 	public final fun component1 ()Lio/tlaloc/ir/inference/DecodeModelShape;
 	public final fun component2 ()Lio/tlaloc/ir/inference/DecodeBucket;
@@ -1092,9 +1237,10 @@ public final class io/tlaloc/ir/inference/DecodeGraphSpec {
 	public final fun component6 ()Ljava/lang/Integer;
 	public final fun component7 ()Ljava/lang/Integer;
 	public final fun component8 ()Ljava/lang/Integer;
+	public final fun component9 ()Ljava/util/List;
 	public final fun convRecordsType (Lio/tlaloc/ir/DxirType;)Lio/tlaloc/ir/DxirType;
-	public final fun copy (Lio/tlaloc/ir/inference/DecodeModelShape;Lio/tlaloc/ir/inference/DecodeBucket;Lio/tlaloc/ir/inference/DecodeGraphKind;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;)Lio/tlaloc/ir/inference/DecodeGraphSpec;
-	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/DecodeGraphSpec;Lio/tlaloc/ir/inference/DecodeModelShape;Lio/tlaloc/ir/inference/DecodeBucket;Lio/tlaloc/ir/inference/DecodeGraphKind;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;ILjava/lang/Object;)Lio/tlaloc/ir/inference/DecodeGraphSpec;
+	public final fun copy (Lio/tlaloc/ir/inference/DecodeModelShape;Lio/tlaloc/ir/inference/DecodeBucket;Lio/tlaloc/ir/inference/DecodeGraphKind;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/util/List;)Lio/tlaloc/ir/inference/DecodeGraphSpec;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/DecodeGraphSpec;Lio/tlaloc/ir/inference/DecodeModelShape;Lio/tlaloc/ir/inference/DecodeBucket;Lio/tlaloc/ir/inference/DecodeGraphKind;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/util/List;ILjava/lang/Object;)Lio/tlaloc/ir/inference/DecodeGraphSpec;
 	public final fun draftPoolTypeOf (I)Lio/tlaloc/ir/DxirType;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun executableCacheKey (Ljava/lang/String;)Ljava/lang/String;
@@ -1137,6 +1283,7 @@ public final class io/tlaloc/ir/inference/DecodeGraphSpec {
 	public final fun getSpeculative ()Z
 	public final fun getStateCommitType ()Lio/tlaloc/ir/DxirType;
 	public final fun getStateSlotsType ()Lio/tlaloc/ir/DxirType;
+	public final fun getTapLayers ()Ljava/util/List;
 	public final fun getTokenIdsType ()Lio/tlaloc/ir/DxirType;
 	public final fun getTokensPerSeq ()I
 	public final fun getTotalTokens ()I
@@ -1160,37 +1307,39 @@ public final class io/tlaloc/ir/inference/DecodeGraphSpec$Companion {
 }
 
 public final class io/tlaloc/ir/inference/DecodeModelShape {
-	public fun <init> (IIIIIIIILio/tlaloc/core/DType;Lio/tlaloc/core/DType;Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;Lio/tlaloc/ir/inference/WindowedKvPool;Lio/tlaloc/ir/inference/LinearStatePool;IILio/tlaloc/ir/inference/PleStatePool;Lio/tlaloc/ir/inference/IndexerKeyPool;IZZZZLjava/util/List;)V
-	public synthetic fun <init> (IIIIIIIILio/tlaloc/core/DType;Lio/tlaloc/core/DType;Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;Lio/tlaloc/ir/inference/WindowedKvPool;Lio/tlaloc/ir/inference/LinearStatePool;IILio/tlaloc/ir/inference/PleStatePool;Lio/tlaloc/ir/inference/IndexerKeyPool;IZZZZLjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (IIIIIIIIILio/tlaloc/core/DType;Lio/tlaloc/core/DType;Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;Lio/tlaloc/ir/inference/WindowedKvPool;Lio/tlaloc/ir/inference/LinearStatePool;IILio/tlaloc/ir/inference/PleStatePool;Lio/tlaloc/ir/inference/IndexerKeyPool;IZZZZLjava/util/List;)V
+	public synthetic fun <init> (IIIIIIIIILio/tlaloc/core/DType;Lio/tlaloc/core/DType;Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;Lio/tlaloc/ir/inference/WindowedKvPool;Lio/tlaloc/ir/inference/LinearStatePool;IILio/tlaloc/ir/inference/PleStatePool;Lio/tlaloc/ir/inference/IndexerKeyPool;IZZZZLjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()I
 	public final fun component10 ()Lio/tlaloc/core/DType;
-	public final fun component11 ()Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;
-	public final fun component12 ()Lio/tlaloc/ir/inference/WindowedKvPool;
-	public final fun component13 ()Lio/tlaloc/ir/inference/LinearStatePool;
-	public final fun component14 ()I
+	public final fun component11 ()Lio/tlaloc/core/DType;
+	public final fun component12 ()Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;
+	public final fun component13 ()Lio/tlaloc/ir/inference/WindowedKvPool;
+	public final fun component14 ()Lio/tlaloc/ir/inference/LinearStatePool;
 	public final fun component15 ()I
-	public final fun component16 ()Lio/tlaloc/ir/inference/PleStatePool;
-	public final fun component17 ()Lio/tlaloc/ir/inference/IndexerKeyPool;
-	public final fun component18 ()I
-	public final fun component19 ()Z
+	public final fun component16 ()I
+	public final fun component17 ()Lio/tlaloc/ir/inference/PleStatePool;
+	public final fun component18 ()Lio/tlaloc/ir/inference/IndexerKeyPool;
+	public final fun component19 ()I
 	public final fun component2 ()I
 	public final fun component20 ()Z
 	public final fun component21 ()Z
 	public final fun component22 ()Z
-	public final fun component23 ()Ljava/util/List;
+	public final fun component23 ()Z
+	public final fun component24 ()Ljava/util/List;
 	public final fun component3 ()I
 	public final fun component4 ()I
 	public final fun component5 ()I
 	public final fun component6 ()I
 	public final fun component7 ()I
 	public final fun component8 ()I
-	public final fun component9 ()Lio/tlaloc/core/DType;
-	public final fun copy (IIIIIIIILio/tlaloc/core/DType;Lio/tlaloc/core/DType;Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;Lio/tlaloc/ir/inference/WindowedKvPool;Lio/tlaloc/ir/inference/LinearStatePool;IILio/tlaloc/ir/inference/PleStatePool;Lio/tlaloc/ir/inference/IndexerKeyPool;IZZZZLjava/util/List;)Lio/tlaloc/ir/inference/DecodeModelShape;
-	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/DecodeModelShape;IIIIIIIILio/tlaloc/core/DType;Lio/tlaloc/core/DType;Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;Lio/tlaloc/ir/inference/WindowedKvPool;Lio/tlaloc/ir/inference/LinearStatePool;IILio/tlaloc/ir/inference/PleStatePool;Lio/tlaloc/ir/inference/IndexerKeyPool;IZZZZLjava/util/List;ILjava/lang/Object;)Lio/tlaloc/ir/inference/DecodeModelShape;
+	public final fun component9 ()I
+	public final fun copy (IIIIIIIIILio/tlaloc/core/DType;Lio/tlaloc/core/DType;Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;Lio/tlaloc/ir/inference/WindowedKvPool;Lio/tlaloc/ir/inference/LinearStatePool;IILio/tlaloc/ir/inference/PleStatePool;Lio/tlaloc/ir/inference/IndexerKeyPool;IZZZZLjava/util/List;)Lio/tlaloc/ir/inference/DecodeModelShape;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/DecodeModelShape;IIIIIIIIILio/tlaloc/core/DType;Lio/tlaloc/core/DType;Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;Lio/tlaloc/ir/inference/WindowedKvPool;Lio/tlaloc/ir/inference/LinearStatePool;IILio/tlaloc/ir/inference/PleStatePool;Lio/tlaloc/ir/inference/IndexerKeyPool;IZZZZLjava/util/List;ILjava/lang/Object;)Lio/tlaloc/ir/inference/DecodeModelShape;
 	public final fun draftWindowClass (I)Ljava/lang/Integer;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBlockSize ()I
 	public final fun getCudaKernels ()Z
+	public final fun getDraftHeadDim ()I
 	public final fun getDraftLayers ()I
 	public final fun getDraftWindowedKv ()Ljava/util/List;
 	public final fun getDtype ()Lio/tlaloc/core/DType;
@@ -1738,6 +1887,7 @@ public final class io/tlaloc/ir/inference/HfDecoderGraph {
 	public final fun fusedGroups (Lio/tlaloc/ir/inference/HfDecoderConfig;)Ljava/util/Map;
 	public final fun headReadsEmbedding (Lio/tlaloc/ir/inference/HfDecoderConfig;)Z
 	public final fun pleTableGroups (I)I
+	public final fun ropeTables (DII)Lkotlin/Pair;
 	public final fun ropeTables (Lio/tlaloc/ir/inference/HfDecoderConfig;I)Lkotlin/Pair;
 	public final fun slotName (Lio/tlaloc/ir/inference/DecoderWeightRole;)Ljava/lang/String;
 	public final fun spec (Lio/tlaloc/ir/inference/HfDecoderConfig;Lio/tlaloc/ir/inference/DecodeModelShape;Lio/tlaloc/ir/inference/DecodeBucket;Lio/tlaloc/ir/inference/DecodeGraphKind;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;)Lio/tlaloc/ir/inference/DecodeGraphSpec;

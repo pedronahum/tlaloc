@@ -968,3 +968,655 @@ public final class io/tlaloc/maestro/serving/TritonModelRepository$SequenceOptio
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/tlaloc/maestro/viz/AcceleratorKind : java/lang/Enum {
+	public static final field CPU Lio/tlaloc/maestro/viz/AcceleratorKind;
+	public static final field CUDA Lio/tlaloc/maestro/viz/AcceleratorKind;
+	public static final field GENERIC Lio/tlaloc/maestro/viz/AcceleratorKind;
+	public static final field METAL Lio/tlaloc/maestro/viz/AcceleratorKind;
+	public static final field ROCM Lio/tlaloc/maestro/viz/AcceleratorKind;
+	public static final field TPU Lio/tlaloc/maestro/viz/AcceleratorKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getGraphNoun ()Ljava/lang/String;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getLaneNoun ()Ljava/lang/String;
+	public final fun getMemoryColLabel ()Ljava/lang/String;
+	public final fun getResourceColLabel ()Ljava/lang/String;
+	public final fun getUnitNoun ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Lio/tlaloc/maestro/viz/AcceleratorKind;
+	public static fun values ()[Lio/tlaloc/maestro/viz/AcceleratorKind;
+}
+
+public final class io/tlaloc/maestro/viz/ArtifactAnalyzer {
+	public static final field INSTANCE Lio/tlaloc/maestro/viz/ArtifactAnalyzer;
+	public final fun analyze (Ljava/nio/file/Path;I)Lio/tlaloc/maestro/viz/ArtifactAnalyzer$AnalyzedArtifact;
+	public static synthetic fun analyze$default (Lio/tlaloc/maestro/viz/ArtifactAnalyzer;Ljava/nio/file/Path;IILjava/lang/Object;)Lio/tlaloc/maestro/viz/ArtifactAnalyzer$AnalyzedArtifact;
+	public final fun summarizeArchitecture (Lio/tlaloc/maestro/serving/ServingManifest;)Lio/tlaloc/maestro/viz/ModelArchitectureSummary;
+	public final fun tensorBytes (Ljava/util/List;Ljava/lang/String;)J
+}
+
+public final class io/tlaloc/maestro/viz/ArtifactAnalyzer$AnalyzedArtifact {
+	public fun <init> (Lio/tlaloc/maestro/serving/ServingManifest;Lio/tlaloc/maestro/viz/ModelArchitectureSummary;Ljava/util/List;)V
+	public final fun component1 ()Lio/tlaloc/maestro/serving/ServingManifest;
+	public final fun component2 ()Lio/tlaloc/maestro/viz/ModelArchitectureSummary;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Lio/tlaloc/maestro/serving/ServingManifest;Lio/tlaloc/maestro/viz/ModelArchitectureSummary;Ljava/util/List;)Lio/tlaloc/maestro/viz/ArtifactAnalyzer$AnalyzedArtifact;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/viz/ArtifactAnalyzer$AnalyzedArtifact;Lio/tlaloc/maestro/serving/ServingManifest;Lio/tlaloc/maestro/viz/ModelArchitectureSummary;Ljava/util/List;ILjava/lang/Object;)Lio/tlaloc/maestro/viz/ArtifactAnalyzer$AnalyzedArtifact;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArchitecture ()Lio/tlaloc/maestro/viz/ModelArchitectureSummary;
+	public final fun getEntries ()Ljava/util/List;
+	public final fun getManifest ()Lio/tlaloc/maestro/serving/ServingManifest;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/viz/ChromeTraceProfileReader : io/tlaloc/maestro/viz/ProfileReader {
+	public static final field INSTANCE Lio/tlaloc/maestro/viz/ChromeTraceProfileReader;
+	public fun getDefaultAccelerator ()Lio/tlaloc/maestro/viz/AcceleratorKind;
+	public fun getId ()Ljava/lang/String;
+	public fun read (Lio/tlaloc/maestro/viz/NsysProfileReader$ProfileInput;Lio/tlaloc/maestro/serving/ServingManifest;Lio/tlaloc/maestro/viz/ModelArchitectureSummary;)Lio/tlaloc/maestro/viz/ProfileRun;
+	public fun supports (Ljava/nio/file/Path;)Z
+}
+
+public final class io/tlaloc/maestro/viz/EntryStaticSummary {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;IIIIILjava/util/Map;IJJLjava/util/Map;Ljava/util/Map;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()J
+	public final fun component11 ()J
+	public final fun component12 ()Ljava/util/Map;
+	public final fun component13 ()Ljava/util/Map;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun component6 ()I
+	public final fun component7 ()I
+	public final fun component8 ()Ljava/util/Map;
+	public final fun component9 ()I
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;IIIIILjava/util/Map;IJJLjava/util/Map;Ljava/util/Map;)Lio/tlaloc/maestro/viz/EntryStaticSummary;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/viz/EntryStaticSummary;Ljava/lang/String;Ljava/lang/String;IIIIILjava/util/Map;IJJLjava/util/Map;Ljava/util/Map;ILjava/lang/Object;)Lio/tlaloc/maestro/viz/EntryStaticSummary;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBatch ()I
+	public final fun getContext ()I
+	public final fun getCustomCallCounts ()Ljava/util/Map;
+	public final fun getDotGeneralCount ()I
+	public final fun getDrafts ()I
+	public final fun getEntryId ()Ljava/lang/String;
+	public final fun getEstimatedTotalFlops ()J
+	public final fun getEstimatedWeightReadBytes ()J
+	public final fun getKind ()Ljava/lang/String;
+	public final fun getOpsByLayer ()Ljava/util/Map;
+	public final fun getStaticOpBreakdown ()Ljava/util/Map;
+	public final fun getTokensPerSeq ()I
+	public final fun getTotalOps ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/viz/KernelAggregate {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/viz/Subsystem;Lio/tlaloc/maestro/viz/KernelOrigin;Ljava/lang/String;IDDDDDDDLjava/lang/String;Ljava/lang/String;IIJJLjava/lang/Double;Ljava/lang/Double;Ljava/util/List;Ljava/util/List;I)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()D
+	public final fun component11 ()D
+	public final fun component12 ()D
+	public final fun component13 ()D
+	public final fun component14 ()Ljava/lang/String;
+	public final fun component15 ()Ljava/lang/String;
+	public final fun component16 ()I
+	public final fun component17 ()I
+	public final fun component18 ()J
+	public final fun component19 ()J
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component20 ()Ljava/lang/Double;
+	public final fun component21 ()Ljava/lang/Double;
+	public final fun component22 ()Ljava/util/List;
+	public final fun component23 ()Ljava/util/List;
+	public final fun component24 ()I
+	public final fun component3 ()Lio/tlaloc/maestro/viz/Subsystem;
+	public final fun component4 ()Lio/tlaloc/maestro/viz/KernelOrigin;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()I
+	public final fun component7 ()D
+	public final fun component8 ()D
+	public final fun component9 ()D
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/viz/Subsystem;Lio/tlaloc/maestro/viz/KernelOrigin;Ljava/lang/String;IDDDDDDDLjava/lang/String;Ljava/lang/String;IIJJLjava/lang/Double;Ljava/lang/Double;Ljava/util/List;Ljava/util/List;I)Lio/tlaloc/maestro/viz/KernelAggregate;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/viz/KernelAggregate;Ljava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/viz/Subsystem;Lio/tlaloc/maestro/viz/KernelOrigin;Ljava/lang/String;IDDDDDDDLjava/lang/String;Ljava/lang/String;IIJJLjava/lang/Double;Ljava/lang/Double;Ljava/util/List;Ljava/util/List;IILjava/lang/Object;)Lio/tlaloc/maestro/viz/KernelAggregate;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCount ()I
+	public final fun getDemangledName ()Ljava/lang/String;
+	public final fun getImpliedBandwidthGbs ()Ljava/lang/Double;
+	public final fun getImpliedTflops ()Ljava/lang/Double;
+	public final fun getLayerCount ()I
+	public final fun getMaxUs ()D
+	public final fun getMeanUs ()D
+	public final fun getMedianUs ()D
+	public final fun getMinUs ()D
+	public final fun getOrigin ()Lio/tlaloc/maestro/viz/KernelOrigin;
+	public final fun getP95Us ()D
+	public final fun getRegistersPerThread ()I
+	public final fun getSampleBlock ()Ljava/lang/String;
+	public final fun getSampleGrid ()Ljava/lang/String;
+	public final fun getSampleWeights ()Ljava/util/List;
+	public final fun getSharePct ()D
+	public final fun getSharedMemoryBytes ()I
+	public final fun getShortName ()Ljava/lang/String;
+	public final fun getSourceHint ()Ljava/lang/String;
+	public final fun getSublayers ()Ljava/util/List;
+	public final fun getSubsystem ()Lio/tlaloc/maestro/viz/Subsystem;
+	public final fun getTotalBytes ()J
+	public final fun getTotalFlops ()J
+	public final fun getTotalMs ()D
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/viz/KernelClassifier {
+	public static final field INSTANCE Lio/tlaloc/maestro/viz/KernelClassifier;
+	public final fun classifyCudaKernel (Ljava/lang/String;Ljava/lang/String;)Lio/tlaloc/maestro/viz/KernelClassifier$KernelClassification;
+	public static synthetic fun classifyCudaKernel$default (Lio/tlaloc/maestro/viz/KernelClassifier;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/tlaloc/maestro/viz/KernelClassifier$KernelClassification;
+	public final fun classifyCustomCall (Ljava/lang/String;)Lio/tlaloc/maestro/viz/KernelClassifier$KernelClassification;
+	public final fun classifyWeight (Ljava/lang/String;)Lio/tlaloc/maestro/viz/KernelClassifier$WeightClassification;
+	public final fun extractLayerIndex (Ljava/lang/String;)Ljava/lang/Integer;
+	public final fun layerKind (Ljava/lang/Integer;ILjava/util/List;)Ljava/lang/String;
+	public final fun layerLabel (Ljava/lang/Integer;ILjava/util/List;)Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/viz/KernelClassifier$KernelClassification {
+	public fun <init> (Lio/tlaloc/maestro/viz/Subsystem;Lio/tlaloc/maestro/viz/KernelOrigin;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Lio/tlaloc/maestro/viz/Subsystem;
+	public final fun component2 ()Lio/tlaloc/maestro/viz/KernelOrigin;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Lio/tlaloc/maestro/viz/Subsystem;Lio/tlaloc/maestro/viz/KernelOrigin;Ljava/lang/String;Ljava/lang/String;)Lio/tlaloc/maestro/viz/KernelClassifier$KernelClassification;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/viz/KernelClassifier$KernelClassification;Lio/tlaloc/maestro/viz/Subsystem;Lio/tlaloc/maestro/viz/KernelOrigin;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/tlaloc/maestro/viz/KernelClassifier$KernelClassification;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOrigin ()Lio/tlaloc/maestro/viz/KernelOrigin;
+	public final fun getSourceHint ()Ljava/lang/String;
+	public final fun getSublayer ()Ljava/lang/String;
+	public final fun getSubsystem ()Lio/tlaloc/maestro/viz/Subsystem;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/viz/KernelClassifier$WeightClassification {
+	public fun <init> (Lio/tlaloc/maestro/viz/Subsystem;Ljava/lang/Integer;ZZZLjava/lang/String;)V
+	public final fun component1 ()Lio/tlaloc/maestro/viz/Subsystem;
+	public final fun component2 ()Ljava/lang/Integer;
+	public final fun component3 ()Z
+	public final fun component4 ()Z
+	public final fun component5 ()Z
+	public final fun component6 ()Ljava/lang/String;
+	public final fun copy (Lio/tlaloc/maestro/viz/Subsystem;Ljava/lang/Integer;ZZZLjava/lang/String;)Lio/tlaloc/maestro/viz/KernelClassifier$WeightClassification;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/viz/KernelClassifier$WeightClassification;Lio/tlaloc/maestro/viz/Subsystem;Ljava/lang/Integer;ZZZLjava/lang/String;ILjava/lang/Object;)Lio/tlaloc/maestro/viz/KernelClassifier$WeightClassification;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLayerIndex ()Ljava/lang/Integer;
+	public final fun getSublayer ()Ljava/lang/String;
+	public final fun getSubsystem ()Lio/tlaloc/maestro/viz/Subsystem;
+	public fun hashCode ()I
+	public final fun isDraft ()Z
+	public final fun isEmbed ()Z
+	public final fun isHead ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/viz/KernelLaunch {
+	public fun <init> (IDDDLjava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/viz/Subsystem;Lio/tlaloc/maestro/viz/KernelOrigin;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;IIIIIIIIJILjava/lang/String;Ljava/util/List;JJLjava/util/Map;)V
+	public synthetic fun <init> (IDDDLjava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/viz/Subsystem;Lio/tlaloc/maestro/viz/KernelOrigin;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;IIIIIIIIJILjava/lang/String;Ljava/util/List;JJLjava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component10 ()Ljava/lang/String;
+	public final fun component11 ()Ljava/lang/String;
+	public final fun component12 ()I
+	public final fun component13 ()I
+	public final fun component14 ()I
+	public final fun component15 ()I
+	public final fun component16 ()I
+	public final fun component17 ()I
+	public final fun component18 ()I
+	public final fun component19 ()I
+	public final fun component2 ()D
+	public final fun component20 ()J
+	public final fun component21 ()I
+	public final fun component22 ()Ljava/lang/String;
+	public final fun component23 ()Ljava/util/List;
+	public final fun component24 ()J
+	public final fun component25 ()J
+	public final fun component26 ()Ljava/util/Map;
+	public final fun component3 ()D
+	public final fun component4 ()D
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Lio/tlaloc/maestro/viz/Subsystem;
+	public final fun component8 ()Lio/tlaloc/maestro/viz/KernelOrigin;
+	public final fun component9 ()Ljava/lang/Integer;
+	public final fun copy (IDDDLjava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/viz/Subsystem;Lio/tlaloc/maestro/viz/KernelOrigin;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;IIIIIIIIJILjava/lang/String;Ljava/util/List;JJLjava/util/Map;)Lio/tlaloc/maestro/viz/KernelLaunch;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/viz/KernelLaunch;IDDDLjava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/viz/Subsystem;Lio/tlaloc/maestro/viz/KernelOrigin;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;IIIIIIIIJILjava/lang/String;Ljava/util/List;JJLjava/util/Map;ILjava/lang/Object;)Lio/tlaloc/maestro/viz/KernelLaunch;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBlockX ()I
+	public final fun getBlockY ()I
+	public final fun getBlockZ ()I
+	public final fun getDemangledName ()Ljava/lang/String;
+	public final fun getDurationUs ()D
+	public final fun getEndUs ()D
+	public final fun getEstimatedBytes ()J
+	public final fun getEstimatedFlops ()J
+	public final fun getExtraMetrics ()Ljava/util/Map;
+	public final fun getGraphId ()J
+	public final fun getGridX ()I
+	public final fun getGridY ()I
+	public final fun getGridZ ()I
+	public final fun getHloInstruction ()Ljava/lang/String;
+	public final fun getIndex ()I
+	public final fun getLayerIndex ()Ljava/lang/Integer;
+	public final fun getOrigin ()Lio/tlaloc/maestro/viz/KernelOrigin;
+	public final fun getRegistersPerThread ()I
+	public final fun getSharedMemoryBytes ()I
+	public final fun getShortName ()Ljava/lang/String;
+	public final fun getSourceHint ()Ljava/lang/String;
+	public final fun getStartUs ()D
+	public final fun getStreamId ()I
+	public final fun getSublayer ()Ljava/lang/String;
+	public final fun getSubsystem ()Lio/tlaloc/maestro/viz/Subsystem;
+	public final fun getWeights ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/viz/KernelOrigin : java/lang/Enum {
+	public static final field CUBLAS_GEMM Lio/tlaloc/maestro/viz/KernelOrigin;
+	public static final field RUNTIME_OTHER Lio/tlaloc/maestro/viz/KernelOrigin;
+	public static final field TLALOC_CUDA Lio/tlaloc/maestro/viz/KernelOrigin;
+	public static final field XLA_FUSION Lio/tlaloc/maestro/viz/KernelOrigin;
+	public final fun getColor ()Ljava/lang/String;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Lio/tlaloc/maestro/viz/KernelOrigin;
+	public static fun values ()[Lio/tlaloc/maestro/viz/KernelOrigin;
+}
+
+public final class io/tlaloc/maestro/viz/KernelVizHtmlRenderer {
+	public static final field INSTANCE Lio/tlaloc/maestro/viz/KernelVizHtmlRenderer;
+	public final fun render (Lio/tlaloc/maestro/viz/VisualizationBundle;)Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/viz/LayerInfo {
+	public fun <init> (ILjava/lang/String;Ljava/lang/String;ZZZZZZ)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;ZZZZZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Z
+	public final fun component5 ()Z
+	public final fun component6 ()Z
+	public final fun component7 ()Z
+	public final fun component8 ()Z
+	public final fun component9 ()Z
+	public final fun copy (ILjava/lang/String;Ljava/lang/String;ZZZZZZ)Lio/tlaloc/maestro/viz/LayerInfo;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/viz/LayerInfo;ILjava/lang/String;Ljava/lang/String;ZZZZZZILjava/lang/Object;)Lio/tlaloc/maestro/viz/LayerInfo;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHasGatedResidual ()Z
+	public final fun getHasLinearState ()Z
+	public final fun getHasMoe ()Z
+	public final fun getHasPle ()Z
+	public final fun getHasSlidingWindow ()Z
+	public final fun getHasSparseIndex ()Z
+	public final fun getIndex ()I
+	public final fun getKind ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/viz/LayerProfileSummary {
+	public fun <init> (ILjava/lang/String;Ljava/lang/String;DDIDDLjava/util/Map;Ljava/util/List;)V
+	public final fun component1 ()I
+	public final fun component10 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()D
+	public final fun component5 ()D
+	public final fun component6 ()I
+	public final fun component7 ()D
+	public final fun component8 ()D
+	public final fun component9 ()Ljava/util/Map;
+	public final fun copy (ILjava/lang/String;Ljava/lang/String;DDIDDLjava/util/Map;Ljava/util/List;)Lio/tlaloc/maestro/viz/LayerProfileSummary;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/viz/LayerProfileSummary;ILjava/lang/String;Ljava/lang/String;DDIDDLjava/util/Map;Ljava/util/List;ILjava/lang/Object;)Lio/tlaloc/maestro/viz/LayerProfileSummary;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBySubsystem ()Ljava/util/Map;
+	public final fun getEndUs ()D
+	public final fun getKind ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getLaunchCount ()I
+	public final fun getLaunches ()Ljava/util/List;
+	public final fun getLayerIndex ()I
+	public final fun getSharePct ()D
+	public final fun getStartUs ()D
+	public final fun getTotalMs ()D
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/viz/ModelArchitectureSummary {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIIIIILjava/lang/String;Ljava/lang/String;IIIJILjava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Ljava/lang/String;
+	public final fun component11 ()Ljava/lang/String;
+	public final fun component12 ()I
+	public final fun component13 ()I
+	public final fun component14 ()I
+	public final fun component15 ()J
+	public final fun component16 ()I
+	public final fun component17 ()Ljava/util/List;
+	public final fun component18 ()Ljava/util/List;
+	public final fun component19 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component20 ()Ljava/util/List;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun component6 ()I
+	public final fun component7 ()I
+	public final fun component8 ()I
+	public final fun component9 ()I
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIIIIILjava/lang/String;Ljava/lang/String;IIIJILjava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;)Lio/tlaloc/maestro/viz/ModelArchitectureSummary;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/viz/ModelArchitectureSummary;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIIIIILjava/lang/String;Ljava/lang/String;IIIJILjava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lio/tlaloc/maestro/viz/ModelArchitectureSummary;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBlockSize ()I
+	public final fun getHeadDim ()I
+	public final fun getHiddenSize ()I
+	public final fun getKvDtype ()Ljava/lang/String;
+	public final fun getLayers ()Ljava/util/List;
+	public final fun getLinearLayers ()Ljava/util/List;
+	public final fun getModelHash ()Ljava/lang/String;
+	public final fun getModelName ()Ljava/lang/String;
+	public final fun getMtpDraftTokens ()I
+	public final fun getNumBlocks ()I
+	public final fun getNumHeads ()I
+	public final fun getNumKvHeads ()I
+	public final fun getNumLayers ()I
+	public final fun getSchemaVersion ()Ljava/lang/String;
+	public final fun getSlidingLayers ()Ljava/util/List;
+	public final fun getStateDtype ()Ljava/lang/String;
+	public final fun getTotalWeightBytes ()J
+	public final fun getTotalWeightTensors ()I
+	public final fun getVocabSize ()I
+	public final fun getWeightGroups ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/viz/ModelVisualizer {
+	public static final field INSTANCE Lio/tlaloc/maestro/viz/ModelVisualizer;
+	public final fun buildBundle (Ljava/nio/file/Path;Ljava/util/List;Ljava/lang/String;D)Lio/tlaloc/maestro/viz/VisualizationBundle;
+	public static synthetic fun buildBundle$default (Lio/tlaloc/maestro/viz/ModelVisualizer;Ljava/nio/file/Path;Ljava/util/List;Ljava/lang/String;DILjava/lang/Object;)Lio/tlaloc/maestro/viz/VisualizationBundle;
+	public final fun formatTextSummary (Lio/tlaloc/maestro/viz/VisualizationBundle;)Ljava/lang/String;
+	public final fun writeHtml (Lio/tlaloc/maestro/viz/VisualizationBundle;Ljava/nio/file/Path;)Ljava/nio/file/Path;
+	public final fun writeJson (Lio/tlaloc/maestro/viz/VisualizationBundle;Ljava/nio/file/Path;)Ljava/nio/file/Path;
+}
+
+public final class io/tlaloc/maestro/viz/NsysProfileReader : io/tlaloc/maestro/viz/ProfileReader {
+	public static final field INSTANCE Lio/tlaloc/maestro/viz/NsysProfileReader;
+	public fun getDefaultAccelerator ()Lio/tlaloc/maestro/viz/AcceleratorKind;
+	public fun getId ()Ljava/lang/String;
+	public fun read (Lio/tlaloc/maestro/viz/NsysProfileReader$ProfileInput;Lio/tlaloc/maestro/serving/ServingManifest;Lio/tlaloc/maestro/viz/ModelArchitectureSummary;)Lio/tlaloc/maestro/viz/ProfileRun;
+	public final fun readProfile (Lio/tlaloc/maestro/viz/NsysProfileReader$ProfileInput;Lio/tlaloc/maestro/serving/ServingManifest;Lio/tlaloc/maestro/viz/ModelArchitectureSummary;)Lio/tlaloc/maestro/viz/ProfileRun;
+	public static synthetic fun readProfile$default (Lio/tlaloc/maestro/viz/NsysProfileReader;Lio/tlaloc/maestro/viz/NsysProfileReader$ProfileInput;Lio/tlaloc/maestro/serving/ServingManifest;Lio/tlaloc/maestro/viz/ModelArchitectureSummary;ILjava/lang/Object;)Lio/tlaloc/maestro/viz/ProfileRun;
+	public fun supports (Ljava/nio/file/Path;)Z
+}
+
+public final class io/tlaloc/maestro/viz/NsysProfileReader$ProfileInput {
+	public fun <init> (Ljava/lang/String;Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/nio/file/Path;
+	public final fun component3 ()Ljava/nio/file/Path;
+	public final fun component4 ()Ljava/lang/Integer;
+	public final fun component5 ()Ljava/lang/Integer;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/String;)Lio/tlaloc/maestro/viz/NsysProfileReader$ProfileInput;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/viz/NsysProfileReader$ProfileInput;Ljava/lang/String;Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/String;ILjava/lang/Object;)Lio/tlaloc/maestro/viz/NsysProfileReader$ProfileInput;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getExecutionIndex ()Ljava/lang/Integer;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getSqlitePath ()Ljava/nio/file/Path;
+	public final fun getTokensProcessed ()Ljava/lang/Integer;
+	public final fun getWorkloadType ()Ljava/lang/String;
+	public final fun getXlaDumpDir ()Ljava/nio/file/Path;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/viz/OriginStats {
+	public fun <init> (Lio/tlaloc/maestro/viz/KernelOrigin;DDI)V
+	public final fun component1 ()Lio/tlaloc/maestro/viz/KernelOrigin;
+	public final fun component2 ()D
+	public final fun component3 ()D
+	public final fun component4 ()I
+	public final fun copy (Lio/tlaloc/maestro/viz/KernelOrigin;DDI)Lio/tlaloc/maestro/viz/OriginStats;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/viz/OriginStats;Lio/tlaloc/maestro/viz/KernelOrigin;DDIILjava/lang/Object;)Lio/tlaloc/maestro/viz/OriginStats;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLaunches ()I
+	public final fun getOrigin ()Lio/tlaloc/maestro/viz/KernelOrigin;
+	public final fun getSharePct ()D
+	public final fun getTotalMs ()D
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class io/tlaloc/maestro/viz/ProfileReader {
+	public abstract fun getDefaultAccelerator ()Lio/tlaloc/maestro/viz/AcceleratorKind;
+	public abstract fun getId ()Ljava/lang/String;
+	public abstract fun read (Lio/tlaloc/maestro/viz/NsysProfileReader$ProfileInput;Lio/tlaloc/maestro/serving/ServingManifest;Lio/tlaloc/maestro/viz/ModelArchitectureSummary;)Lio/tlaloc/maestro/viz/ProfileRun;
+	public static synthetic fun read$default (Lio/tlaloc/maestro/viz/ProfileReader;Lio/tlaloc/maestro/viz/NsysProfileReader$ProfileInput;Lio/tlaloc/maestro/serving/ServingManifest;Lio/tlaloc/maestro/viz/ModelArchitectureSummary;ILjava/lang/Object;)Lio/tlaloc/maestro/viz/ProfileRun;
+	public abstract fun supports (Ljava/nio/file/Path;)Z
+}
+
+public final class io/tlaloc/maestro/viz/ProfileReader$DefaultImpls {
+	public static synthetic fun read$default (Lio/tlaloc/maestro/viz/ProfileReader;Lio/tlaloc/maestro/viz/NsysProfileReader$ProfileInput;Lio/tlaloc/maestro/serving/ServingManifest;Lio/tlaloc/maestro/viz/ModelArchitectureSummary;ILjava/lang/Object;)Lio/tlaloc/maestro/viz/ProfileRun;
+}
+
+public final class io/tlaloc/maestro/viz/ProfileReaderRegistry {
+	public static final field INSTANCE Lio/tlaloc/maestro/viz/ProfileReaderRegistry;
+	public final fun all ()Ljava/util/List;
+	public final fun readerFor (Ljava/nio/file/Path;)Lio/tlaloc/maestro/viz/ProfileReader;
+	public final fun register (Lio/tlaloc/maestro/viz/ProfileReader;)V
+}
+
+public final class io/tlaloc/maestro/viz/ProfileRun {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Double;Ljava/lang/String;Lio/tlaloc/maestro/viz/AcceleratorKind;IIDDDDDLjava/lang/Double;IIDIIJJLjava/lang/Double;Ljava/lang/Double;ZLjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Double;Ljava/lang/String;Lio/tlaloc/maestro/viz/AcceleratorKind;IIDDDDDLjava/lang/Double;IIDIIJJLjava/lang/Double;Ljava/lang/Double;ZLjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()I
+	public final fun component11 ()I
+	public final fun component12 ()D
+	public final fun component13 ()D
+	public final fun component14 ()D
+	public final fun component15 ()D
+	public final fun component16 ()D
+	public final fun component17 ()Ljava/lang/Double;
+	public final fun component18 ()I
+	public final fun component19 ()I
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component20 ()D
+	public final fun component21 ()I
+	public final fun component22 ()I
+	public final fun component23 ()J
+	public final fun component24 ()J
+	public final fun component25 ()Ljava/lang/Double;
+	public final fun component26 ()Ljava/lang/Double;
+	public final fun component27 ()Z
+	public final fun component28 ()Ljava/lang/String;
+	public final fun component29 ()Ljava/util/List;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component30 ()Ljava/util/List;
+	public final fun component31 ()Ljava/util/List;
+	public final fun component32 ()Ljava/util/List;
+	public final fun component33 ()Ljava/util/List;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/lang/Integer;
+	public final fun component7 ()Ljava/lang/Double;
+	public final fun component8 ()Ljava/lang/String;
+	public final fun component9 ()Lio/tlaloc/maestro/viz/AcceleratorKind;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Double;Ljava/lang/String;Lio/tlaloc/maestro/viz/AcceleratorKind;IIDDDDDLjava/lang/Double;IIDIIJJLjava/lang/Double;Ljava/lang/Double;ZLjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;)Lio/tlaloc/maestro/viz/ProfileRun;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/viz/ProfileRun;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Double;Ljava/lang/String;Lio/tlaloc/maestro/viz/AcceleratorKind;IIDDDDDLjava/lang/Double;IIDIIJJLjava/lang/Double;Ljava/lang/Double;ZLjava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;IILjava/lang/Object;)Lio/tlaloc/maestro/viz/ProfileRun;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAccelerator ()Lio/tlaloc/maestro/viz/AcceleratorKind;
+	public final fun getByOrigin ()Ljava/util/List;
+	public final fun getBySubsystem ()Ljava/util/List;
+	public final fun getDeviceSpanMs ()D
+	public final fun getDistinctGraphIds ()I
+	public final fun getEntryId ()Ljava/lang/String;
+	public final fun getEstimatedTotalBytes ()J
+	public final fun getEstimatedTotalFlops ()J
+	public final fun getExecutionIndex ()I
+	public final fun getGpuBusyPct ()D
+	public final fun getGpuKernelTimeMs ()D
+	public final fun getGraphCapturedPct ()D
+	public final fun getHardwareName ()Ljava/lang/String;
+	public final fun getHasXlaDump ()Z
+	public final fun getHloModuleName ()Ljava/lang/String;
+	public final fun getHostGapMs ()Ljava/lang/Double;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getIdleGapMs ()D
+	public final fun getImpliedBandwidthGbs ()Ljava/lang/Double;
+	public final fun getImpliedTflops ()Ljava/lang/Double;
+	public final fun getKernels ()Ljava/util/List;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getLaunchCount ()I
+	public final fun getLayers ()Ljava/util/List;
+	public final fun getMaxSharedMemoryBytes ()I
+	public final fun getMemcpyTimeMs ()D
+	public final fun getPeakRegistersPerThread ()I
+	public final fun getSourceFile ()Ljava/lang/String;
+	public final fun getThroughputTokPerSec ()Ljava/lang/Double;
+	public final fun getTimeline ()Ljava/util/List;
+	public final fun getTokensProcessed ()Ljava/lang/Integer;
+	public final fun getTotalExecutions ()I
+	public final fun getWorkloadType ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/viz/StaticOpSummary {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/viz/Subsystem;Lio/tlaloc/maestro/viz/KernelOrigin;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;JJLjava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()J
+	public final fun component11 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lio/tlaloc/maestro/viz/Subsystem;
+	public final fun component4 ()Lio/tlaloc/maestro/viz/KernelOrigin;
+	public final fun component5 ()Ljava/lang/Integer;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun component8 ()Ljava/util/List;
+	public final fun component9 ()J
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/viz/Subsystem;Lio/tlaloc/maestro/viz/KernelOrigin;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;JJLjava/lang/String;)Lio/tlaloc/maestro/viz/StaticOpSummary;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/viz/StaticOpSummary;Ljava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/viz/Subsystem;Lio/tlaloc/maestro/viz/KernelOrigin;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;JJLjava/lang/String;ILjava/lang/Object;)Lio/tlaloc/maestro/viz/StaticOpSummary;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEstimatedBytes ()J
+	public final fun getEstimatedFlops ()J
+	public final fun getKind ()Ljava/lang/String;
+	public final fun getLayerIndex ()Ljava/lang/Integer;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getOrigin ()Lio/tlaloc/maestro/viz/KernelOrigin;
+	public final fun getShapes ()Ljava/lang/String;
+	public final fun getSourceHint ()Ljava/lang/String;
+	public final fun getSublayer ()Ljava/lang/String;
+	public final fun getSubsystem ()Lio/tlaloc/maestro/viz/Subsystem;
+	public final fun getWeights ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/viz/Subsystem : java/lang/Enum {
+	public static final field ATTENTION Lio/tlaloc/maestro/viz/Subsystem;
+	public static final field DENSE_GEMM Lio/tlaloc/maestro/viz/Subsystem;
+	public static final field DRAFT Lio/tlaloc/maestro/viz/Subsystem;
+	public static final field GATED_RESIDUAL Lio/tlaloc/maestro/viz/Subsystem;
+	public static final field GDN Lio/tlaloc/maestro/viz/Subsystem;
+	public static final field HEAD_EMBED Lio/tlaloc/maestro/viz/Subsystem;
+	public static final field INDEXER Lio/tlaloc/maestro/viz/Subsystem;
+	public static final field MOE Lio/tlaloc/maestro/viz/Subsystem;
+	public static final field OTHER Lio/tlaloc/maestro/viz/Subsystem;
+	public static final field PLE Lio/tlaloc/maestro/viz/Subsystem;
+	public static final field XLA_GLUE Lio/tlaloc/maestro/viz/Subsystem;
+	public final fun getColor ()Ljava/lang/String;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getShortLabel ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Lio/tlaloc/maestro/viz/Subsystem;
+	public static fun values ()[Lio/tlaloc/maestro/viz/Subsystem;
+}
+
+public final class io/tlaloc/maestro/viz/SubsystemStats {
+	public fun <init> (Lio/tlaloc/maestro/viz/Subsystem;DDIJJLjava/lang/Double;Ljava/lang/Double;)V
+	public final fun component1 ()Lio/tlaloc/maestro/viz/Subsystem;
+	public final fun component2 ()D
+	public final fun component3 ()D
+	public final fun component4 ()I
+	public final fun component5 ()J
+	public final fun component6 ()J
+	public final fun component7 ()Ljava/lang/Double;
+	public final fun component8 ()Ljava/lang/Double;
+	public final fun copy (Lio/tlaloc/maestro/viz/Subsystem;DDIJJLjava/lang/Double;Ljava/lang/Double;)Lio/tlaloc/maestro/viz/SubsystemStats;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/viz/SubsystemStats;Lio/tlaloc/maestro/viz/Subsystem;DDIJJLjava/lang/Double;Ljava/lang/Double;ILjava/lang/Object;)Lio/tlaloc/maestro/viz/SubsystemStats;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getImpliedBandwidthGbs ()Ljava/lang/Double;
+	public final fun getImpliedTflops ()Ljava/lang/Double;
+	public final fun getLaunches ()I
+	public final fun getSharePct ()D
+	public final fun getSubsystem ()Lio/tlaloc/maestro/viz/Subsystem;
+	public final fun getTotalBytes ()J
+	public final fun getTotalFlops ()J
+	public final fun getTotalMs ()D
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/viz/VisualizationBundle {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;DLio/tlaloc/maestro/viz/ModelArchitectureSummary;Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()D
+	public final fun component5 ()Lio/tlaloc/maestro/viz/ModelArchitectureSummary;
+	public final fun component6 ()Ljava/util/List;
+	public final fun component7 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;DLio/tlaloc/maestro/viz/ModelArchitectureSummary;Ljava/util/List;Ljava/util/List;)Lio/tlaloc/maestro/viz/VisualizationBundle;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/viz/VisualizationBundle;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;DLio/tlaloc/maestro/viz/ModelArchitectureSummary;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lio/tlaloc/maestro/viz/VisualizationBundle;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArtifact ()Lio/tlaloc/maestro/viz/ModelArchitectureSummary;
+	public final fun getEntries ()Ljava/util/List;
+	public final fun getGeneratedAtIso ()Ljava/lang/String;
+	public final fun getHardwareName ()Ljava/lang/String;
+	public final fun getPeakBandwidthGbs ()D
+	public final fun getProfiles ()Ljava/util/List;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun toJson ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/viz/WeightGroupSummary {
+	public fun <init> (Lio/tlaloc/maestro/viz/Subsystem;IJDLjava/util/Map;Ljava/util/List;)V
+	public final fun component1 ()Lio/tlaloc/maestro/viz/Subsystem;
+	public final fun component2 ()I
+	public final fun component3 ()J
+	public final fun component4 ()D
+	public final fun component5 ()Ljava/util/Map;
+	public final fun component6 ()Ljava/util/List;
+	public final fun copy (Lio/tlaloc/maestro/viz/Subsystem;IJDLjava/util/Map;Ljava/util/List;)Lio/tlaloc/maestro/viz/WeightGroupSummary;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/viz/WeightGroupSummary;Lio/tlaloc/maestro/viz/Subsystem;IJDLjava/util/Map;Ljava/util/List;ILjava/lang/Object;)Lio/tlaloc/maestro/viz/WeightGroupSummary;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDtypes ()Ljava/util/Map;
+	public final fun getSampleTensors ()Ljava/util/List;
+	public final fun getSharePct ()D
+	public final fun getSubsystem ()Lio/tlaloc/maestro/viz/Subsystem;
+	public final fun getTensorCount ()I
+	public final fun getTotalBytes ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
