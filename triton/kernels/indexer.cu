@@ -36,6 +36,7 @@ constexpr int kSelectWarps = kSelectThreads / 32;
 struct Shape {
   int R = 0, H = 0, D = 0, bs = 0, Tb = 0, M = 0, C = 0, chunk = 0, topK = 0;
   float scale = 1.f;
+  bool bitpacked = false;
 };
 
 // Grid (ceil(C / kTile), ceil(Qr / kRowTile), Tb), kThreads threads. Shared memory: the tile's
@@ -137,6 +138,7 @@ __device__ __forceinline__ uint32_t OrderKey(float f)
 // they are compacted into shared memory so remaining radix passes do zero DRAM reads.
 constexpr int kMaxCand = 2048;
 
+template <bool BITPACKED = false>
 __global__ void __launch_bounds__(kSelectThreads) SelectKernel(
     const float* __restrict__ scores, const int* __restrict__ lens, int* __restrict__ keep, Shape sh)
 {
@@ -150,13 +152,23 @@ __global__ void __launch_bounds__(kSelectThreads) SelectKernel(
   __shared__ int s_base;
   const int row = blockIdx.x, tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
   const float* x = scores + static_cast<size_t>(row) * sh.C;
-  int* out = keep + static_cast<size_t>(row) * sh.C;
+  const int keepWords = sh.C >> 5;
+  int* out = BITPACKED ? nullptr : (keep + static_cast<size_t>(row) * sh.C);
+  uint32_t* outBits = BITPACKED ? (reinterpret_cast<uint32_t*>(keep) + static_cast<size_t>(row) * keepWords) : nullptr;
   const int len = lens[row];
   const int complete = min(len / sh.chunk, sh.C);
   const bool tail = len % sh.chunk != 0 && complete < sh.C;
   if (complete <= sh.topK) {
     const int keepEnd = tail ? complete + 1 : complete;
-    if ((sh.C & 3) == 0) {
+    if constexpr (BITPACKED) {
+      for (int w = tid; w < keepWords; w += kSelectThreads) {
+        const int base = w << 5;
+        uint32_t m = 0u;
+        if (base + 32 <= keepEnd) m = 0xffffffffu;
+        else if (base < keepEnd) m = (1u << (keepEnd - base)) - 1u;
+        outBits[w] = m;
+      }
+    } else if ((sh.C & 3) == 0) {
       int4* out4 = reinterpret_cast<int4*>(out);
       const int c4Max = sh.C >> 2;
       for (int c4 = tid; c4 < c4Max; c4 += kSelectThreads) {
@@ -261,50 +273,402 @@ __global__ void __launch_bounds__(kSelectThreads) SelectKernel(
   // Only scan up to `complete` with tie-breaking; zero-fill [complete..C) with no barriers.
   if (tid == 0) s_base = 0;
   __syncthreads();
-  for (int c0 = 0; c0 < complete; c0 += kSelectThreads) {
-    const int c = c0 + tid;
-    uint32_t k = 0;
-    bool equal = false;
-    if (c < complete) {
-      k = OrderKey(__ldg(x + c));
-      equal = k == prefix;
-    }
-    const unsigned ballot = __ballot_sync(0xffffffffu, equal);
-    if (lane == 0) s_warp[warp] = __popc(ballot);
-    __syncthreads();
-    int before = s_base;
+  if constexpr (BITPACKED) {
+    for (int c0 = 0; c0 < sh.C; c0 += kSelectThreads) {
+      const int c = c0 + tid;
+      uint32_t k = 0;
+      bool equal = false;
+      if (c < complete) {
+        k = OrderKey(__ldg(x + c));
+        equal = k == prefix;
+      }
+      const unsigned ballot = __ballot_sync(0xffffffffu, equal);
+      if (lane == 0) s_warp[warp] = __popc(ballot);
+      __syncthreads();
+      int before = s_base;
 #pragma unroll
-    for (int w = 0; w < kSelectWarps; ++w) {
-      if (w < warp) before += s_warp[w];
+      for (int w = 0; w < kSelectWarps; ++w) {
+        if (w < warp) before += s_warp[w];
+      }
+      before += __popc(ballot & ((1u << lane) - 1u));
+      const bool kept = c < complete ? (k > prefix || (equal && before < need)) : (tail && c == complete);
+      const uint32_t word = __ballot_sync(0xffffffffu, kept);
+      const int wIdx = (c0 >> 5) + warp;
+      if (lane == 0 && wIdx < keepWords) outBits[wIdx] = word;
+      __syncthreads();
+      if (tid == 0) {
+        int sum = 0;
+#pragma unroll
+        for (int w = 0; w < kSelectWarps; ++w) sum += s_warp[w];
+        s_base += sum;
+      }
+      __syncthreads();
     }
-    before += __popc(ballot & ((1u << lane) - 1u));
-    if (c < complete) {
-      out[c] = (k > prefix || (equal && before < need)) ? 1 : 0;
+  } else {
+    for (int c0 = 0; c0 < complete; c0 += kSelectThreads) {
+      const int c = c0 + tid;
+      uint32_t k = 0;
+      bool equal = false;
+      if (c < complete) {
+        k = OrderKey(__ldg(x + c));
+        equal = k == prefix;
+      }
+      const unsigned ballot = __ballot_sync(0xffffffffu, equal);
+      if (lane == 0) s_warp[warp] = __popc(ballot);
+      __syncthreads();
+      int before = s_base;
+#pragma unroll
+      for (int w = 0; w < kSelectWarps; ++w) {
+        if (w < warp) before += s_warp[w];
+      }
+      before += __popc(ballot & ((1u << lane) - 1u));
+      if (c < complete) {
+        out[c] = (k > prefix || (equal && before < need)) ? 1 : 0;
+      }
+      __syncthreads();
+      if (tid == 0) {
+        int sum = 0;
+#pragma unroll
+        for (int w = 0; w < kSelectWarps; ++w) sum += s_warp[w];
+        s_base += sum;
+      }
+      __syncthreads();
+    }
+    // Zero-fill trailing chunks [complete .. sh.C), setting out[complete] = 1 if tail.
+    if (complete < sh.C) {
+      if (tid == 0) out[complete] = tail ? 1 : 0;
+      int zStart = complete + 1;
+      while (zStart < sh.C && (zStart & 3) != 0) {
+        if (tid == 0) out[zStart] = 0;
+        ++zStart;
+      }
+      const int zEnd4 = sh.C & ~3;
+      if (zStart < zEnd4) {
+        int4* out4 = reinterpret_cast<int4*>(out + zStart);
+        const int n4 = (zEnd4 - zStart) >> 2;
+        for (int i = tid; i < n4; i += kSelectThreads) out4[i] = make_int4(0, 0, 0, 0);
+      }
+      for (int c = zEnd4 + tid; c < sh.C; c += kSelectThreads) out[c] = 0;
+    }
+  }
+}
+
+// 2-pass 12-bit histogram SelectKernel for long contexts (sh.C >= 4096):
+// Pass 1 (1 vectorized float4 DRAM read): 12-bit top histogram (4096 bins = 16 KiB smem) locates
+// the exact 12-bit threshold bucket b12.
+// Pass 2 (when hist[b12] <= 2048, ~99.9% of rows; 1 float4 read + 1 int4/bitpacked write): writes
+// >b12 as 1 and <b12 as 0 directly, compacts ==b12 into smem, and resolves the remaining 20 bits
+// completely in shared memory with zero extra DRAM traffic.
+constexpr int kBins12 = 4096;
+constexpr int kCand2Max = 2048;
+
+template <bool BITPACKED = false>
+__global__ void __launch_bounds__(kSelectThreads) SelectKernelFast(
+    const float* __restrict__ scores, const int* __restrict__ lens, int* __restrict__ keep, Shape sh)
+{
+  __shared__ unsigned int hist12[kBins12];
+  __shared__ uint32_t s_candKey[kCand2Max];
+  __shared__ int s_candIdx[kCand2Max];
+  __shared__ int s_candCount;
+  __shared__ uint32_t s_b12;
+  __shared__ int s_needRem;
+  __shared__ int s_matchCount;
+  __shared__ uint32_t s_prefix;
+  __shared__ int s_need;
+  __shared__ int s_warp[kSelectWarps];
+  __shared__ int s_base;
+
+  const int row = blockIdx.x, tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+  const float* x = scores + static_cast<size_t>(row) * sh.C;
+  const int keepWords = sh.C >> 5;
+  int* out = BITPACKED ? nullptr : (keep + static_cast<size_t>(row) * sh.C);
+  uint32_t* outBits = BITPACKED ? (reinterpret_cast<uint32_t*>(keep) + static_cast<size_t>(row) * keepWords) : nullptr;
+  const int len = lens[row];
+  const int complete = min(len / sh.chunk, sh.C);
+  const bool tail = len % sh.chunk != 0 && complete < sh.C;
+
+  if (complete <= sh.topK) {
+    const int keepEnd = tail ? complete + 1 : complete;
+    if constexpr (BITPACKED) {
+      for (int w = tid; w < keepWords; w += kSelectThreads) {
+        const int base = w << 5;
+        uint32_t m = 0u;
+        if (base + 32 <= keepEnd) m = 0xffffffffu;
+        else if (base < keepEnd) m = (1u << (keepEnd - base)) - 1u;
+        outBits[w] = m;
+      }
+    } else if ((sh.C & 3) == 0) {
+      int4* out4 = reinterpret_cast<int4*>(out);
+      const int c4Max = sh.C >> 2;
+      for (int c4 = tid; c4 < c4Max; c4 += kSelectThreads) {
+        const int b = c4 << 2;
+        out4[c4] = make_int4(b < keepEnd ? 1 : 0, b + 1 < keepEnd ? 1 : 0, b + 2 < keepEnd ? 1 : 0, b + 3 < keepEnd ? 1 : 0);
+      }
+    } else {
+      for (int c = tid; c < sh.C; c += kSelectThreads) out[c] = c < keepEnd ? 1 : 0;
+    }
+    return;
+  }
+
+  for (int i = tid; i < kBins12; i += kSelectThreads) hist12[i] = 0u;
+  __syncthreads();
+
+  const int comp4 = complete >> 2;
+  const float4* x4 = reinterpret_cast<const float4*>(x);
+  for (int i = tid; i < comp4; i += kSelectThreads) {
+    const float4 v = __ldg(x4 + i);
+    atomicAdd(&hist12[OrderKey(v.x) >> 20], 1u);
+    atomicAdd(&hist12[OrderKey(v.y) >> 20], 1u);
+    atomicAdd(&hist12[OrderKey(v.z) >> 20], 1u);
+    atomicAdd(&hist12[OrderKey(v.w) >> 20], 1u);
+  }
+  for (int c = (comp4 << 2) + tid; c < complete; c += kSelectThreads) {
+    atomicAdd(&hist12[OrderKey(__ldg(x + c)) >> 20], 1u);
+  }
+  __syncthreads();
+
+  {
+    const int g = tid;
+    unsigned int gSum = 0u;
+    const int bStart = g << 4;
+#pragma unroll
+    for (int j = 0; j < 16; ++j) gSum += hist12[bStart + j];
+    s_candIdx[g] = static_cast<int>(gSum);
+    __syncthreads();
+    if (tid == 0) {
+      int above = 0, grp = 255;
+      for (; grp > 0; --grp) {
+        if (above + s_candIdx[grp] >= sh.topK) break;
+        above += s_candIdx[grp];
+      }
+      int b = (grp << 4) + 15;
+      for (; b > (grp << 4); --b) {
+        if (above + static_cast<int>(hist12[b]) >= sh.topK) break;
+        above += static_cast<int>(hist12[b]);
+      }
+      s_b12 = static_cast<uint32_t>(b);
+      s_needRem = sh.topK - above;
+      s_matchCount = static_cast<int>(hist12[b]);
+      s_candCount = 0;
+    }
+  }
+  __syncthreads();
+
+  const uint32_t b12 = s_b12;
+  const int needRem = s_needRem;
+  const int match12 = s_matchCount;
+
+  auto setKeptBit = [&](int idx) {
+    if constexpr (BITPACKED) {
+      atomicOr(outBits + (idx >> 5), 1u << (idx & 31));
+    } else {
+      out[idx] = 1;
+    }
+  };
+
+  if (match12 <= kCand2Max) {
+    if constexpr (BITPACKED) {
+      const int compWords = (complete + 31) >> 5;
+      for (int w0 = 0; w0 < compWords; w0 += kSelectWarps) {
+        const int w = w0 + warp;
+        const int c = (w << 5) + lane;
+        bool kept = false;
+        if (c < complete) {
+          const uint32_t k = OrderKey(__ldg(x + c));
+          const uint32_t t = k >> 20;
+          kept = t > b12;
+          if (t == b12) {
+            const int p = atomicAdd(&s_candCount, 1);
+            if (p < kCand2Max) { s_candKey[p] = k; s_candIdx[p] = c; }
+          }
+        } else if (tail && c == complete) {
+          kept = true;
+        }
+        const uint32_t word = __ballot_sync(0xffffffffu, kept);
+        if (lane == 0 && w < keepWords) outBits[w] = word;
+      }
+      // Zero trailing words past compWords (and handle tail if complete was 32-aligned).
+      for (int w = compWords + tid; w < keepWords; w += kSelectThreads) {
+        outBits[w] = (tail && (w << 5) == complete) ? 1u : 0u;
+      }
+    } else {
+      int4* out4 = reinterpret_cast<int4*>(out);
+      for (int i = tid; i < comp4; i += kSelectThreads) {
+        const float4 v = __ldg(x4 + i);
+        const uint32_t k0 = OrderKey(v.x), k1 = OrderKey(v.y), k2 = OrderKey(v.z), k3 = OrderKey(v.w);
+        const uint32_t t0 = k0 >> 20, t1 = k1 >> 20, t2 = k2 >> 20, t3 = k3 >> 20;
+        out4[i] = make_int4(t0 > b12 ? 1 : 0, t1 > b12 ? 1 : 0, t2 > b12 ? 1 : 0, t3 > b12 ? 1 : 0);
+        const int cBase = i << 2;
+        if (t0 == b12) { const int p = atomicAdd(&s_candCount, 1); if (p < kCand2Max) { s_candKey[p] = k0; s_candIdx[p] = cBase; } }
+        if (t1 == b12) { const int p = atomicAdd(&s_candCount, 1); if (p < kCand2Max) { s_candKey[p] = k1; s_candIdx[p] = cBase + 1; } }
+        if (t2 == b12) { const int p = atomicAdd(&s_candCount, 1); if (p < kCand2Max) { s_candKey[p] = k2; s_candIdx[p] = cBase + 2; } }
+        if (t3 == b12) { const int p = atomicAdd(&s_candCount, 1); if (p < kCand2Max) { s_candKey[p] = k3; s_candIdx[p] = cBase + 3; } }
+      }
+      for (int c = (comp4 << 2) + tid; c < complete; c += kSelectThreads) {
+        const uint32_t k = OrderKey(__ldg(x + c));
+        const uint32_t t = k >> 20;
+        out[c] = t > b12 ? 1 : 0;
+        if (t == b12) { const int p = atomicAdd(&s_candCount, 1); if (p < kCand2Max) { s_candKey[p] = k; s_candIdx[p] = c; } }
+      }
+      if (complete < sh.C) {
+        if (tid == 0) out[complete] = tail ? 1 : 0;
+        int zStart = complete + 1;
+        while (zStart < sh.C && (zStart & 3) != 0) {
+          if (tid == 0) out[zStart] = 0;
+          ++zStart;
+        }
+        const int zEnd4 = sh.C & ~3;
+        if (zStart < zEnd4) {
+          int4* z4 = reinterpret_cast<int4*>(out + zStart);
+          const int n4 = (zEnd4 - zStart) >> 2;
+          for (int i = tid; i < n4; i += kSelectThreads) z4[i] = make_int4(0, 0, 0, 0);
+        }
+        for (int c = zEnd4 + tid; c < sh.C; c += kSelectThreads) out[c] = 0;
+      }
+    }
+    __syncthreads();
+
+    const int candCount = s_candCount;
+    if (needRem >= candCount) {
+      for (int i = tid; i < candCount; i += kSelectThreads) setKeptBit(s_candIdx[i]);
+      return;
+    }
+    uint32_t prefix = b12 << 20;
+    uint32_t mask = 0xFFF00000u;
+    int need = needRem;
+    for (int pass = 0; pass < 2; ++pass) {
+      const int shift = (pass == 0) ? 10 : 0;
+      for (int i = tid; i < 1024; i += kSelectThreads) hist12[i] = 0u;
+      __syncthreads();
+      for (int i = tid; i < candCount; i += kSelectThreads) {
+        const uint32_t k = s_candKey[i];
+        if ((k & mask) == prefix) atomicAdd(&hist12[(k >> shift) & 0x3FFu], 1u);
+      }
+      __syncthreads();
+      if (tid == 0) {
+        int above = 0, b = 1023;
+        for (; b > 0; --b) {
+          if (above + static_cast<int>(hist12[b]) >= need) break;
+          above += static_cast<int>(hist12[b]);
+        }
+        s_prefix = prefix | (static_cast<uint32_t>(b) << shift);
+        s_need = need - above;
+        s_matchCount = static_cast<int>(hist12[b]);
+      }
+      __syncthreads();
+      prefix = s_prefix;
+      need = s_need;
+      mask |= 0x3FFu << shift;
+    }
+    if (s_matchCount <= need) {
+      for (int i = tid; i < candCount; i += kSelectThreads) {
+        if (s_candKey[i] >= prefix) setKeptBit(s_candIdx[i]);
+      }
+    } else {
+      if (tid == 0) s_base = 0;
+      __syncthreads();
+      for (int i = tid; i < candCount; i += kSelectThreads) {
+        if (s_candKey[i] > prefix) {
+          setKeptBit(s_candIdx[i]);
+        } else if (s_candKey[i] == prefix) {
+          const int pos = atomicAdd(&s_base, 1);
+          hist12[pos] = static_cast<unsigned int>(s_candIdx[i]);
+        }
+      }
+      __syncthreads();
+      const int nTies = s_base;
+      for (int i = tid; i < nTies; i += kSelectThreads) {
+        const unsigned int myC = hist12[i];
+        int smaller = 0;
+        for (int j = 0; j < nTies; ++j) if (hist12[j] < myC) ++smaller;
+        if (smaller < need) setKeptBit(static_cast<int>(myC));
+      }
+    }
+    return;
+  }
+
+  // Fallback when > 2048 scores fall into the exact same 12-bit bucket (e.g. uniform scores).
+  uint32_t prefix = b12 << 20;
+  uint32_t mask = 0xFFF00000u;
+  int need = needRem;
+  for (int pass = 0; pass < 2; ++pass) {
+    const int shift = (pass == 0) ? 10 : 0;
+    for (int i = tid; i < 1024; i += kSelectThreads) hist12[i] = 0u;
+    __syncthreads();
+    for (int c = tid; c < complete; c += kSelectThreads) {
+      const uint32_t k = OrderKey(__ldg(x + c));
+      if ((k & mask) == prefix) atomicAdd(&hist12[(k >> shift) & 0x3FFu], 1u);
     }
     __syncthreads();
     if (tid == 0) {
-      int sum = 0;
-#pragma unroll
-      for (int w = 0; w < kSelectWarps; ++w) sum += s_warp[w];
-      s_base += sum;
+      int above = 0, b = 1023;
+      for (; b > 0; --b) {
+        if (above + static_cast<int>(hist12[b]) >= need) break;
+        above += static_cast<int>(hist12[b]);
+      }
+      s_prefix = prefix | (static_cast<uint32_t>(b) << shift);
+      s_need = need - above;
     }
     __syncthreads();
+    prefix = s_prefix;
+    need = s_need;
+    mask |= 0x3FFu << shift;
   }
-  // Zero-fill trailing chunks [complete .. sh.C), setting out[complete] = 1 if tail.
-  if (complete < sh.C) {
-    if (tid == 0) out[complete] = tail ? 1 : 0;
-    int zStart = complete + 1;
-    while (zStart < sh.C && (zStart & 3) != 0) {
-      if (tid == 0) out[zStart] = 0;
-      ++zStart;
+  if (tid == 0) s_base = 0;
+  __syncthreads();
+  if constexpr (BITPACKED) {
+    for (int c0 = 0; c0 < sh.C; c0 += kSelectThreads) {
+      const int c = c0 + tid;
+      uint32_t k = 0;
+      bool equal = false;
+      if (c < complete) { k = OrderKey(__ldg(x + c)); equal = (k == prefix); }
+      const unsigned ballot = __ballot_sync(0xffffffffu, equal);
+      if (lane == 0) s_warp[warp] = __popc(ballot);
+      __syncthreads();
+      int before = s_base;
+#pragma unroll
+      for (int w = 0; w < kSelectWarps; ++w) if (w < warp) before += s_warp[w];
+      before += __popc(ballot & ((1u << lane) - 1u));
+      const bool kept = c < complete ? (k > prefix || (equal && before < need)) : (tail && c == complete);
+      const uint32_t word = __ballot_sync(0xffffffffu, kept);
+      const int wIdx = (c0 >> 5) + warp;
+      if (lane == 0 && wIdx < keepWords) outBits[wIdx] = word;
+      __syncthreads();
+      if (tid == 0) {
+        int sum = 0;
+#pragma unroll
+        for (int w = 0; w < kSelectWarps; ++w) sum += s_warp[w];
+        s_base += sum;
+      }
+      __syncthreads();
     }
-    const int zEnd4 = sh.C & ~3;
-    if (zStart < zEnd4) {
-      int4* out4 = reinterpret_cast<int4*>(out + zStart);
-      const int n4 = (zEnd4 - zStart) >> 2;
-      for (int i = tid; i < n4; i += kSelectThreads) out4[i] = make_int4(0, 0, 0, 0);
+  } else {
+    for (int c0 = 0; c0 < complete; c0 += kSelectThreads) {
+      const int c = c0 + tid;
+      uint32_t k = 0;
+      bool equal = false;
+      if (c < complete) { k = OrderKey(__ldg(x + c)); equal = (k == prefix); }
+      const unsigned ballot = __ballot_sync(0xffffffffu, equal);
+      if (lane == 0) s_warp[warp] = __popc(ballot);
+      __syncthreads();
+      int before = s_base;
+#pragma unroll
+      for (int w = 0; w < kSelectWarps; ++w) if (w < warp) before += s_warp[w];
+      before += __popc(ballot & ((1u << lane) - 1u));
+      if (c < complete) out[c] = (k > prefix || (equal && before < need)) ? 1 : 0;
+      __syncthreads();
+      if (tid == 0) {
+        int sum = 0;
+#pragma unroll
+        for (int w = 0; w < kSelectWarps; ++w) sum += s_warp[w];
+        s_base += sum;
+      }
+      __syncthreads();
     }
-    for (int c = zEnd4 + tid; c < sh.C; c += kSelectThreads) out[c] = 0;
+    if (complete < sh.C) {
+      if (tid == 0) out[complete] = tail ? 1 : 0;
+      for (int c = complete + 1 + tid; c < sh.C; c += kSelectThreads) out[c] = 0;
+    }
   }
 }
 
@@ -332,7 +696,9 @@ __global__ void __launch_bounds__(kThreads) ScoreKernelBf16(
 {
   extern __shared__ __align__(16) uint8_t raw[];
   __shared__ int s_maxComplete;
-  const int groupTile = blockIdx.x, rowTile = blockIdx.y, t = blockIdx.z;
+  // Grid (rowTiles, chunkGroups, Tb): all SMs process rowTiles of the SAME 256-chunk group
+  // concurrently so chunkKeys (128 KiB/group) stays L2-hot instead of re-reading 32 MiB 128x!
+  const int rowTile = blockIdx.x, groupTile = blockIdx.y, t = blockIdx.z;
   const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
   const int D = sh.D, Qr = sh.R / sh.Tb;
   const int rStart = rowTile * kBf16RowTile;
@@ -461,7 +827,7 @@ inline cudaError_t Launch(const float* q, const float* keys, const int* tables, 
   if (Qr >= 128 && (sh.D & 15) == 0 && bf16Bytes <= 96 * 1024) {
     const int rowTiles = (Qr + kBf16RowTile - 1) / kBf16RowTile;
     const int chunkGroups = (sh.C + kBf16ChunkTiles * kTile - 1) / (kBf16ChunkTiles * kTile);
-    ScoreKernelBf16<<<dim3(chunkGroups, rowTiles, sh.Tb), kThreads, bf16Bytes, stream>>>(
+    ScoreKernelBf16<<<dim3(rowTiles, chunkGroups, sh.Tb), kThreads, bf16Bytes, stream>>>(
         q, keys, tables, lens, scores, sh);
   } else {
     const int rowTiles = (Qr + kRowTile - 1) / kRowTile;
@@ -470,7 +836,14 @@ inline cudaError_t Launch(const float* q, const float* keys, const int* tables, 
   }
   cudaError_t e = cudaGetLastError();
   if (e != cudaSuccess) return e;
-  SelectKernel<<<sh.R, kSelectThreads, 0, stream>>>(scores, lens, keep, sh);
+  if (sh.bitpacked) {
+    if (sh.C >= 4096) SelectKernelFast<true><<<sh.R, kSelectThreads, 0, stream>>>(scores, lens, keep, sh);
+    else SelectKernel<true><<<sh.R, kSelectThreads, 0, stream>>>(scores, lens, keep, sh);
+  } else if (sh.C >= 4096 && (sh.C & 3) == 0) {
+    SelectKernelFast<false><<<sh.R, kSelectThreads, 0, stream>>>(scores, lens, keep, sh);
+  } else {
+    SelectKernel<false><<<sh.R, kSelectThreads, 0, stream>>>(scores, lens, keep, sh);
+  }
   return cudaGetLastError();
 }
 

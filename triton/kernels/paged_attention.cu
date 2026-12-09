@@ -59,17 +59,30 @@ __device__ __forceinline__ float Widen(float x) { return x; }
 struct Shape {
   int R, H, Hkv, D, bs, M, Tb, S, slice;
   float scale;
-  // The keep mask [R, keepChunks] (null: every position), positions per chunk.
+  // The keep mask [R, keepWords] (null: every position), positions per chunk.
+  // When keepBitpacked is true, keep holds 32 chunks per uint32 word (keepWords = keepChunks / 32).
   const int* keep;
-  int keepChunks, chunk;
+  int keepChunks, keepWords, chunk;
+  bool keepBitpacked;
   // Optional sliding window (0 = full history): row r attends only [lens[r] - window, lens[r]).
   int window;
 };
 
+// Whether row [row] attends chunk [chunkIdx] under the keep mask.
+__device__ __forceinline__ bool KeptChunk(const Shape& sh, int row, int chunkIdx)
+{
+  if (sh.keep == nullptr) return true;
+  if (sh.keepBitpacked) {
+    const uint32_t w = __ldg(reinterpret_cast<const uint32_t*>(sh.keep) + static_cast<size_t>(row) * sh.keepWords + (chunkIdx >> 5));
+    return ((w >> (chunkIdx & 31)) & 1u) != 0u;
+  }
+  return __ldg(sh.keep + static_cast<size_t>(row) * sh.keepChunks + chunkIdx) != 0;
+}
+
 // Whether row [row] attends position [pos] under the keep mask.
 __device__ __forceinline__ bool Kept(const Shape& sh, int row, int pos)
 {
-  return sh.keep == nullptr || __ldg(sh.keep + static_cast<size_t>(row) * sh.keepChunks + pos / sh.chunk) != 0;
+  return sh.keep == nullptr || KeptChunk(sh, row, pos / sh.chunk);
 }
 
 // Sixteen consecutive values of a pool row, widened to f32.
@@ -161,6 +174,15 @@ __global__ void __launch_bounds__(kThreads, 2) SliceKernel(
   const int earliest = sh.window > 0 ? max(0, shortest - sh.window) : 0;
   const int start = s * kThreads;
   const int n = (start + kThreads <= earliest) ? 0 : min(kThreads, longest - start);
+  if (n <= 0) {
+    for (int i = tid; i < NQ; i += kThreads) {
+      const int row = t * Qr + i / G, head = hk * G + i % G;
+      float* out = scratch + ((static_cast<size_t>(s) * sh.R + row) * sh.H + head) * (D + 2);
+      out[0] = -INFINITY;
+      out[1] = 0.f;
+    }
+    return;
+  }
 
   for (int e = tid; e < NQ * D; e += kThreads) {
     const int i = e / D, d = e % D;
@@ -343,6 +365,13 @@ __device__ __forceinline__ unsigned long long ToScoreUnits(float x)
 __device__ __forceinline__ float FromScoreUnits(unsigned long long v)
 {
   return __ll2float_rn(static_cast<long long>(v)) * (1.f / kScoreUnit);
+}
+
+__device__ __forceinline__ float FastExp2(float x)
+{
+  float y;
+  asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(y) : "f"(x));
+  return y;
 }
 
 __device__ __forceinline__ uint32_t E4m3x2ToF16x2(uint16_t two)
@@ -1039,7 +1068,7 @@ __global__ void __launch_bounds__(kF16Threads, 1) PrefillKernelF16(
       const int first = (warp * 16) / G, last = (min(warp * 16 + 16, NQ) - 1) / G, per = kChunk / sh.chunk;
       bool any = false;
       for (int e = lane; e < (last - first + 1) * per; e += 32) {
-        any = any || __ldg(sh.keep + static_cast<size_t>(row0 + first + e / per) * sh.keepChunks + c0 / sh.chunk + e % per) != 0;
+        any = any || KeptChunk(sh, row0 + first + e / per, c0 / sh.chunk + e % per);
       }
       if (!__any_sync(0xffffffffu, any)) return;
     }
@@ -1150,9 +1179,8 @@ __global__ void __launch_bounds__(kF16Threads, 1) PrefillKernelF16(
       if (ci < totalChunks) {
         const int subBase = ci * per;
         for (int r = 0; r < nRows && !keepMe; ++r) {
-          const int* kr = sh.keep + static_cast<size_t>(row0 + r) * sh.keepChunks + subBase;
           for (int s = 0; s < per; ++s) {
-            if (__ldg(kr + s) != 0) {
+            if (KeptChunk(sh, row0 + r, subBase + s)) {
               keepMe = true;
               break;
             }
@@ -1405,7 +1433,7 @@ __global__ void __launch_bounds__(kSpThreads, 1) PrefillKernelSparseF16(
       mx1 = fmaxf(mx1, __shfl_xor_sync(0xffffffffu, mx1, o));
     }
     const float mn0 = fmaxf(m0, mx0), mn1 = fmaxf(m1, mx1);
-    const float a0 = m0 == -INFINITY ? 1.f : exp2f(m0 - mn0), a1 = m1 == -INFINITY ? 1.f : exp2f(m1 - mn1);
+    const float a0 = m0 == -INFINITY ? 1.f : FastExp2(m0 - mn0), a1 = m1 == -INFINITY ? 1.f : FastExp2(m1 - mn1);
     m0 = mn0;
     m1 = mn1;
     float sum0 = 0.f, sum1 = 0.f;
@@ -1416,7 +1444,7 @@ __global__ void __launch_bounds__(kSpThreads, 1) PrefillKernelSparseF16(
 #pragma unroll
       for (int f = 0; f < 4; ++f) {
         const float mref = f < 2 ? mn0 : mn1;
-        p[f] = s[nt][f] == -INFINITY ? 0.f : exp2f(s[nt][f] - mref);
+        p[f] = s[nt][f] == -INFINITY ? 0.f : FastExp2(s[nt][f] - mref);
       }
       sum0 += p[0] + p[1];
       sum1 += p[2] + p[3];
@@ -1454,7 +1482,7 @@ __global__ void __launch_bounds__(kSpThreads, 1) PrefillKernelSparseF16(
     uint64_t km = 0;
     if (sc < totalSub) {
       for (int rr = 0; rr < nRows; ++rr) {
-        if (__ldg(sh.keep + static_cast<size_t>(row0 + rr) * sh.keepChunks + sc) != 0) {
+        if (KeptChunk(sh, row0 + rr, sc)) {
           km |= (1ull << rr);
         }
       }
@@ -1703,7 +1731,7 @@ __global__ void __launch_bounds__(kSp8Threads, 2) PrefillKernelSparseF16_TQ8(
       mx1 = fmaxf(mx1, __shfl_xor_sync(0xffffffffu, mx1, o));
     }
     const float mn0 = fmaxf(m0, mx0), mn1 = fmaxf(m1, mx1);
-    const float a0 = m0 == -INFINITY ? 1.f : exp2f(m0 - mn0), a1 = m1 == -INFINITY ? 1.f : exp2f(m1 - mn1);
+    const float a0 = m0 == -INFINITY ? 1.f : FastExp2(m0 - mn0), a1 = m1 == -INFINITY ? 1.f : FastExp2(m1 - mn1);
     m0 = mn0;
     m1 = mn1;
     float sum0 = 0.f, sum1 = 0.f;
@@ -1714,7 +1742,7 @@ __global__ void __launch_bounds__(kSp8Threads, 2) PrefillKernelSparseF16_TQ8(
 #pragma unroll
       for (int f = 0; f < 4; ++f) {
         const float mref = f < 2 ? mn0 : mn1;
-        p[f] = s[nt][f] == -INFINITY ? 0.f : exp2f(s[nt][f] - mref);
+        p[f] = s[nt][f] == -INFINITY ? 0.f : FastExp2(s[nt][f] - mref);
       }
       sum0 += p[0] + p[1];
       sum1 += p[2] + p[3];
@@ -1752,7 +1780,7 @@ __global__ void __launch_bounds__(kSp8Threads, 2) PrefillKernelSparseF16_TQ8(
     uint32_t km = 0;
     if (sc < totalSub) {
       for (int rr = 0; rr < nRows; ++rr) {
-        if (__ldg(sh.keep + static_cast<size_t>(row0 + rr) * sh.keepChunks + sc) != 0) {
+        if (KeptChunk(sh, row0 + rr, sc)) {
           km |= (1u << rr);
         }
       }
@@ -1875,6 +1903,246 @@ inline cudaError_t LaunchPrefillF16(const void* q, const void* k, const void* v,
   PrefillKernelF16<<<dim3(tiles, sh.Hkv), kF16Threads, F16Layout().bytes, stream>>>(
       static_cast<const float*>(q), static_cast<const uint8_t*>(k), static_cast<const uint8_t*>(v),
       static_cast<const int*>(tables), static_cast<const int*>(lens), static_cast<float*>(out), sh, TQ);
+  return cudaGetLastError();
+}
+
+// Tensor-core slice kernel for e4m3fn pools with D = 128 and NQ <= 64 (e.g. DFlash2 draft
+// sliding-window attention): 4 warps = 128 threads, 1 warp per 16 queries, early-exits empty
+// slices before loading Q, supports sliding window and keep masks.
+constexpr int kD128 = 128;
+constexpr int kD128Threads = 128;
+constexpr int kD128Stride = kD128 + 8;  // 136 halfs (272 B -> 8B padding avoids bank conflicts)
+
+struct D128Layout {
+  size_t kh, vh, bytes;
+  __host__ __device__ D128Layout()
+  {
+    size_t o = 0;
+    auto take = [&](size_t n) { const size_t at = o; o = (o + n + 15) / 16 * 16; return at; };
+    kh = take(kChunk * kD128Stride * sizeof(__half));  // 32 * 136 * 2 = 8,704 B
+    vh = take(kChunk * kD128Stride * sizeof(__half));  // 32 * 136 * 2 = 8,704 B
+    bytes = o;                                         // 17,408 B -> 4+ blocks/SM
+  }
+};
+
+__global__ void __launch_bounds__(kD128Threads, 4) SliceKernelTcD128(
+    const float* __restrict__ q, const uint8_t* __restrict__ kpool, const uint8_t* __restrict__ vpool,
+    const int* __restrict__ tables, const int* __restrict__ lens, float* __restrict__ scratch, Shape sh)
+{
+  const int s = blockIdx.x, hk = blockIdx.y, t = blockIdx.z, tid = threadIdx.x;
+  const int lane = tid & 31, warp = tid >> 5;
+  const int G = sh.H / sh.Hkv, Qr = sh.R / sh.Tb, NQ = Qr * G;
+  int longest = 0, shortest = 0x7fffffff;
+  for (int j = 0; j < Qr; ++j) {
+    const int lj = lens[t * Qr + j];
+    longest = max(longest, lj);
+    shortest = min(shortest, lj);
+  }
+  const int earliest = sh.window > 0 ? max(0, shortest - sh.window) : 0;
+  const int start = s * kThreads;
+  const int n = (start + kThreads <= earliest) ? 0 : min(kThreads, longest - start);
+  if (n <= 0) {
+    for (int i = tid; i < NQ; i += kD128Threads) {
+      const int row = t * Qr + i / G, head = hk * G + i % G;
+      float* out = scratch + ((static_cast<size_t>(s) * sh.R + row) * sh.H + head) * (kD128 + 2);
+      out[0] = -INFINITY;
+      out[1] = 0.f;
+    }
+    return;
+  }
+
+  extern __shared__ __align__(16) unsigned char raw[];
+  const D128Layout ly;
+  __half* kh = reinterpret_cast<__half*>(raw + ly.kh);
+  __half* vh = reinterpret_cast<__half*>(raw + ly.vh);
+
+  const int r = lane >> 2, c2 = 2 * (lane & 3);
+  const int lm = lane >> 3, lr = lane & 7;
+  const int qr0 = warp * 16 + r, qr1 = qr0 + 8;
+  const int row0 = t * Qr;
+  const int len0 = qr0 < NQ ? lens[row0 + qr0 / G] : 0;
+  const int len1 = qr1 < NQ ? lens[row0 + qr1 / G] : 0;
+  const int win0 = sh.window > 0 ? max(0, len0 - sh.window) : 0;
+  const int win1 = sh.window > 0 ? max(0, len1 - sh.window) : 0;
+
+  // Load 16x128 Q fragment per warp in f16, scaled by sh.scale * log2(e) for FastExp2.
+  const float qscale = sh.scale * 1.4426950408889634f;
+  uint32_t qa[kD128 / 16][4];
+  {
+    auto qv = [&](int qi, int d) -> float {
+      if (qi >= NQ) return 0.f;
+      return q[(static_cast<size_t>(row0 + qi / G) * sh.H + hk * G + qi % G) * kD128 + d] * qscale;
+    };
+#pragma unroll
+    for (int ks = 0; ks < kD128 / 16; ++ks) {
+      const int d = ks * 16 + c2;
+      const int rr[4] = {qr0, qr1, qr0, qr1};
+      const int cc[4] = {d, d, d + 8, d + 8};
+#pragma unroll
+      for (int f = 0; f < 4; ++f) {
+        qa[ks][f] = PackHalf2(__float2half_rn(qv(rr[f], cc[f])), __float2half_rn(qv(rr[f], cc[f] + 1)));
+      }
+    }
+  }
+
+  float acc[kD128 / 8][4];
+#pragma unroll
+  for (int i = 0; i < kD128 / 8; ++i) acc[i][0] = acc[i][1] = acc[i][2] = acc[i][3] = 0.f;
+  float m0 = -INFINITY, m1 = -INFINITY, l0 = 0.f, l1 = 0.f;
+
+  const size_t rowStride = static_cast<size_t>(sh.Hkv) * kD128;
+  // 32 positions * 128 bytes = 4096 B -> 128 threads load 32B (2 x 16B) each: p = tid / 4 (0..31), o0 = (tid & 3) * 32.
+  const int lp = tid >> 2;
+  const int lo = (tid & 3) << 5;
+
+  for (int c0 = 0; c0 < n; c0 += kChunk) {
+    const int pos = start + c0 + lp;
+    const bool valid = c0 + lp < n && pos >= earliest && pos < longest;
+    auto widen16 = [](const uint4& raw16, __half* dstPtr) {
+      const uint32_t ws[4] = {raw16.x, raw16.y, raw16.z, raw16.w};
+      uint4 h0, h1;
+      h0.x = E4m3x2ToF16x2(static_cast<uint16_t>(ws[0] & 0xffffu));
+      h0.y = E4m3x2ToF16x2(static_cast<uint16_t>(ws[0] >> 16));
+      h0.z = E4m3x2ToF16x2(static_cast<uint16_t>(ws[1] & 0xffffu));
+      h0.w = E4m3x2ToF16x2(static_cast<uint16_t>(ws[1] >> 16));
+      h1.x = E4m3x2ToF16x2(static_cast<uint16_t>(ws[2] & 0xffffu));
+      h1.y = E4m3x2ToF16x2(static_cast<uint16_t>(ws[2] >> 16));
+      h1.z = E4m3x2ToF16x2(static_cast<uint16_t>(ws[3] & 0xffffu));
+      h1.w = E4m3x2ToF16x2(static_cast<uint16_t>(ws[3] >> 16));
+      uint4* dst = reinterpret_cast<uint4*>(dstPtr);
+      dst[0] = h0;
+      dst[1] = h1;
+    };
+    if (valid) {
+      const size_t at = (static_cast<size_t>(tables[t * sh.M + pos / sh.bs]) * sh.bs + pos % sh.bs) * rowStride + hk * kD128 + lo;
+      widen16(*reinterpret_cast<const uint4*>(kpool + at), kh + lp * kD128Stride + lo);
+      widen16(*reinterpret_cast<const uint4*>(kpool + at + 16), kh + lp * kD128Stride + lo + 16);
+      widen16(*reinterpret_cast<const uint4*>(vpool + at), vh + lp * kD128Stride + lo);
+      widen16(*reinterpret_cast<const uint4*>(vpool + at + 16), vh + lp * kD128Stride + lo + 16);
+    } else {
+      const uint4 z = make_uint4(0u, 0u, 0u, 0u);
+      uint4* kd = reinterpret_cast<uint4*>(kh + lp * kD128Stride + lo);
+      uint4* vd = reinterpret_cast<uint4*>(vh + lp * kD128Stride + lo);
+      kd[0] = z; kd[1] = z; kd[2] = z; kd[3] = z;
+      vd[0] = z; vd[1] = z; vd[2] = z; vd[3] = z;
+    }
+    __syncthreads();
+
+    if (warp * 16 < NQ) {
+      float sc[kChunk / 8][4];
+#pragma unroll
+      for (int nt = 0; nt < kChunk / 8; ++nt) sc[nt][0] = sc[nt][1] = sc[nt][2] = sc[nt][3] = 0.f;
+#pragma unroll
+      for (int ks = 0; ks < kD128 / 16; ks += 2) {
+#pragma unroll
+        for (int nt = 0; nt < kChunk / 8; ++nt) {
+          uint32_t b[4];
+          Ldmatrix4(b, kh + (nt * 8 + lr) * kD128Stride + ks * 16 + lm * 8, false);
+          MmaF16(sc[nt], qa[ks], b[0], b[1]);
+          MmaF16(sc[nt], qa[ks + 1], b[2], b[3]);
+        }
+      }
+      float mx0 = -INFINITY, mx1 = -INFINITY;
+#pragma unroll
+      for (int nt = 0; nt < kChunk / 8; ++nt) {
+        const int p0 = start + c0 + nt * 8 + c2;
+        const int p1 = p0 + 1;
+        const bool ok00 = (c0 + nt * 8 + c2 < n) && p0 < len0 && p0 >= win0 && Kept(sh, row0 + qr0 / G, p0);
+        const bool ok01 = (c0 + nt * 8 + c2 + 1 < n) && p1 < len0 && p1 >= win0 && Kept(sh, row0 + qr0 / G, p1);
+        const bool ok10 = (c0 + nt * 8 + c2 < n) && p0 < len1 && p0 >= win1 && Kept(sh, row0 + qr1 / G, p0);
+        const bool ok11 = (c0 + nt * 8 + c2 + 1 < n) && p1 < len1 && p1 >= win1 && Kept(sh, row0 + qr1 / G, p1);
+        if (!ok00) sc[nt][0] = -INFINITY;
+        if (!ok01) sc[nt][1] = -INFINITY;
+        if (!ok10) sc[nt][2] = -INFINITY;
+        if (!ok11) sc[nt][3] = -INFINITY;
+        mx0 = fmaxf(mx0, fmaxf(sc[nt][0], sc[nt][1]));
+        mx1 = fmaxf(mx1, fmaxf(sc[nt][2], sc[nt][3]));
+      }
+#pragma unroll
+      for (int o = 1; o <= 2; o <<= 1) {
+        mx0 = fmaxf(mx0, __shfl_xor_sync(0xffffffffu, mx0, o));
+        mx1 = fmaxf(mx1, __shfl_xor_sync(0xffffffffu, mx1, o));
+      }
+      const float mn0 = fmaxf(m0, mx0), mn1 = fmaxf(m1, mx1);
+      const float a0 = m0 == -INFINITY ? 1.f : FastExp2(m0 - mn0);
+      const float a1 = m1 == -INFINITY ? 1.f : FastExp2(m1 - mn1);
+      m0 = mn0;
+      m1 = mn1;
+      float sum0 = 0.f, sum1 = 0.f;
+      uint32_t pa[kChunk / 16][4];
+#pragma unroll
+      for (int nt = 0; nt < kChunk / 8; ++nt) {
+        float p[4];
+#pragma unroll
+        for (int f = 0; f < 4; ++f) {
+          const float mref = f < 2 ? mn0 : mn1;
+          p[f] = sc[nt][f] == -INFINITY ? 0.f : FastExp2(sc[nt][f] - mref);
+        }
+        sum0 += p[0] + p[1];
+        sum1 += p[2] + p[3];
+        const int ks = nt / 2, f0 = (nt % 2) * 2;
+        pa[ks][f0] = PackHalf2(__float2half_rn(p[0]), __float2half_rn(p[1]));
+        pa[ks][f0 + 1] = PackHalf2(__float2half_rn(p[2]), __float2half_rn(p[3]));
+      }
+#pragma unroll
+      for (int o = 1; o <= 2; o <<= 1) {
+        sum0 += __shfl_xor_sync(0xffffffffu, sum0, o);
+        sum1 += __shfl_xor_sync(0xffffffffu, sum1, o);
+      }
+      l0 = l0 * a0 + sum0;
+      l1 = l1 * a1 + sum1;
+      if (!__all_sync(0xffffffffu, a0 == 1.f && a1 == 1.f)) {
+#pragma unroll
+        for (int nt = 0; nt < kD128 / 8; ++nt) {
+          acc[nt][0] *= a0;
+          acc[nt][1] *= a0;
+          acc[nt][2] *= a1;
+          acc[nt][3] *= a1;
+        }
+      }
+#pragma unroll
+      for (int nt = 0; nt < kD128 / 8; nt += 2) {
+#pragma unroll
+        for (int ks = 0; ks < kChunk / 16; ++ks) {
+          uint32_t b[4];
+          Ldmatrix4(b, vh + (ks * 16 + (lm & 1) * 8 + lr) * kD128Stride + nt * 8 + (lm >> 1) * 8, true);
+          MmaF16(acc[nt], pa[ks], b[0], b[1]);
+          MmaF16(acc[nt + 1], pa[ks], b[2], b[3]);
+        }
+      }
+    }
+    __syncthreads();
+  }
+
+  // Write (m * ln2, l, weighted values) to scratch [S, R, H, D + 2] for CombineKernel.
+  if (warp * 16 < NQ) {
+    constexpr float kLn2 = 0.6931471805599453f;
+#pragma unroll
+    for (int h = 0; h < 2; ++h) {
+      const int qi = h == 0 ? qr0 : qr1;
+      if (qi >= NQ) continue;
+      const int row = row0 + qi / G, head = hk * G + qi % G;
+      float* out = scratch + ((static_cast<size_t>(s) * sh.R + row) * sh.H + head) * (kD128 + 2);
+      if (c2 == 0) {
+        const float mv = h == 0 ? m0 : m1;
+        out[0] = mv == -INFINITY ? -INFINITY : mv * kLn2;
+        out[1] = h == 0 ? l0 : l1;
+      }
+#pragma unroll
+      for (int nt = 0; nt < kD128 / 8; ++nt) {
+        out[2 + nt * 8 + c2] = acc[nt][2 * h];
+        out[2 + nt * 8 + c2 + 1] = acc[nt][2 * h + 1];
+      }
+    }
+  }
+}
+
+inline cudaError_t LaunchSliceTcD128(const void* q, const void* k, const void* v, const void* tables,
+                                     const void* lens, void* scratch, const Shape& sh, cudaStream_t stream)
+{
+  SliceKernelTcD128<<<dim3(sh.S, sh.Hkv, sh.Tb), kD128Threads, D128Layout().bytes, stream>>>(
+      static_cast<const float*>(q), static_cast<const uint8_t*>(k), static_cast<const uint8_t*>(v),
+      static_cast<const int*>(tables), static_cast<const int*>(lens), static_cast<float*>(scratch), sh);
   return cudaGetLastError();
 }
 
@@ -2022,6 +2290,8 @@ cudaError_t Launch(const void* q, const void* k, const void* v, const void* tabl
     e = tc::LaunchSplitTc(q, k, v, tables, lens, scratch, sh, stream);
   } else if (std::is_same<KV, __nv_fp8_e4m3>::value && sh.D == tc::kD && sh.window <= 0 && NQ > TcMinQueries() && NQ <= tc::kMaxQ) {
     e = tc::LaunchTc(q, k, v, tables, lens, scratch, sh, NQ, stream);
+  } else if (std::is_same<KV, __nv_fp8_e4m3>::value && sh.D == tc::kD128 && NQ > TcMinQueries() && NQ <= kMaxQueries) {
+    e = tc::LaunchSliceTcD128(q, k, v, tables, lens, scratch, sh, stream);
   } else if (NQ <= 8) e = LaunchSlices<KV, 8>(q, k, v, tables, lens, scratch, sh, stream);
   else if (NQ <= 16) e = LaunchSlices<KV, 16>(q, k, v, tables, lens, scratch, sh, stream);
   else if (NQ <= 24) e = LaunchSlices<KV, 24>(q, k, v, tables, lens, scratch, sh, stream);
@@ -2075,7 +2345,7 @@ XLA_FFI_Error* PagedAttentionHandler(XLA_FFI_CallFrame* frame)
   for (int i = 0; i < 2; ++i) b[5 + i] = static_cast<XLA_FFI_Buffer*>(frame->rets.rets[i]);
   const XLA_FFI_Buffer* keep = frame->args.size == 6 ? static_cast<XLA_FFI_Buffer*>(frame->args.args[5]) : nullptr;
   float scale = 0.f;
-  bool has_scale = false, prefill_f16 = false;
+  bool has_scale = false, prefill_f16 = false, keep_bitpacked = false;
   int sliding_window = 0;
   for (int64_t i = 0; i < frame->attrs.size; ++i) {
     const XLA_FFI_ByteSpan* name = frame->attrs.names[i];
@@ -2090,6 +2360,9 @@ XLA_FFI_Error* PagedAttentionHandler(XLA_FFI_CallFrame* frame)
     }
     if (name->len == 14 && std::memcmp(name->ptr, "sliding_window", 14) == 0 && sc->dtype == XLA_FFI_DataType_S32) {
       sliding_window = *static_cast<const int32_t*>(sc->value);
+    }
+    if (name->len == 14 && std::memcmp(name->ptr, "keep_bitpacked", 14) == 0 && sc->dtype == XLA_FFI_DataType_S32) {
+      keep_bitpacked = *static_cast<const int32_t*>(sc->value) != 0;
     }
   }
   if (!has_scale) return invalid("needs an f32 'scale' attribute");
@@ -2110,15 +2383,20 @@ XLA_FFI_Error* PagedAttentionHandler(XLA_FFI_CallFrame* frame)
   sh.scale = scale;
   sh.keep = nullptr;
   sh.keepChunks = 0;
+  sh.keepWords = 0;
+  sh.keepBitpacked = false;
   sh.chunk = 1;
   sh.window = sliding_window;
   if (keep != nullptr) {
+    const int64_t numChunks = keep_bitpacked ? keep->dims[1] * 32 : keep->dims[1];
     if (keep->rank != 2 || keep->dtype != XLA_FFI_DataType_S32 || keep->dims[0] != sh.R || keep->dims[1] < 1 ||
-        (static_cast<int64_t>(sh.M) * sh.bs) % keep->dims[1] != 0) {
-      return invalid("keep must be s32 [R, C] with C dividing the context");
+        (static_cast<int64_t>(sh.M) * sh.bs) % numChunks != 0) {
+      return invalid("keep must be s32 [R, C] (or bitpacked [R, C/32]) with C dividing the context");
     }
     sh.keep = static_cast<const int*>(keep->data);
-    sh.keepChunks = static_cast<int>(keep->dims[1]);
+    sh.keepWords = static_cast<int>(keep->dims[1]);
+    sh.keepChunks = static_cast<int>(numChunks);
+    sh.keepBitpacked = keep_bitpacked;
     sh.chunk = sh.M * sh.bs / sh.keepChunks;
     if (sh.chunk % 2 != 0) return invalid("a keep chunk must be an even number of positions");
   }

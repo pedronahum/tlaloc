@@ -166,24 +166,133 @@ __global__ void ReduceKernel(const float* __restrict__ part, float* __restrict__
   y[i] = s * scale2[i % N];
 }
 
+// Tiled multi-row kernel for M = 17..128 (NB = 4, 8, 16): reads weights ONCE across all M rows,
+// double-buffering [8*NB, 64] bf16 tiles of x in shared memory (no K-split, no ReduceKernel).
+template <int NB>
+__global__ void __launch_bounds__(kWarps * 32) Fp4GemmTiledKernel(
+    const float* __restrict__ x, const uint4* __restrict__ codes, const uint32_t* __restrict__ scales,
+    float* __restrict__ y, const float* __restrict__ scale2, int M, int N, int K)
+{
+  constexpr int kXStride = 72;  // 64 + 8 bf16 padding (zero bank conflicts)
+  constexpr int kRows = 8 * NB;
+  extern __shared__ __align__(16) __nv_bfloat16 xsAll[];  // [2][kRows][kXStride]
+  __shared__ uint32_t pairs[256];
+  const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  for (int i = tid; i < 256; i += blockDim.x) pairs[i] = E2m1Bf16(i & 15) | (E2m1Bf16(i >> 4) << 16);
+
+  const int tile = blockIdx.x * kWarps + warp, tiles = (N + 15) / 16;
+  const int G = K / 64;
+  const int r = lane >> 2, c = 2 * (lane & 3);
+  const int safeTile = min(tile, tiles - 1);
+  const uint4* cp = codes + (static_cast<size_t>(safeTile) * G) * 32 + lane;
+  const uint32_t* sp = scales + (static_cast<size_t>(safeTile) * G) * 16;
+
+  auto loadX = [&](int g, int buf) {
+    __nv_bfloat16* xs = xsAll + buf * kRows * kXStride;
+    const int kBase = g * 64;
+    for (int e = tid; e < kRows * 32; e += blockDim.x) {
+      const int n = e >> 5, k = (e & 31) << 1;
+      float2 v = make_float2(0.f, 0.f);
+      if (n < M) v = *reinterpret_cast<const float2*>(x + static_cast<size_t>(n) * K + kBase + k);
+      *reinterpret_cast<__nv_bfloat162*>(xs + n * kXStride + k) = __floats2bfloat162_rn(v.x, v.y);
+    }
+  };
+
+  loadX(0, 0);
+  __syncthreads();
+
+  float acc[NB][4] = {};
+  uint4 w = tile < tiles ? cp[0] : make_uint4(0u, 0u, 0u, 0u);
+  uint32_t sa = tile < tiles ? sp[r] : 0u;
+  uint32_t sb = tile < tiles ? sp[r + 8] : 0u;
+
+  for (int g = 0; g < G; ++g) {
+    const int buf = g & 1;
+    if (g + 1 < G) loadX(g + 1, buf ^ 1);
+    uint4 wn = w;
+    uint32_t san = sa, sbn = sb;
+    if (tile < tiles && g + 1 < G) {
+      wn = cp[(g + 1) * 32];
+      san = sp[(g + 1) * 16 + r];
+      sbn = sp[(g + 1) * 16 + r + 8];
+    }
+    if (tile < tiles) {
+      const __nv_bfloat16* xs = xsAll + buf * kRows * kXStride;
+      const uint32_t words[4] = {w.x, w.y, w.z, w.w};
+#pragma unroll
+      for (int s = 0; s < 4; ++s) {
+        const __nv_bfloat162 lo = Scale2(sa, s), hi = Scale2(sb, s);
+        const uint32_t q = words[s];
+        uint32_t a[4];
+        a[0] = Scaled(pairs, q & 0xff, lo);
+        a[1] = Scaled(pairs, (q >> 8) & 0xff, hi);
+        a[2] = Scaled(pairs, (q >> 16) & 0xff, lo);
+        a[3] = Scaled(pairs, q >> 24, hi);
+        const int k = s * 16 + c;
+#pragma unroll
+        for (int nb = 0; nb < NB; ++nb) {
+          const __nv_bfloat16* xr = xs + (nb * 8 + r) * kXStride + k;
+          Mma(acc[nb], a, *reinterpret_cast<const uint32_t*>(xr), *reinterpret_cast<const uint32_t*>(xr + 8));
+        }
+      }
+    }
+    __syncthreads();
+    w = wn;
+    sa = san;
+    sb = sbn;
+  }
+  if (tile >= tiles) return;
+  const int f0 = tile * 16 + r, f1 = f0 + 8;
+  const float s0 = f0 < N ? scale2[f0] : 1.f;
+  const float s1 = f1 < N ? scale2[f1] : 1.f;
+#pragma unroll
+  for (int nb = 0; nb < NB; ++nb) {
+    const int n0 = nb * 8 + c, n1 = n0 + 1;
+    if (n0 < M && f0 < N) y[static_cast<size_t>(n0) * N + f0] = acc[nb][0] * s0;
+    if (n1 < M && f0 < N) y[static_cast<size_t>(n1) * N + f0] = acc[nb][1] * s0;
+    if (n0 < M && f1 < N) y[static_cast<size_t>(n0) * N + f1] = acc[nb][2] * s1;
+    if (n1 < M && f1 < N) y[static_cast<size_t>(n1) * N + f1] = acc[nb][3] * s1;
+  }
+}
+
 // The splits of K for M rows of x: the partial sums are [Splits(K, M), M, N].
 // Every kernel Launch may use (XLA's INITIALIZE stage).
 inline cudaError_t Prepare()
 {
   cudaError_t e = tlaloc_kernels::AllowMaxSharedMemory(Fp4GemmKernel<1>);
   if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(Fp4GemmKernel<2>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(Fp4GemmTiledKernel<4>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(Fp4GemmTiledKernel<8>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(Fp4GemmTiledKernel<16>);
   return e;
 }
 
-inline int Splits(int K, int M) { const int c = Chunk(M <= 8 ? 1 : 2); return (K + c - 1) / c; }
+inline int Splits(int K, int M)
+{
+  if (M > 16) return 1;
+  const int c = Chunk(M <= 8 ? 1 : 2);
+  return (K + c - 1) / c;
+}
 
-// x [M, K] f32 (M <= 16, K % 64 == 0), packed codes and scales, the tensor scale of
-// each output row [N] (on the device), part [Splits(K, M), M, N].
+// x [M, K] f32 (M <= 128, K % 64 == 0), packed codes and scales, the tensor scale of
+// each output row [N] (on the device), part [Splits(K, M), M, N] (unused when M > 16).
 inline cudaError_t Launch(
     const float* x, const void* codes, const void* scales, const float* scale2, float* y, float* part, int M, int N, int K,
     cudaStream_t stream)
 {
   const int tiles = (N + 15) / 16;
+  if (M > 16) {
+    const int blocks = (tiles + kWarps - 1) / kWarps;
+    auto runTiled = [&](auto kernel, int nb) {
+      const size_t bytes = static_cast<size_t>(2) * (8 * nb) * 72 * sizeof(__nv_bfloat16);
+      kernel<<<blocks, kWarps * 32, bytes, stream>>>(
+          x, static_cast<const uint4*>(codes), static_cast<const uint32_t*>(scales), y, scale2, M, N, K);
+    };
+    if (M <= 32) runTiled(Fp4GemmTiledKernel<4>, 4);
+    else if (M <= 64) runTiled(Fp4GemmTiledKernel<8>, 8);
+    else runTiled(Fp4GemmTiledKernel<16>, 16);
+    return cudaGetLastError();
+  }
   const int splits = Splits(K, M);
   const dim3 grid((tiles + kWarps - 1) / kWarps, splits);
   float* outBuf = splits == 1 ? y : part;

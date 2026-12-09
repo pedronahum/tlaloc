@@ -45,6 +45,12 @@ object IndexerTopkAttrs {
     /** The largest head dim the kernel takes. */
     const val KERNEL_MAX_DIM: Int = 256
 
+    /**
+     * Boolean attr: bitpack the `keep` mask 32 chunks per I32 word (`[R, chunks / 32]`, bit `c & 31`
+     * of word `c >> 5` is 1 iff chunk `c` is kept). Requires `chunks % 32 == 0`.
+     */
+    const val BITPACKED: String = "bitpacked"
+
     data class Parsed(
         val rows: Int,
         val heads: Int,
@@ -56,9 +62,11 @@ object IndexerTopkAttrs {
         val chunk: Int,
         val topK: Int,
         val scale: Double,
+        val bitpacked: Boolean = false,
     ) {
         val rowsPerTable: Int get() = rows / numTables
         val chunks: Int get() = maxBlocksPerSeq * blockSize / chunk
+        val keepCols: Int get() = if (bitpacked) chunks / 32 else chunks
     }
 
     fun parse(op: DxirOp, layer: String): Parsed {
@@ -85,17 +93,29 @@ object IndexerTopkAttrs {
         val blockSize = k.dims[1]
         require(chunk >= 1 && blockSize % chunk == 0) { "$layer: INDEXER_TOPK chunk $chunk must divide the block size $blockSize" }
         require(topK >= 1 && scale.isFinite()) { "$layer: INDEXER_TOPK top_k must be >= 1 and scale finite, got $topK and $scale" }
-        val p = Parsed(rows, heads, dim, k.dims[0], blockSize, t.dims[0], t.dims[1], chunk, topK, scale)
-        require(op.type.dtype == I32 && op.type.dims == listOf(rows, p.chunks)) {
-            "$layer: INDEXER_TOPK result must be I32 [$rows, ${p.chunks}], got ${op.type.dtype}${op.type.dims}"
+        val bitpacked = (op.attrs[BITPACKED] as? Boolean) ?: false
+        val p = Parsed(rows, heads, dim, k.dims[0], blockSize, t.dims[0], t.dims[1], chunk, topK, scale, bitpacked)
+        if (bitpacked) {
+            require(p.chunks % 32 == 0) { "$layer: INDEXER_TOPK bitpacked requires chunks (${p.chunks}) divisible by 32" }
+        }
+        require(op.type.dtype == I32 && op.type.dims == listOf(rows, p.keepCols)) {
+            "$layer: INDEXER_TOPK result must be I32 [$rows, ${p.keepCols}], got ${op.type.dtype}${op.type.dims}"
         }
         return p
     }
 
-    /** The keep mask (`[R, chunks]` row-major, 0 or 1), with the scores summed in doubles. */
+    /** The keep mask (`[R, keepCols]` row-major, 0/1 or 32-bit bitmask when bitpacked), with scores summed in doubles. */
     fun reference(p: Parsed, query: FloatArray, chunkKeys: FloatArray, blockTables: IntArray, seqLens: IntArray): IntArray {
-        val keep = IntArray(p.rows * p.chunks)
+        val keep = IntArray(p.rows * p.keepCols)
         val scores = DoubleArray(p.chunks)
+        fun setKeep(r: Int, c: Int) {
+            if (p.bitpacked) {
+                val idx = r * p.keepCols + (c ushr 5)
+                keep[idx] = keep[idx] or (1 shl (c and 31))
+            } else {
+                keep[r * p.chunks + c] = 1
+            }
+        }
         for (r in 0 until p.rows) {
             val len = seqLens[r]
             require(len in 0..p.maxBlocksPerSeq * p.blockSize) {
@@ -118,8 +138,8 @@ object IndexerTopkAttrs {
                 scores[c] = s * p.scale
             }
             val order = (0 until complete).sortedWith(compareByDescending<Int> { scores[it] }.thenBy { it })
-            for (c in order.take(p.topK)) keep[r * p.chunks + c] = 1
-            if (len % p.chunk != 0) keep[r * p.chunks + complete] = 1
+            for (c in order.take(p.topK)) setKeep(r, c)
+            if (len % p.chunk != 0) setKeep(r, complete)
         }
         return keep
     }

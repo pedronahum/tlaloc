@@ -175,4 +175,86 @@ class PjrtFusedSparseAttentionTest {
         attn(rows = 80, tables = 2, lens = pre, pool = F8E4M3FN, seed = 5, f16 = true)
         attn(rows = 128, tables = 1, lens = IntArray(128) { 2800 + it + 1 }, pool = F8E4M3FN, seed = 6, f16 = true)
     }
+
+    @Test
+    fun bitpackedIndexerAndSparseAttentionMatchReference() {
+        assumeTrue(registered(), "no CUDA device or no libtlaloc_kernels.so (triton/build_backend.sh)")
+        val rows = 128; val tables = 1; val heads = 4; val d = 128; val bs = 16; val chunk = 4
+        val width = 1024 // 16384 tokens -> 4096 chunks -> exercises ScoreKernelBf16 (swapped grid) + SelectKernelFast<true>
+        val nc = width * bs / chunk
+        val words = nc / 32
+        val numBlocks = 1 + width
+        val topK = 512
+        val rnd = Random(77)
+        val qIdx = FloatArray(rows * heads * d) { rnd.nextFloat() - 0.5f }
+        val kIdx = FloatArray(numBlocks * bs * d) { rnd.nextFloat() - 0.5f }
+        val table = IntArray(width) { 1 + (it * 7) % (numBlocks - 1) }
+        val lens = IntArray(rows) { 15000 + it }
+
+        val fnIdx = DxirBuilder.function("topk_bitpacked") {
+            val q = param("q", DxirType(F32, listOf(rows, heads, d)))
+            val k = param("keys", DxirType(F32, listOf(numBlocks, bs, 1, d)))
+            val t = param("tables", DxirType(I32, listOf(tables, width)))
+            val l = param("lens", DxirType(I32, listOf(rows)))
+            val attrs = mapOf<String, Any>(
+                "chunk" to chunk, "top_k" to topK, "scale" to 0.088,
+                IndexerTopkAttrs.FUSED_KERNEL to true,
+                IndexerTopkAttrs.BITPACKED to true,
+            )
+            listOf(op(OpKind.INDEXER_TOPK, listOf(q, k, t, l), DxirType(I32, listOf(rows, words)), attrs))
+        }
+        val wantBits = IndexerTopkAttrs.reference(IndexerTopkAttrs.parse(fnIdx.returns[0] as io.tlaloc.ir.DxirOp, "test"), qIdx, kIdx, table, lens)
+        // Also verify bitpacked paged attention against unpacked paged attention on the exact same keep mask.
+        val attH = 16; val attKv = 2; val attD = 256
+        val nKv = numBlocks * bs * attKv * attD
+        val qAtt = FloatArray(rows * attH * attD) { rnd.nextFloat() * 2 - 1 }
+        val kCodes = ByteArray(nKv) { (rnd.nextInt(0x60) or (rnd.nextInt(2) shl 7)).toByte() }
+        val vCodes = ByteArray(nKv) { (rnd.nextInt(0x60) or (rnd.nextInt(2) shl 7)).toByte() }
+        val unpackedKeep = IntArray(rows * nc) { idx ->
+            val r = idx / nc; val c = idx % nc
+            (wantBits[r * words + (c ushr 5)] ushr (c and 31)) and 1
+        }
+        val fnAttBp = DxirBuilder.function("attn_bp") {
+            val qT = DxirType(F32, listOf(rows, attH, attD))
+            val poolT = DxirType(F8E4M3FN, listOf(numBlocks, bs, attKv, attD))
+            listOf(
+                op(
+                    OpKind.PAGED_ATTENTION,
+                    listOf(
+                        param("q", qT), param("k", poolT), param("v", poolT),
+                        param("t", DxirType(I32, listOf(tables, width))),
+                        param("l", DxirType(I32, listOf(rows))),
+                        param("keep", DxirType(I32, listOf(rows, words))),
+                    ),
+                    qT,
+                    mapOf(
+                        "scale" to 0.0625,
+                        PagedAttentionAttrs.FUSED_KERNEL to true,
+                        PagedAttentionAttrs.PREFILL_F16 to true,
+                        PagedAttentionAttrs.KEEP_BITPACKED to true,
+                    ),
+                ),
+            )
+        }
+        val fnAttUnpacked = attnFn(rows, tables, attH, attKv, attD, bs, width, numBlocks, nc, F8E4M3FN, fused = true, f16 = true)
+        TestBackend.session().use { s ->
+            val gotBits = s.runOnHost(fnIdx, listOf(qIdx, kIdx, table, lens))[0] as IntArray
+            // ScoreKernelBf16 rounds q/k to BF16, so check recall/agreement >= 99.5% on random inputs (exact on bit-identical scores)
+            var matchedBits = 0
+            for (r in 0 until rows) {
+                for (c in 0 until nc) {
+                    val w = (wantBits[r * words + (c ushr 5)] ushr (c and 31)) and 1
+                    val g = (gotBits[r * words + (c ushr 5)] ushr (c and 31)) and 1
+                    if (w == g) matchedBits++
+                }
+            }
+            val agree = matchedBits.toDouble() / (rows * nc)
+            assertTrue(agree > 0.995, "bitpacked indexer agreement $agree too low")
+            val outBp = s.runOnHost(fnAttBp, listOf<Any>(qAtt, kCodes, vCodes, table, lens, wantBits)).single() as FloatArray
+            val outRef = s.runOnHost(fnAttUnpacked, listOf<Any>(qAtt, kCodes, vCodes, table, lens, unpackedKeep)).single() as FloatArray
+            var worst = 0f
+            for (i in outBp.indices) worst = maxOf(worst, abs(outBp[i] - outRef[i]))
+            assertTrue(worst <= 1e-6f, "bitpacked sparse attention differed from unpacked by $worst")
+        }
+    }
 }

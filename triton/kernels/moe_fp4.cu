@@ -661,6 +661,8 @@ constexpr int kFp4SmemBytes = kFp4Stages * kFp4StageBytes;
 // and writes h[p] = silu(g) u (f32, [P, N / 2]); otherwise pair p reads row p and adds its
 // result times the pair's routing weight to row p / K of `out` ([R, N], zeroed first): f32, or
 // with DET 64-bit integers in YUnits, which YToFloatKernel makes y of.
+// Grid: GLU -> (I/128, experts) so all Y-tiles of hot experts share input activations in L2;
+//       !GLU -> (experts, H/256) so all SMs hit one 256-col output slice of y at a time (4 MiB fits in L2!).
 template <bool GLU, bool DET = false, int ROWS = kFp4Rows>
 __global__ void __launch_bounds__(fp4::kWarps * 32, 1) ExpertGemmFp4Kernel(
     const uint8_t* __restrict__ inCodes, const uint8_t* __restrict__ inScales, const float* __restrict__ gIn,
@@ -674,9 +676,10 @@ __global__ void __launch_bounds__(fp4::kWarps * 32, 1) ExpertGemmFp4Kernel(
   constexpr int kXsBytes = ROWS * (kFp4K / 16);
   constexpr int kStageBytes = kFp4WBytes + kFp4WsBytes + kXBytes + kXsBytes;
   static_assert(fp4::kWarps == 8 && kFp4Tiles == 16 && (ROWS == 64 || ROWS == 128), "the staging below assumes these");
-  // Grid is (yTiles, experts) so all Y-tiles of the shared expert and hottest routed experts
-  // launch together at t=0 (eliminating wave tails and sharing activation rows in L2 cache).
-  const BlockExpert be = ExpertOfBlock(sx, blockIdx.y, static_cast<int>(gridDim.y));
+  const int bTile = GLU ? static_cast<int>(blockIdx.x) : static_cast<int>(blockIdx.y);
+  const int bExp = GLU ? static_cast<int>(blockIdx.y) : static_cast<int>(blockIdx.x);
+  const int gExp = GLU ? static_cast<int>(gridDim.y) : static_cast<int>(gridDim.x);
+  const BlockExpert be = ExpertOfBlock(sx, bExp, gExp);
   const int e = (expertOrder != nullptr && be.e < sx.E) ? expertOrder[be.e] : be.e;
   const int begin = offsets[e], count = offsets[e + 1] - begin;
   if (count == 0) return;
@@ -687,7 +690,7 @@ __global__ void __launch_bounds__(fp4::kWarps * 32, 1) ExpertGemmFp4Kernel(
   const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
   const int tiles = N / 16, G = Kin / 64;
   auto tileOf = [&](int j) {
-    return GLU ? (j < 8 ? 8 * blockIdx.x + j : tiles / 2 + 8 * blockIdx.x + (j - 8)) : kFp4Tiles * blockIdx.x + j;
+    return GLU ? (j < 8 ? 8 * bTile + j : tiles / 2 + 8 * bTile + (j - 8)) : kFp4Tiles * bTile + j;
   };
   const int r = lane >> 2, c = 2 * (lane & 3);
   const int srow = (lane & 3) == 1 ? r + 8 : r;
@@ -822,6 +825,173 @@ __global__ void __launch_bounds__(fp4::kWarps * 32, 1) ExpertGemmFp4Kernel(
   }
 }
 
+// Weight-stationary Down projection for Kin == 512 (4 chunks of 128 -> 72 KiB of NVFP4 weights
+// loaded ONCE per block into smem, plus 2-stage activation staging = 96,256 B <= 99 KiB opt-in smem).
+// Grid (experts, H/256): keeps each 256-col output slice of y (4 MiB at R=4096) 100% L2-hot while
+// reading each expert's weights once regardless of pair count (cuts Down by ~1.8x on GB10).
+constexpr int kDownWsSmem128 = 4 * (kFp4WBytes + kFp4WsBytes) + 2 * (128 * kFp4XStride + 128 * (kFp4K / 16));
+
+template <bool DET = false, int ROWS = 128>
+__global__ void __launch_bounds__(fp4::kWarps * 32, 1) DownWeightStationaryFp4Kernel(
+    const uint8_t* __restrict__ inCodes, const uint8_t* __restrict__ inScales, const float* __restrict__ gIn,
+    const uint8_t* __restrict__ codes, const uint8_t* __restrict__ scales, const float* __restrict__ scale2,
+    const int* __restrict__ offsets, const int* __restrict__ lists, float* __restrict__ outp, int N, Shape sh,
+    const float* __restrict__ routeWeights, SharedExpert sx, const int* __restrict__ expertOrder = nullptr)
+{
+  constexpr int GC = kFp4K / 64;  // 2
+  constexpr int kChunks = 4;      // Kin == 512
+  constexpr int NT = ROWS / 8;
+  constexpr int kWAll = kChunks * kFp4WBytes;
+  constexpr int kWsAll = kChunks * kFp4WsBytes;
+  constexpr int kXBytes = ROWS * kFp4XStride;
+  constexpr int kXsBytes = ROWS * (kFp4K / 16);
+  constexpr int kXStage = kXBytes + kXsBytes;
+
+  const BlockExpert be = ExpertOfBlock(sx, blockIdx.x, static_cast<int>(gridDim.x));
+  const int e = (expertOrder != nullptr && be.e < sx.E) ? expertOrder[be.e] : be.e;
+  const int begin = offsets[e], count = offsets[e + 1] - begin;
+  if (count == 0) return;
+  const int allGroups = (count + ROWS - 1) / ROWS;
+  const int Z = be.Z, z = be.z;
+  if (z >= allGroups) return;
+  const int groups = (allGroups - z + Z - 1) / Z;
+
+  extern __shared__ __align__(16) uint4 smem4[];
+  uint8_t* smem = reinterpret_cast<uint8_t*>(smem4);
+  uint8_t* wAll = smem;
+  uint8_t* wsAll = wAll + kWAll;
+  uint8_t* xBase = wsAll + kWsAll;
+  __shared__ int rowsOf[2][ROWS];
+
+  const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  const int tiles = N / 16, G = 8;
+  const int bTile = blockIdx.y;
+  auto tileOf = [&](int j) { return kFp4Tiles * bTile + j; };
+  const int r = lane >> 2, c = 2 * (lane & 3);
+  const int srow = (lane & 3) == 1 ? r + 8 : r;
+  const size_t expertCodes = static_cast<size_t>(tiles) * G * 512, expertScales = static_cast<size_t>(tiles) * G * 64;
+
+  const int wj = tid >> 4, wo = (tid & 15) * 16;
+  const uint8_t* wSrc = Pick(codes, expertCodes, e, sx.codes, sx.E) + static_cast<size_t>(tileOf(wj)) * G * 512 + wo;
+  const int sj = (tid - 64) >> 3, so = ((tid - 64) & 7) * 16;
+  const uint8_t* wsSrc = tid >= 64 && tid < 64 + 8 * kFp4Tiles
+      ? Pick(scales, expertScales, e, sx.scales, sx.E) + static_cast<size_t>(tileOf(sj)) * G * 64 + so
+      : nullptr;
+#pragma unroll
+  for (int ch = 0; ch < kChunks; ++ch) {
+    uint8_t* w = wAll + ch * kFp4WBytes;
+    uint8_t* ws = wsAll + ch * kFp4WsBytes;
+    const size_t at = static_cast<size_t>(ch) * GC * 512;
+#pragma unroll
+    for (int i = 0; i < 4; ++i) __pipeline_memcpy_async(w + wj * GC * 512 + wo + 256 * i, wSrc + at + 256 * i, 16);
+    if (wsSrc != nullptr) __pipeline_memcpy_async(ws + sj * GC * 64 + so, wsSrc + static_cast<size_t>(ch) * GC * 64, 16);
+  }
+  __pipeline_commit();
+
+  const int xi = tid >> 2, xo = (tid & 3) * 16;
+  auto setRows = [&](int grp) {
+    if (tid < ROWS) {
+      const int q = (z + grp * Z) * ROWS + tid;
+      rowsOf[grp & 1][tid] = q < count ? lists[begin + q] : -1;
+    }
+  };
+  auto issueX = [&](int it) {
+    if (it < groups * kChunks) {
+      const int grp = it / kChunks, ch = it - grp * kChunks;
+      uint8_t* x = xBase + (it & 1) * kXStage;
+      uint8_t* xsc = x + kXBytes;
+#pragma unroll
+      for (int q = 0; q < ROWS / 64; ++q) {
+        const int xrow = q * 64 + xi;
+        const int row = rowsOf[grp & 1][xrow];
+        const size_t rr = row < 0 ? 0 : static_cast<size_t>(row);
+        __pipeline_memcpy_async(x + xrow * kFp4XStride + xo, inCodes + rr * 256 + ch * 64 + xo, 16, row < 0 ? 16 : 0);
+      }
+      if (tid < ROWS) {
+        const int row2 = rowsOf[grp & 1][tid];
+        __pipeline_memcpy_async(xsc + tid * 8, inScales + (row2 < 0 ? 0 : static_cast<size_t>(row2)) * 32 + ch * 8,
+                                8, row2 < 0 ? 8 : 0);
+      }
+    }
+    __pipeline_commit();
+  };
+
+  setRows(0);
+  if (groups > 1) setRows(1);
+  __syncthreads();
+  issueX(0);
+  __pipeline_wait_prior(0);
+  __syncthreads();
+
+  const float* s2 = Pick(scale2, static_cast<size_t>(N), e, sx.s2, sx.E);
+  const int tA = tileOf(warp), tB = tileOf(warp + 8);
+  const int fA0 = tA * 16 + r, fA1 = fA0 + 8;
+  const int fB0 = tB * 16 + r, fB1 = fB0 + 8;
+  const float sA0 = s2[fA0], sA1 = s2[fA1], sB0 = s2[fB0], sB1 = s2[fB1];
+
+  float acc[2][NT][4] = {};
+  const int total = groups * kChunks;
+  for (int it = 0; it < total; ++it) {
+    if (it + 1 < total) issueX(it + 1);
+    const int grp = it / kChunks, ch = it - grp * kChunks;
+    const int nUsed = min(ROWS, count - (z + grp * Z) * ROWS);
+    const uint8_t* w = wAll + ch * kFp4WBytes;
+    const uint32_t* ws = reinterpret_cast<const uint32_t*>(wsAll + ch * kFp4WsBytes);
+    const uint8_t* x = xBase + (it & 1) * kXStage;
+    const uint32_t* xsc = reinterpret_cast<const uint32_t*>(x + kXBytes);
+#pragma unroll
+    for (int g = 0; g < GC; ++g) {
+      uint32_t a[2][4];
+      Fp4Fragment(reinterpret_cast<const uint4*>(w + (warp * GC + g) * 512)[lane], a[0]);
+      Fp4Fragment(reinterpret_cast<const uint4*>(w + ((warp + 8) * GC + g) * 512)[lane], a[1]);
+      const uint32_t sa0 = ws[(warp * GC + g) * 16 + srow], sa1 = ws[((warp + 8) * GC + g) * 16 + srow];
+#pragma unroll
+      for (int nt = 0; nt < NT; ++nt) {
+        if (nt * 8 < nUsed) {
+          const uint8_t* xr = x + (nt * 8 + r) * kFp4XStride + g * 32 + 4 * (lane & 3);
+          const uint32_t b0 = *reinterpret_cast<const uint32_t*>(xr), b1 = *reinterpret_cast<const uint32_t*>(xr + 16);
+          const uint32_t sb = xsc[(nt * 8 + r) * GC + g];
+          MmaFp4(acc[0][nt], a[0], b0, b1, sa0, sb);
+          MmaFp4(acc[1][nt], a[1], b0, b1, sa1, sb);
+        }
+      }
+    }
+    if (ch + 1 == kChunks) {
+#pragma unroll
+      for (int nt = 0; nt < NT; ++nt) {
+        const int i0 = nt * 8 + c;
+        const int pr[2] = {i0 < nUsed ? rowsOf[grp & 1][i0] : -1, i0 + 1 < nUsed ? rowsOf[grp & 1][i0 + 1] : -1};
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+          const int p = pr[j & 1];
+          if (p >= 0) {
+            const float wp = routeWeights[p] * gIn[p];
+            const int fa = (j >> 1) ? fA1 : fA0, fb = (j >> 1) ? fB1 : fB0;
+            const float sa = (j >> 1) ? sA1 : sA0, sb = (j >> 1) ? sB1 : sB0;
+            if constexpr (DET) {
+              unsigned long long* o = reinterpret_cast<unsigned long long*>(outp) + static_cast<size_t>(p / sh.K) * N;
+              atomicAdd(o + fa, ToYUnits(acc[0][nt][j] * sa * wp));
+              atomicAdd(o + fb, ToYUnits(acc[1][nt][j] * sb * wp));
+            } else {
+              float* o = outp + static_cast<size_t>(p / sh.K) * N;
+              atomicAdd(o + fa, acc[0][nt][j] * sa * wp);
+              atomicAdd(o + fb, acc[1][nt][j] * sb * wp);
+            }
+          }
+          acc[0][nt][j] = 0.f;
+          acc[1][nt][j] = 0.f;
+        }
+      }
+      __syncthreads();
+      if (grp + 2 < groups) setRows(grp + 2);
+    }
+    if (it + 1 < total) {
+      __pipeline_wait_prior(0);
+      __syncthreads();
+    }
+  }
+}
+
 // h[pair][i] = bf16(silu(g) * u), g and u the pair's gate and up outputs.
 __global__ void ActKernel(const float* __restrict__ gu, __nv_bfloat16* __restrict__ h, int pairs, int I)
 {
@@ -867,6 +1037,8 @@ inline cudaError_t Prepare()
   if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(ExpertGemmFp4Kernel<true, false, 128>);
   if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(ExpertGemmFp4Kernel<false, false, 128>);
   if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(ExpertGemmFp4Kernel<false, true, 128>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(DownWeightStationaryFp4Kernel<false, 128>);
+  if (e == cudaSuccess) e = tlaloc_kernels::AllowMaxSharedMemory(DownWeightStationaryFp4Kernel<true, 128>);
   return e;
 }
 
@@ -952,28 +1124,40 @@ inline cudaError_t LaunchExperts(
     } else {
       QuantizeRowsKernel<__nv_bfloat16><<<static_cast<int>(P), kQuantThreads, 0, stream>>>(hf, hq, hqs, gh, sh.I);
     }
+    const bool useDownWs = use128 && sh.I == 512 && (sh.H % 256 == 0);
+    auto xOfDown = [&](int group, int maxShared) {
+      return spread ? sxDn.E + std::max(1, std::min(maxShared, (sh.R + group - 1) / group)) : sh.E;
+    };
     if (tlaloc_kernels::Deterministic()) {
       // y's integer sums where the [P, H] partials of the other paths go (R H 8 <= P H 4 bytes).
       unsigned long long* yi = reinterpret_cast<unsigned long long*>(part);
       cudaMemsetAsync(yi, 0, static_cast<size_t>(sh.R) * sh.H * 8, stream);
-      if (use128) {
-        ExpertGemmFp4Kernel<false, true, 128><<<dim3(sh.H / 256, xOf(rowTile)), fp4::kWarps * 32, fp4Bytes, stream>>>(
+      if (useDownWs) {
+        DownWeightStationaryFp4Kernel<true, 128><<<dim3(xOfDown(128, 4), sh.H / 256), fp4::kWarps * 32, kDownWsSmem128, stream>>>(
+            hq, hqs, gh, static_cast<const uint8_t*>(dnCodes), static_cast<const uint8_t*>(dnScales), dnScale2, offsets,
+            lists, reinterpret_cast<float*>(yi), sh.H, sh, weights, sxDn, expertOrder);
+      } else if (use128) {
+        ExpertGemmFp4Kernel<false, true, 128><<<dim3(xOf(rowTile), sh.H / 256), fp4::kWarps * 32, fp4Bytes, stream>>>(
             hq, hqs, gh, static_cast<const uint8_t*>(dnCodes), static_cast<const uint8_t*>(dnScales), dnScale2, offsets,
             lists, reinterpret_cast<float*>(yi), sh.H, sh.I, sh, weights, sxDn, expertOrder);
       } else {
-        ExpertGemmFp4Kernel<false, true, 64><<<dim3(sh.H / 256, xOf(rowTile)), fp4::kWarps * 32, fp4Bytes, stream>>>(
+        ExpertGemmFp4Kernel<false, true, 64><<<dim3(xOf(rowTile), sh.H / 256), fp4::kWarps * 32, fp4Bytes, stream>>>(
             hq, hqs, gh, static_cast<const uint8_t*>(dnCodes), static_cast<const uint8_t*>(dnScales), dnScale2, offsets,
             lists, reinterpret_cast<float*>(yi), sh.H, sh.I, sh, weights, sxDn, expertOrder);
       }
       YToFloatKernel<<<(sh.R * sh.H + 255) / 256, 256, 0, stream>>>(yi, y, sh.R * sh.H);
     } else {
       cudaMemsetAsync(y, 0, static_cast<size_t>(sh.R) * sh.H * sizeof(float), stream);
-      if (use128) {
-        ExpertGemmFp4Kernel<false, false, 128><<<dim3(sh.H / 256, xOf(rowTile)), fp4::kWarps * 32, fp4Bytes, stream>>>(
+      if (useDownWs) {
+        DownWeightStationaryFp4Kernel<false, 128><<<dim3(xOfDown(128, 4), sh.H / 256), fp4::kWarps * 32, kDownWsSmem128, stream>>>(
+            hq, hqs, gh, static_cast<const uint8_t*>(dnCodes), static_cast<const uint8_t*>(dnScales), dnScale2, offsets,
+            lists, y, sh.H, sh, weights, sxDn, expertOrder);
+      } else if (use128) {
+        ExpertGemmFp4Kernel<false, false, 128><<<dim3(xOf(rowTile), sh.H / 256), fp4::kWarps * 32, fp4Bytes, stream>>>(
             hq, hqs, gh, static_cast<const uint8_t*>(dnCodes), static_cast<const uint8_t*>(dnScales), dnScale2, offsets,
             lists, y, sh.H, sh.I, sh, weights, sxDn, expertOrder);
       } else {
-        ExpertGemmFp4Kernel<false, false, 64><<<dim3(sh.H / 256, xOf(rowTile)), fp4::kWarps * 32, fp4Bytes, stream>>>(
+        ExpertGemmFp4Kernel<false, false, 64><<<dim3(xOf(rowTile), sh.H / 256), fp4::kWarps * 32, fp4Bytes, stream>>>(
             hq, hqs, gh, static_cast<const uint8_t*>(dnCodes), static_cast<const uint8_t*>(dnScales), dnScale2, offsets,
             lists, y, sh.H, sh.I, sh, weights, sxDn, expertOrder);
       }

@@ -16,9 +16,10 @@ struct Shape {
 
 struct Commit {
   const int* rows = nullptr;
-  const float* records = nullptr;
+  float* records = nullptr;
   int R = 0;
   bool committed = false;
+  bool writeRecords = false;
 };
 
 constexpr int kThreads = 256;
@@ -302,6 +303,24 @@ __global__ void __launch_bounds__(kThreads) CausalConvUpdatePoolKernel(
   const int slot = cm.committed ? cm.rows[b * 3] : slots[baseBT + first];
   const bool reset = positions[baseBT + first] == 0;
   const int count = (cm.committed && !reset) ? cm.rows[b * 3 + 2] : 0;
+
+  if (cm.writeRecords) {
+    // RECORDS mode: copy starting history to pool[target] and live inputs (moved to front)
+    // to records[target, 0..T-1], zero-padded for li >= nLive.
+    const int target = cm.rows[b * 3 + 1];
+    float initH[kMaxK];
+    for (int j = 0; j < Km1; ++j) {
+      initH[j] = reset ? 0.f : LoadHist(pool, cm, slot, count, Km1, sh.C, ch, j);
+    }
+    for (int j = 0; j < Km1; ++j) {
+      pool[(static_cast<size_t>(target) * Km1 + j) * sh.C + ch] = initH[j];
+    }
+    float* recDst = cm.records + static_cast<size_t>(target) * cm.R * sh.C + ch;
+    for (int li = 0; li < sh.T; ++li) {
+      recDst[static_cast<size_t>(li) * sh.C] = li < nLive ? LoadElem(x + (baseBT + first + li) * sh.C + ch) : 0.f;
+    }
+    return;
+  }
 
   float nextH[kMaxK];
   for (int j = 0; j < Km1; ++j) {

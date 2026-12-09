@@ -99,7 +99,7 @@ internal object MoeWalk {
                 }
                 var gh = 1.0
                 if (p.actFp4) {
-                    val hf = FloatArray(inter) { o -> round(gu[o] / (1.0 + exp(-gu[o])) * gu[inter + o]).toFloat() }
+                    val hf = FloatArray(inter) { o -> roundWeights(round(gu[o] / (1.0 + exp(-gu[o])) * gu[inter + o])).toFloat() }
                     gh = io.tlaloc.ir.Nvfp4MatmulAttrs.quantizeActivations(hf, 0, inter, act, 0).toDouble()
                 } else {
                     for (o in 0 until inter) {

@@ -2120,7 +2120,16 @@ object DxirInterpreter {
                 // sliding window, the positions before firstLive(len) are dead,
                 // and with a keep operand the positions it drops.
                 val first = p.firstLive(len)
-                fun kept(t: Int) = keep == null || keep[s * keepChunks + t / p.keepChunk!!] != 0
+                fun kept(t: Int): Boolean {
+                    if (keep == null) return true
+                    val c = t / p.keepChunk!!
+                    return if (p.keepBitpacked) {
+                        val words = keepChunks / 32
+                        ((keep[s * words + (c ushr 5)] ushr (c and 31)) and 1) != 0
+                    } else {
+                        keep[s * keepChunks + c] != 0
+                    }
+                }
                 if (first > 0 || keep != null) {
                     maxScore = Double.NEGATIVE_INFINITY
                     for (t in first until len) if (kept(t) && scores[t] > maxScore) maxScore = scores[t]
@@ -2416,7 +2425,11 @@ object DxirInterpreter {
     ): FloatArray {
         val p = io.tlaloc.ir.GatedResidualMixAttrs.parse(op, "DxirInterpreter")
         fun f(i: Int) = evalNode(op.operands[i], env, multiResults)
-        val outs = io.tlaloc.ir.GatedResidualMixAttrs.referenceMulti(p, f(0), f(1), f(2), f(3), f(4), f(5))
+        val outs = io.tlaloc.ir.GatedResidualMixAttrs.referenceMulti(
+            p, f(0), f(1), f(2), f(3),
+            if (p.unscaled) null else f(4),
+            if (p.unscaled) null else f(5),
+        )
         for (i in 1 until outs.size) multiResults[multiResultKey(op.id, i)] = outs[i]
         return outs[0]
     }

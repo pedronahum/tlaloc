@@ -73,8 +73,10 @@ __global__ void __launch_bounds__(128) GatedDeltaKernel(
     const int* __restrict__ writes, float* __restrict__ out, Shape sh, Commit cm)
 {
   const int c0 = blockIdx.x * kCols, h = blockIdx.y, row = blockIdx.z, i = threadIdx.x;
+  const int warp = i >> 5, lane = i & 31;
   const int kh = h / (sh.Hv / sh.Hk);
   __shared__ float red[128][kCols + 1];
+  __shared__ float psum[4][kCols + 1];
   __shared__ float kvs[kCols];
   // The row's first live token, its slot and whether it starts from zero.
   int first = sh.T;
@@ -111,7 +113,7 @@ __global__ void __launch_bounds__(128) GatedDeltaKernel(
     const int count = cm.rows[row * 3 + 2];
     for (int r = 0; r < count; ++r) {
       const float* rec = cm.records + ((static_cast<size_t>(slot) * cm.R + r) * sh.Hv + h) * W;
-      const float decay = expf(rec[sh.Dk + sh.Dv]);
+      const float decay = __expf(rec[sh.Dk + sh.Dv]);
       const float ki = rec[i];
       const float* kv = rec + sh.Dk + c0;
 #pragma unroll
@@ -139,9 +141,11 @@ __global__ void __launch_bounds__(128) GatedDeltaKernel(
   }
   // A block reads and writes only its own head and columns of the row's slots,
   // and has read its part of the state before writing any.
+  const bool fast4Warp = (sh.Dk == 128);
+  const int rStart = warp * 32;
   for (int t = first; t < sh.T; ++t) {
     const size_t bt = static_cast<size_t>(row) * sh.T + t;
-    const float decay = expf(g[bt * sh.Hv + h]);
+    const float decay = __expf(g[bt * sh.Hv + h]);
     const float ki = k[(bt * sh.Hk + kh) * sh.Dk + i];
     const float qi = q[(bt * sh.Hk + kh) * sh.Dk + i];
     // kv = (v - k^T S) * beta, S decayed first.
@@ -151,7 +155,17 @@ __global__ void __launch_bounds__(128) GatedDeltaKernel(
       red[i][j] = s[j] * ki;
     }
     __syncthreads();
-    if (i < kCols) {
+    if (fast4Warp) {
+      float acc = 0.f;
+#pragma unroll
+      for (int r = 0; r < 32; ++r) acc += red[rStart + r][lane];
+      psum[warp][lane] = acc;
+      __syncthreads();
+      if (warp == 0) {
+        const float tot = psum[0][lane] + psum[1][lane] + psum[2][lane] + psum[3][lane];
+        kvs[lane] = (v[(bt * sh.Hv + h) * sh.Dv + c0 + lane] - tot) * beta[bt * sh.Hv + h];
+      }
+    } else if (i < kCols) {
       float acc = 0.f;
       for (int r = 0; r < sh.Dk; ++r) acc += red[r][i];
       kvs[i] = (v[(bt * sh.Hv + h) * sh.Dv + c0 + i] - acc) * beta[bt * sh.Hv + h];
@@ -163,7 +177,16 @@ __global__ void __launch_bounds__(128) GatedDeltaKernel(
       red[i][j] = s[j] * qi;
     }
     __syncthreads();
-    if (i < kCols) {
+    if (fast4Warp) {
+      float acc = 0.f;
+#pragma unroll
+      for (int r = 0; r < 32; ++r) acc += red[rStart + r][lane];
+      psum[warp][lane] = acc;
+      __syncthreads();
+      if (warp == 0) {
+        out[(bt * sh.Hv + h) * sh.Dv + c0 + lane] = psum[0][lane] + psum[1][lane] + psum[2][lane] + psum[3][lane];
+      }
+    } else if (i < kCols) {
       float acc = 0.f;
       for (int r = 0; r < sh.Dk; ++r) acc += red[r][i];
       out[(bt * sh.Hv + h) * sh.Dv + c0 + i] = acc;

@@ -95,6 +95,8 @@ object PagedAttentionAttrs {
         val keepChunk: Int? = null,
         /** A second result, each row's and head's log-sum-exp of its scaled scores ([RETURN_LSE]). */
         val returnLse: Boolean = false,
+        /** True when `keep` is bitpacked 32 chunks per I32 word (`[numSeqs, numChunks / 32]`). */
+        val keepBitpacked: Boolean = false,
     ) {
         /** The constructor without [ring], as it was before rings (a full-width table). */
         constructor(
@@ -253,18 +255,26 @@ object PagedAttentionAttrs {
             }
         }
 
+        val keepBitpacked = (op.attrs[KEEP_BITPACKED] as? Boolean) ?: false
         val keepChunk = if (op.operands.size == 6) {
             val kt = op.operands[5].type
             require(kt.rank == 2 && kt.dims[0] == numSeqs && isIntegral(kt.dtype)) {
                 "$layer: PAGED_ATTENTION keep must be an integer [$numSeqs, numChunks], got ${kt.dtype}${kt.dims}"
             }
             val ctx = maxBlocksPerSeq * blockSize
-            require(kt.dims[1] >= 1 && ctx % kt.dims[1] == 0) {
-                "$layer: PAGED_ATTENTION keep has ${kt.dims[1]} chunks, which do not divide the $ctx positions"
+            val numChunks = if (keepBitpacked) {
+                require(kt.dtype == I32) { "$layer: PAGED_ATTENTION '$KEEP_BITPACKED' requires I32 keep, got ${kt.dtype}" }
+                kt.dims[1] * 32
+            } else {
+                kt.dims[1]
+            }
+            require(numChunks >= 1 && ctx % numChunks == 0) {
+                "$layer: PAGED_ATTENTION keep has $numChunks chunks, which do not divide the $ctx positions"
             }
             require(!ring) { "$layer: PAGED_ATTENTION keep is not read with '$RING'" }
-            ctx / kt.dims[1]
+            ctx / numChunks
         } else {
+            require(!keepBitpacked) { "$layer: PAGED_ATTENTION '$KEEP_BITPACKED' requires a 6th keep operand" }
             null
         }
 
@@ -282,6 +292,7 @@ object PagedAttentionAttrs {
             ring = ring,
             keepChunk = keepChunk,
             returnLse = returnLse,
+            keepBitpacked = keepBitpacked,
         )
     }
 
@@ -317,6 +328,9 @@ object PagedAttentionAttrs {
      * are exact either way. The interpreters ignore it.
      */
     const val PREFILL_F16: String = "prefill_f16"
+
+    /** Boolean: the 6th `keep` operand is bitpacked 32 chunks per I32 word (`[numSeqs, numChunks / 32]`). */
+    const val KEEP_BITPACKED: String = "keep_bitpacked"
 
     private fun isIntegral(d: DType): Boolean = d == I32 || d == I64
 }

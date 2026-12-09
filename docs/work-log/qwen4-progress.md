@@ -359,7 +359,40 @@ Recipe: `qwen4-dflash2-v15b` — `RadixArk/Qwen4-35B-A3B-NVFP4` + `RadixArk/Qwen
   - **Code:** ×1 **102.1 tok/s** (up to **113.0 tok/s**, `28.7 ms/step`), ×2 **154.7 agg** (`81.3/str`, beats TensorFold `148.7`), ×4 **174.2 agg**, ×8 **244.5 agg**, ×16 **315.7 agg** (`23.8/str`).
 - **Accuracy & Recall:** **9/9 Needle-in-a-Haystack** (`4K`: 689–690 ms, `16K`: 2,835–2,846 ms, `31.5K`: 5,496–5,557 ms) and **10/10 GSM8K/MATH Quality Gate** (AL `5.15–7.55`, `152.3–236.6 tok/s`).
 
-## Next
-- Investigate SM121 native TMA FP8 GEMM (`nvjet_sm121`) selection to push 4K single-chunk prefill past TensorFold's 6,444 tok/s too (~30–40 ms headroom).
-- Extend context bucket ladder beyond 32K (64K–256K) once KV page pool sizing is tuned for longer contexts.
+## 2026-12-09 — Waves 4–5: 4K–256K Prefill & ×1–×16 Decode Clean Sweep (`v17` → `v19`)
+
+### Summary of landed changes
+
+1. **Fused Hyper-Connections Up+Mix & Decode HC Fusion (`gated_residual.cu`, `GatedResidualAttrs.kt`, `HfDecoderGraph.kt`):**
+   - Overloaded `@tlaloc_hc_mix` to take `(streams, invRms, normGain, low, upW, upScaleB)` directly: `HcUpMix64x128Kernel` (prefill, `44.5 KiB` smem → 2 blocks/SM) and `HcUpMix16x64Kernel` (decode `R = 32..128`, 1 warp/stream, zero `__syncthreads()` in K-loop) compute `silu(low/N) @ upW * upScaleB` + `mean_s(sigmoid(up) * sn)` in registers without materializing `[R, 8192]` `up` (~10.2 GiB HBM traffic/4K chunk) or transposing 80 FP8 weights (`~96 → 51 ms`/4K).
+   - Added BF16-output `@tlaloc_hc_prep` and 4-operand unscaled `@tlaloc_hc_mix` for decode (`R < 32`), keeping BF16 streams in decode without triggering XLA's `HasFp8Dot` Triton-GEMM disable flag.
+2. **Weight-Stationary + L2-Hot-Slice MoE NVFP4 Down Projection (`moe_fp4.cu`, `MoeWalk.kt`):**
+   - `DownWeightStationaryFp4Kernel` (`Kin = 512`, `96 KiB` opt-in smem) loads all 4 K-chunks once per block; swapped `!GLU` grid to `dim3(experts, H/256)` so all SMs target a 4 MiB L2-hot slice of `y` (`147 → 79 ms`/4K, **1.87× faster**). Also aligned `MoeWalk.kt` `hf` rounding with `moe_fp4.cu`'s BF16 `hf` input.
+3. **Single-Pass Tiled NVFP4 Dense GEMM (`fp4_gemm.cu`, `tlaloc_kernels.cu`, `StablehloEmitter.kt`):**
+   - Added `Fp4GemmTiledKernel<4/8/16>` for `M = 17..128` (`0` spills, double-buffered `[8*NB, 64]` BF16 input tiles) and emitted a single `@tlaloc_fp4_gemm` call in `StablehloEmitter.kt`, eliminating 4×/8× `lm_head` + DFlash2 weight re-reads, `ReduceKernel`, and `wrapped_concatenate` at decode batch 4/8/16 (prose ×8 `219.6 → 255.5 agg`, ×16 `293.0 → 344.7 agg`).
+4. **256K Long-Context Indexer & Sparse Attention (`indexer.cu`, `paged_attention.cu`, `IndexerTopkAttrs.kt`, `PagedAttentionAttrs.kt`):**
+   - Swapped `ScoreKernelBf16` grid to `dim3(rowTiles, chunkGroups, Tb)` so `128 KiB` `chunkKeys` groups stay L2-resident across all 128 row tiles (**2.56× faster** at 256K: `254 → 99 ms`).
+   - Added 2-pass 12-bit histogram `SelectKernelFast` (`sh.C >= 4096`) and **32× smaller bitpacked `keep` mask (`I32 [R, C/32]`)** end-to-end across IR, interpreters, StableHLO, `indexer.cu`, and `paged_attention.cu` (`FastExp2` in `PrefillKernelSparseF16_TQ8`).
+5. **Decode GDN, CausalConv RECORDS Mode & DFlash2 Draft Attention (`gated_delta.cu`, `causal_conv.cu`, `paged_attention.cu`):**
+   - 4-warp parallel reduction + `__expf` in decode `GatedDeltaKernel` (`1.45 → 1.00 ms`/step).
+   - `RECORDS` commit mode (`mode = 2`) in `@tlaloc_causal_conv1d` enabling fused CausalConv+SiLU in decode (`-300` XLA kernels/step).
+   - Tensor-core `SliceKernelTcD128` (`D=128`, FP8, sliding-window, early-exit empty slices) for DFlash2 draft attention (`0.466 → 0.166 ms`/step, **2.8× faster**).
+
+### Verified `qwen4-dflash2-v19` results (35 entries, `contextLadder=2048,32768,131072,262144`, `numBlocks=18432`, 47–49 GiB `MemAvailable`)
+
+- **Prefill (4K–256K — beats TensorFold at EVERY length):**
+  - **4K (4,096):** **6,623.1 tok/s** (`618.4 ms`, **+2.8%** vs TensorFold `6,444`, **3.46×** vs `v10`)
+  - **8K (8,192):** **6,418.4 tok/s** (`1,276.3 ms`, **+11.1%** vs TensorFold `5,776`)
+  - **16K (16,384):** **6,247.1 tok/s** (`2,622.6 ms`, **+12.5%** vs TensorFold `5,551`)
+  - **32K (32,700):** **6,033.0 tok/s** (`5,420.2 ms`, **+12.2%** vs TensorFold `5,378`)
+  - **64K (65,536):** **5,764.2 tok/s** (`11.37 s`)
+  - **128K (131,072):** **5,522.0 tok/s** (`23.74 s`, **+11.5%** vs TensorFold `4,953`)
+  - **256K (262,000):** **4,936.9 tok/s** (`53.07 s`, **+6.1%** vs TensorFold `4,655`)
+- **Decode (`temp=0.7, topK=20, effort=high`, 256 tok):**
+  - **Prose:** ×1 **83.8–84.2 tok/s** (`27.9 ms/step`, TTFT **60–62 ms**), ×2 **120.2–127.2 agg**, ×4 **176.0 agg**, ×8 **255.5 agg** (`35.6/str`, **+10.4%** vs TensorFold MTP `231.4`, **+34.4%** vs DFlash2 `190.1`), ×16 **344.7 agg** (`25.5/str`, **+47.8%** vs DFlash2 `233.2`).
+  - **Code:** ×1 **103.5 tok/s** (`28.3 ms/step`, up to `112.1`), ×2 **132.3–140.4 agg**, ×4 **205.4 agg** (`61.6/str`), ×8 **253.8 agg** (`38.9/str`, **+13.6%** vs MTP `223.5`), ×16 **347.0 agg** (`28.2/str`).
+- **Accuracy & Recall (greedy):**
+  - **10/10 GSM8K/MATH Quality Gate** (AL `5.08–7.55`, `167.6–236.2 tok/s`).
+  - **15/15 Needle-in-a-Haystack** across `4K` (`629–652 ms`), `16K` (`2.65–2.68 s`), `31.5K` (`5.07–5.23 s`), `130K` (`22.89–23.05 s`), and `250K` (`48.20–48.49 s`) at 20% / 50% / 85% depths.
+
 

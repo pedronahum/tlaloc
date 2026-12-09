@@ -463,24 +463,31 @@ public final class io/tlaloc/ir/GatedResidualMixAttrs {
 	public static final field INSTANCE Lio/tlaloc/ir/GatedResidualMixAttrs;
 	public final fun parse (Lio/tlaloc/ir/DxirOp;Ljava/lang/String;)Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;
 	public final fun reference (Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;[F[F[F[F[F[F)[F
+	public static synthetic fun reference$default (Lio/tlaloc/ir/GatedResidualMixAttrs;Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;[F[F[F[F[F[FILjava/lang/Object;)[F
 	public final fun referenceMulti (Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;[F[F[F[F[F[F)Ljava/util/List;
+	public static synthetic fun referenceMulti$default (Lio/tlaloc/ir/GatedResidualMixAttrs;Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;[F[F[F[F[F[FILjava/lang/Object;)Ljava/util/List;
 }
 
 public final class io/tlaloc/ir/GatedResidualMixAttrs$Parsed {
-	public fun <init> (IIIZ)V
-	public synthetic fun <init> (IIIZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (IIIZIZ)V
+	public synthetic fun <init> (IIIZIZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()I
 	public final fun component2 ()I
 	public final fun component3 ()I
 	public final fun component4 ()Z
-	public final fun copy (IIIZ)Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;
-	public static synthetic fun copy$default (Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;IIIZILjava/lang/Object;)Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;
+	public final fun component5 ()I
+	public final fun component6 ()Z
+	public final fun copy (IIIZIZ)Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;IIIZIZILjava/lang/Object;)Lio/tlaloc/ir/GatedResidualMixAttrs$Parsed;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getEmitFp8 ()Z
 	public final fun getFlatDim ()I
+	public final fun getFusedUp ()Z
 	public final fun getHidden ()I
+	public final fun getLowRank ()I
 	public final fun getRows ()I
 	public final fun getStreams ()I
+	public final fun getUnscaled ()Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -494,20 +501,23 @@ public final class io/tlaloc/ir/GatedResidualPrepAttrs {
 }
 
 public final class io/tlaloc/ir/GatedResidualPrepAttrs$Parsed {
-	public fun <init> (IIIZZD)V
+	public fun <init> (IIIZZDZ)V
+	public synthetic fun <init> (IIIZZDZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()I
 	public final fun component2 ()I
 	public final fun component3 ()I
 	public final fun component4 ()Z
 	public final fun component5 ()Z
 	public final fun component6 ()D
-	public final fun copy (IIIZZD)Lio/tlaloc/ir/GatedResidualPrepAttrs$Parsed;
-	public static synthetic fun copy$default (Lio/tlaloc/ir/GatedResidualPrepAttrs$Parsed;IIIZZDILjava/lang/Object;)Lio/tlaloc/ir/GatedResidualPrepAttrs$Parsed;
+	public final fun component7 ()Z
+	public final fun copy (IIIZZDZ)Lio/tlaloc/ir/GatedResidualPrepAttrs$Parsed;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/GatedResidualPrepAttrs$Parsed;IIIZZDZILjava/lang/Object;)Lio/tlaloc/ir/GatedResidualPrepAttrs$Parsed;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getEps ()D
 	public final fun getFlatDim ()I
 	public final fun getFuseInject ()Z
 	public final fun getHidden ()I
+	public final fun getOutBf16 ()Z
 	public final fun getRows ()I
 	public final fun getScalePrev ()Z
 	public final fun getStreams ()I
@@ -608,6 +618,7 @@ public final class io/tlaloc/ir/GdnPrepAttrs$Parsed {
 }
 
 public final class io/tlaloc/ir/IndexerTopkAttrs {
+	public static final field BITPACKED Ljava/lang/String;
 	public static final field FUSED_KERNEL Ljava/lang/String;
 	public static final field INSTANCE Lio/tlaloc/ir/IndexerTopkAttrs;
 	public static final field KERNEL_MAX_DIM I
@@ -617,9 +628,11 @@ public final class io/tlaloc/ir/IndexerTopkAttrs {
 }
 
 public final class io/tlaloc/ir/IndexerTopkAttrs$Parsed {
-	public fun <init> (IIIIIIIIID)V
+	public fun <init> (IIIIIIIIIDZ)V
+	public synthetic fun <init> (IIIIIIIIIDZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()I
 	public final fun component10 ()D
+	public final fun component11 ()Z
 	public final fun component2 ()I
 	public final fun component3 ()I
 	public final fun component4 ()I
@@ -628,14 +641,16 @@ public final class io/tlaloc/ir/IndexerTopkAttrs$Parsed {
 	public final fun component7 ()I
 	public final fun component8 ()I
 	public final fun component9 ()I
-	public final fun copy (IIIIIIIIID)Lio/tlaloc/ir/IndexerTopkAttrs$Parsed;
-	public static synthetic fun copy$default (Lio/tlaloc/ir/IndexerTopkAttrs$Parsed;IIIIIIIIIDILjava/lang/Object;)Lio/tlaloc/ir/IndexerTopkAttrs$Parsed;
+	public final fun copy (IIIIIIIIIDZ)Lio/tlaloc/ir/IndexerTopkAttrs$Parsed;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/IndexerTopkAttrs$Parsed;IIIIIIIIIDZILjava/lang/Object;)Lio/tlaloc/ir/IndexerTopkAttrs$Parsed;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBitpacked ()Z
 	public final fun getBlockSize ()I
 	public final fun getChunk ()I
 	public final fun getChunks ()I
 	public final fun getDim ()I
 	public final fun getHeads ()I
+	public final fun getKeepCols ()I
 	public final fun getMaxBlocksPerSeq ()I
 	public final fun getNumBlocks ()I
 	public final fun getNumTables ()I
@@ -1015,6 +1030,7 @@ public final class io/tlaloc/ir/OpKind : java/lang/Enum {
 public final class io/tlaloc/ir/PagedAttentionAttrs {
 	public static final field FUSED_KERNEL Ljava/lang/String;
 	public static final field INSTANCE Lio/tlaloc/ir/PagedAttentionAttrs;
+	public static final field KEEP_BITPACKED Ljava/lang/String;
 	public static final field PREFILL_F16 Ljava/lang/String;
 	public static final field RETURN_LSE Ljava/lang/String;
 	public static final field RING Ljava/lang/String;
@@ -1024,14 +1040,15 @@ public final class io/tlaloc/ir/PagedAttentionAttrs {
 
 public final class io/tlaloc/ir/PagedAttentionAttrs$Parsed {
 	public fun <init> (IIIIIIIDLjava/lang/Integer;I)V
-	public fun <init> (IIIIIIIDLjava/lang/Integer;IZLjava/lang/Integer;Z)V
-	public synthetic fun <init> (IIIIIIIDLjava/lang/Integer;IZLjava/lang/Integer;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (IIIIIIIDLjava/lang/Integer;IZLjava/lang/Integer;ZZ)V
+	public synthetic fun <init> (IIIIIIIDLjava/lang/Integer;IZLjava/lang/Integer;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun columnOf (I)I
 	public final fun component1 ()I
 	public final fun component10 ()I
 	public final fun component11 ()Z
 	public final fun component12 ()Ljava/lang/Integer;
 	public final fun component13 ()Z
+	public final fun component14 ()Z
 	public final fun component2 ()I
 	public final fun component3 ()I
 	public final fun component4 ()I
@@ -1040,13 +1057,14 @@ public final class io/tlaloc/ir/PagedAttentionAttrs$Parsed {
 	public final fun component7 ()I
 	public final fun component8 ()D
 	public final fun component9 ()Ljava/lang/Integer;
-	public final fun copy (IIIIIIIDLjava/lang/Integer;IZLjava/lang/Integer;Z)Lio/tlaloc/ir/PagedAttentionAttrs$Parsed;
-	public static synthetic fun copy$default (Lio/tlaloc/ir/PagedAttentionAttrs$Parsed;IIIIIIIDLjava/lang/Integer;IZLjava/lang/Integer;ZILjava/lang/Object;)Lio/tlaloc/ir/PagedAttentionAttrs$Parsed;
+	public final fun copy (IIIIIIIDLjava/lang/Integer;IZLjava/lang/Integer;ZZ)Lio/tlaloc/ir/PagedAttentionAttrs$Parsed;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/PagedAttentionAttrs$Parsed;IIIIIIIDLjava/lang/Integer;IZLjava/lang/Integer;ZZILjava/lang/Object;)Lio/tlaloc/ir/PagedAttentionAttrs$Parsed;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun firstLive (I)I
 	public final fun getBlockSize ()I
 	public final fun getGroup ()I
 	public final fun getHeadDim ()I
+	public final fun getKeepBitpacked ()Z
 	public final fun getKeepChunk ()Ljava/lang/Integer;
 	public final fun getMaxBlocksPerSeq ()I
 	public final fun getMaxContextLen ()I

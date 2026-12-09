@@ -134,4 +134,159 @@ class PjrtGatedResidualTest {
             }
         }
     }
+
+    @Test
+    fun fusedUpMixMatchesInterpreterOnFastAndGenericShapes() {
+        assumeTrue(registered(), "no CUDA device or no libtlaloc_kernels.so (triton/build_backend.sh)")
+        val rng = Random(123)
+        fun randF(n: Int, scale: Float = 0.5f) = FloatArray(n) { (rng.nextFloat() * 2f - 1f) * scale }
+
+        TestBackend.session().use { session ->
+            val cases = listOf(
+                // Small-R tensor-core path (HcUpMix16x64Kernel: R=70 <= 128)
+                listOf(70, 4, 2048, 256),
+                // Large-R tensor-core path (HcUpMix64x128Kernel: R=140 > 128)
+                listOf(140, 4, 2048, 256),
+                // Generic fallback path (unaligned N=3, D=35, K=12)
+                listOf(9, 3, 35, 12),
+            )
+            for ((r, n, d, k) in cases) {
+                val nd = n * d
+                val streamsF = bf16BitsToFloatArray(floatArrayToBf16Bits(randF(r * nd, 1.0f)))
+                val invRmsF = FloatArray(r * n) { 0.5f + rng.nextFloat() }
+                val normF = bf16BitsToFloatArray(floatArrayToBf16Bits(randF(nd, 0.25f)))
+                val lowF = randF(r * k, 1.5f)
+                // Quantize upW to exact e4m3fn representable floats so interpreter and CUDA see identical values
+                val upWF = FloatArray(k * nd) {
+                    io.tlaloc.core.saturateToF8e4m3fn((rng.nextFloat() * 2f - 1f) * 2.0f)
+                }
+                val sbF = FloatArray(nd) { 0.01f + rng.nextFloat() * 0.05f }
+
+                for (emitFp8 in listOf(false, true)) {
+                    val fn = DxirBuilder.function("hc_up_mix_${r}_${n}_${d}_${k}_$emitFp8") {
+                        val pS = op(OpKind.CAST, listOf(param("streams", DxirType(F32, listOf(r, n, d)))), DxirType(BF16, listOf(r, n, d)))
+                        val pIr = param("invRms", DxirType(F32, listOf(r, n)))
+                        val pG = op(OpKind.CAST, listOf(param("normGain", DxirType(F32, listOf(nd)))), DxirType(BF16, listOf(nd)))
+                        val pLow = param("low", DxirType(F32, listOf(r, k)))
+                        val pUpW = op(OpKind.CAST, listOf(param("upW", DxirType(F32, listOf(k, nd)))), DxirType(F8E4M3FN, listOf(k, nd)))
+                        val pSb = param("upSb", DxirType(F32, listOf(nd)))
+                        if (emitFp8) {
+                            val mix = opMulti(
+                                OpKind.GATED_RESIDUAL_MIX,
+                                listOf(pS, pIr, pG, pLow, pUpW, pSb),
+                                listOf(
+                                    DxirType(F32, listOf(r, d)),
+                                    DxirType(F8E4M3FN, listOf(r, d)),
+                                    DxirType(F32, listOf(r)),
+                                ),
+                            )
+                            val fp8F = op(OpKind.CAST, listOf(mix.result(1)), DxirType(F32, listOf(r, d)))
+                            listOf(mix.result(0), fp8F, mix.result(2))
+                        } else {
+                            val x = op(
+                                OpKind.GATED_RESIDUAL_MIX,
+                                listOf(pS, pIr, pG, pLow, pUpW, pSb),
+                                DxirType(F32, listOf(r, d)),
+                            )
+                            listOf(x)
+                        }
+                    }
+
+                    val args = listOf(streamsF, invRmsF, normF, lowF, upWF, sbF)
+                    val want = DxirInterpreter.evalFunction(fn, args)
+                    val got = session.runOnHost(fn, args).map { it as FloatArray }
+                    val tag = "UpMix R=$r N=$n D=$d K=$k emitFp8=$emitFp8"
+                    Tolerances.assertClose(
+                        DoubleArray(got[0].size) { got[0][it].toDouble() },
+                        DoubleArray(want[0].size) { want[0][it].toDouble() },
+                        2e-3,
+                        "$tag x",
+                    )
+                    if (emitFp8) {
+                        Tolerances.assertClose(
+                            DoubleArray(got[2].size) { got[2][it].toDouble() },
+                            DoubleArray(want[2].size) { want[2][it].toDouble() },
+                            5e-4,
+                            "$tag xScale",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun decodeBf16PrepAndUnscaledMixMatchInterpreter() {
+        assumeTrue(registered(), "no CUDA device or no libtlaloc_kernels.so (triton/build_backend.sh)")
+        val rng = Random(456)
+        fun randF(n: Int, scale: Float = 0.5f) = FloatArray(n) { (rng.nextFloat() * 2f - 1f) * scale }
+
+        TestBackend.session().use { session ->
+            for ((r, n, d) in listOf(Triple(8, 4, 2048), Triple(5, 3, 35))) {
+                val nd = n * d
+                val streamsF = bf16BitsToFloatArray(floatArrayToBf16Bits(randF(r * nd, 1.0f)))
+                val normF = bf16BitsToFloatArray(floatArrayToBf16Bits(randF(nd, 0.25f)))
+                val injF = bf16BitsToFloatArray(floatArrayToBf16Bits(randF(nd * n, 0.1f)))
+                val prevOutF = randF(r * d, 0.5f)
+                val prevWtsF = FloatArray(r * n) { 0.2f + rng.nextFloat() * 1.5f }
+                val rawUpF = randF(r * nd, 2.0f)
+
+                for (fuseInject in listOf(false, true)) {
+                    val fn = DxirBuilder.function("hc_decode_bf16_${r}_${n}_${d}_$fuseInject") {
+                        val pS = op(OpKind.CAST, listOf(param("streams", DxirType(F32, listOf(r, n, d)))), DxirType(BF16, listOf(r, n, d)))
+                        val pG = op(OpKind.CAST, listOf(param("normGain", DxirType(F32, listOf(nd)))), DxirType(BF16, listOf(nd)))
+                        val pW = op(OpKind.CAST, listOf(param("injectW", DxirType(F32, listOf(nd, n)))), DxirType(BF16, listOf(nd, n)))
+                        val pUp = param("rawUp", DxirType(F32, listOf(r, nd)))
+                        val (sOut, flatBf16, invRms, nextWts) = if (fuseInject) {
+                            val pPo = param("prevOut", DxirType(F32, listOf(r, d)))
+                            val pPw = param("prevWts", DxirType(F32, listOf(r, n)))
+                            val prep = opMulti(
+                                OpKind.GATED_RESIDUAL_PREP,
+                                listOf(pS, pG, pW, pPo, pPw),
+                                listOf(
+                                    DxirType(BF16, listOf(r, n, d)),
+                                    DxirType(BF16, listOf(r, nd)),
+                                    DxirType(F32, listOf(r, n)),
+                                    DxirType(F32, listOf(r, n)),
+                                ),
+                                mapOf(GatedResidualPrepAttrs.EPS to 1e-6),
+                            )
+                            listOf(prep.result(0), prep.result(1), prep.result(2), prep.result(3))
+                        } else {
+                            val prep = opMulti(
+                                OpKind.GATED_RESIDUAL_PREP,
+                                listOf(pS, pG, pW),
+                                listOf(
+                                    DxirType(BF16, listOf(r, nd)),
+                                    DxirType(F32, listOf(r, n)),
+                                    DxirType(F32, listOf(r, n)),
+                                ),
+                                mapOf(GatedResidualPrepAttrs.EPS to 1e-6),
+                            )
+                            listOf(pS, prep.result(0), prep.result(1), prep.result(2))
+                        }
+                        val x = op(
+                            OpKind.GATED_RESIDUAL_MIX,
+                            listOf(sOut, invRms, pG, pUp),
+                            DxirType(F32, listOf(r, d)),
+                        )
+                        val flatF32 = op(OpKind.CAST, listOf(flatBf16), DxirType(F32, listOf(r, nd)))
+                        listOf(flatF32, invRms, nextWts, x)
+                    }
+
+                    val args = buildList {
+                        add(streamsF); add(normF); add(injF); add(rawUpF)
+                        if (fuseInject) { add(prevOutF); add(prevWtsF) }
+                    }
+                    val want = DxirInterpreter.evalFunction(fn, args)
+                    val got = session.runOnHost(fn, args).map { it as FloatArray }
+                    val tag = "DecodeBf16 R=$r N=$n D=$d inject=$fuseInject"
+                    Tolerances.assertClose(DoubleArray(got[0].size) { got[0][it].toDouble() }, DoubleArray(want[0].size) { want[0][it].toDouble() }, 5e-3, "$tag flatBf16")
+                    Tolerances.assertClose(DoubleArray(got[1].size) { got[1][it].toDouble() }, DoubleArray(want[1].size) { want[1][it].toDouble() }, 1e-4, "$tag invRms")
+                    Tolerances.assertClose(DoubleArray(got[2].size) { got[2][it].toDouble() }, DoubleArray(want[2].size) { want[2][it].toDouble() }, 2e-3, "$tag nextWts")
+                    Tolerances.assertClose(DoubleArray(got[3].size) { got[3][it].toDouble() }, DoubleArray(want[3].size) { want[3][it].toDouble() }, 2e-3, "$tag x")
+                }
+            }
+        }
+    }
 }

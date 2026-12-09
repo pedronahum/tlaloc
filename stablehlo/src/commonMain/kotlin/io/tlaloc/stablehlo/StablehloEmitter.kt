@@ -3505,10 +3505,11 @@ internal class StablehloEmitter(
         val operandTypes = node.operands.joinToString(", ") { it.type.toMlir() }
         val f16 = if (prefill && node.attrs[PagedAttentionAttrs.PREFILL_F16] == true) ", prefill_f16 = 1 : i32" else ""
         val win = if (windowActive) ", sliding_window = $sw : i32" else ""
+        val kbp = if (p.keepBitpacked) ", keep_bitpacked = 1 : i32" else ""
         val r = synth()
         out.appendLine(
             "$step$r:2 = stablehlo.custom_call @tlaloc_paged_attention(${ops.joinToString(", ")}) " +
-                "{api_version = 4 : i32, backend_config = {scale = ${p.scale.toFloat()} : f32$f16$win}, has_side_effect = false, " +
+                "{api_version = 4 : i32, backend_config = {scale = ${p.scale.toFloat()} : f32$f16$win$kbp}, has_side_effect = false, " +
                 "${rowMajorLayouts(node.operands.map { it.type.rank }, listOf(node.type.rank, scratchShape.size))}} : " +
                 "($operandTypes) -> ($outT, $scratchT)",
         )
@@ -3552,34 +3553,17 @@ internal class StablehloEmitter(
         if (node.attrs[Nvfp4MatmulAttrs.FUSED_KERNEL] == true && m <= Nvfp4MatmulAttrs.KERNEL_PASSES_MAX_ROWS) {
             val layouts = rowMajorLayouts(node.operands.map { it.type.rank }, listOf(node.type.rank, 3))
             val rest = node.operands.drop(1).joinToString(", ") { it.type.toMlir() }
-            fun pass(xRows: String, rows: Int): String {
-                val rowT = DxirType(F32, listOf(rows, n)).toMlir()
-                val splits = (k + fp4GemmChunk(rows) - 1) / fp4GemmChunk(rows)
-                val partT = DxirType(F32, listOf(splits, rows, n)).toMlir()
-                val inT = DxirType(F32, listOf(rows, k)).toMlir()
-                val r = synth()
-                out.appendLine(
-                    "$step$r:2 = stablehlo.custom_call @tlaloc_fp4_gemm($xRows, $codes, $scales, $s2) " +
-                        "{api_version = 4 : i32, backend_config = {}, has_side_effect = false, " +
-                        "$layouts} : ($inT, $rest) -> ($rowT, $partT)",
-                )
-                return "$r#0"
-            }
-            if (m <= Nvfp4MatmulAttrs.KERNEL_MAX_ROWS) {
-                out.appendLine("$step$name = stablehlo.reshape ${pass(x, m)} : ($outT) -> $outT")
-                return
-            }
-            val inT = node.operands[0].type.toMlir()
-            val rows = (0 until m step Nvfp4MatmulAttrs.KERNEL_MAX_ROWS).map { from ->
-                from to minOf(from + Nvfp4MatmulAttrs.KERNEL_MAX_ROWS, m)
-            }
-            val parts = rows.map { (from, to) ->
-                val xr = synth()
-                out.appendLine("$step$xr = stablehlo.slice $x [$from:$to, 0:$k] : ($inT) -> ${DxirType(F32, listOf(to - from, k)).toMlir()}")
-                pass(xr, to - from)
-            }
-            val types = rows.joinToString(", ") { (from, to) -> DxirType(F32, listOf(to - from, n)).toMlir() }
-            out.appendLine("$step$name = stablehlo.concatenate ${parts.joinToString(", ")}, dim = 0 : ($types) -> $outT")
+            val splits = if (m <= Nvfp4MatmulAttrs.KERNEL_MAX_ROWS) (k + fp4GemmChunk(m) - 1) / fp4GemmChunk(m) else 1
+            val partShape = if (m <= Nvfp4MatmulAttrs.KERNEL_MAX_ROWS) listOf(splits, m, n) else listOf(1, 1, 1)
+            val partT = DxirType(F32, partShape).toMlir()
+            val inT = DxirType(F32, listOf(m, k)).toMlir()
+            val r = synth()
+            out.appendLine(
+                "$step$r:2 = stablehlo.custom_call @tlaloc_fp4_gemm($x, $codes, $scales, $s2) " +
+                    "{api_version = 4 : i32, backend_config = {}, has_side_effect = false, " +
+                    "$layouts} : ($inT, $rest) -> ($outT, $partT)",
+            )
+            out.appendLine("$step$name = stablehlo.reshape $r#0 : ($outT) -> $outT")
             return
         }
         fun t(dt: String, vararg dims: Int) = "tensor<${dims.joinToString("x")}x$dt>"
@@ -3774,7 +3758,7 @@ internal class StablehloEmitter(
     private fun fusedCausalConv1d(step: String, ops: List<String>, node: DxirOp, p: CausalConv1dAttrs.Parsed): Boolean {
         val f32 = io.tlaloc.core.F32
         val bf16 = io.tlaloc.core.BF16
-        if (p.tokens < 16 || p.kernel > 16 || p.perTokenWrites || p.commit == GatedDeltaRuleAttrs.Commit.RECORDS) return false
+        if (p.kernel > 16 || p.perTokenWrites) return false
         val xDt = node.operands[0].type.dtype
         if ((xDt != f32 && xDt != bf16) || node.operands[1].type.dtype != f32 || node.operands[2].type.dtype != f32) return false
         if (node.operands[3].type.dtype != io.tlaloc.core.I32 || node.operands[4].type.dtype != io.tlaloc.core.I32) return false
@@ -3784,10 +3768,14 @@ internal class StablehloEmitter(
         val operandTypes = node.operands.joinToString(", ") { it.type.toMlir() }
         val n = node.types.size
         val r = synth()
-        val siluCfg = if (p.silu) "backend_config = {silu = 1 : i32}, " else "backend_config = {}, "
+        val cfgParts = buildList {
+            if (p.silu) add("silu = 1 : i32")
+            if (p.commit == GatedDeltaRuleAttrs.Commit.RECORDS) add("mode = 2 : i32")
+        }
+        val cfg = "backend_config = {${cfgParts.joinToString(", ")}}, "
         out.appendLine(
             "$step$r:$n = stablehlo.custom_call @tlaloc_causal_conv1d(${ops.joinToString(", ")}) " +
-                "{api_version = 4 : i32, has_side_effect = false, $siluCfg" +
+                "{api_version = 4 : i32, has_side_effect = false, $cfg" +
                 "output_operand_aliases = [${aliases.joinToString(", ")}], " +
                 "${rowMajorLayouts(node.operands.map { it.type.rank }, node.types.map { it.rank })}} : " +
                 "($operandTypes) -> (${node.types.joinToString(", ") { it.toMlir() }})",
@@ -4068,11 +4056,12 @@ internal class StablehloEmitter(
         }
         val scoresT = DxirType(F32, listOf(p.rows, p.chunks)).toMlir()
         val operandTypes = node.operands.joinToString(", ") { it.type.toMlir() }
+        val bp = if (p.bitpacked) ", bitpacked = 1 : i32" else ""
         val r = synth()
         out.appendLine(
             "$step$r:2 = stablehlo.custom_call @tlaloc_indexer_topk(${ops.joinToString(", ")}) " +
                 "{api_version = 4 : i32, backend_config = {chunk = ${p.chunk} : i32, top_k = ${p.topK} : i32, " +
-                "scale = ${p.scale.toFloat()} : f32}, has_side_effect = false, " +
+                "scale = ${p.scale.toFloat()} : f32$bp}, has_side_effect = false, " +
                 "${rowMajorLayouts(node.operands.map { it.type.rank }, listOf(node.type.rank, 2))}} : ($operandTypes) -> (${node.type.toMlir()}, $scoresT)",
         )
         out.appendLine("$step$name = stablehlo.reshape $r#0 : (${node.type.toMlir()}) -> ${node.type.toMlir()}")

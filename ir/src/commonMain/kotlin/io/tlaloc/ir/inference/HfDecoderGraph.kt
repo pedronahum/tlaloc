@@ -1317,6 +1317,11 @@ object HfDecoderGraph {
                         put(io.tlaloc.ir.PagedAttentionAttrs.FUSED_KERNEL, true)
                         put(io.tlaloc.ir.PagedAttentionAttrs.PREFILL_F16, true)
                     }
+                    if (keep != null && config.indexer != null &&
+                        keep.type.dims[1] * 32 * config.indexer.chunk == tables.type.dims[1] * m.blockSize
+                    ) {
+                        put(io.tlaloc.ir.PagedAttentionAttrs.KEEP_BITPACKED, true)
+                    }
                 }
                 // Attention reads each sequence as a row of T (packed rows are unpacked for it).
                 val qCore = coreIn(qRot)
@@ -1434,6 +1439,82 @@ object HfDecoderGraph {
                     scaleOf[down] != null && scaleOf[up] != null
             }
 
+            /**
+             * Fused CUDA gated-residual mix for decode steps: uses BF16 `@tlaloc_hc_prep` so
+             * `HC DOWN` stays on XLA's Triton GEMM (never emitting an FP8 `dot_general`, which
+             * disables Triton GEMM on SM121), then uses fused Up+Mix `@tlaloc_hc_mix` for
+             * `R >= 32` (batch 4..16) or Triton `HC UP` + unscaled `@tlaloc_hc_mix` for `R < 32`.
+             */
+            fun canFuseGatedMixDecode(s: DxirNode, down: DxirNode, up: DxirNode): Boolean {
+                val (_, n, dd) = s.type.dims
+                return m.cudaKernels && spec.kind == DecodeGraphKind.DECODE && s.type.dtype == BF16 &&
+                    (n * dd) % 16 == 0 && gr!!.lowRank % 16 == 0 &&
+                    down.type.dtype == F8E4M3FN && up.type.dtype == F8E4M3FN &&
+                    scaleOf[up] != null
+            }
+
+            fun gatedMixFusedDecode(
+                s: DxirNode,
+                norm: DxirNode,
+                down: DxirNode,
+                up: DxirNode,
+                injectW: DxirNode,
+                prevInject: PendingInject? = null,
+            ): Triple<DxirNode, DxirNode, DxirNode> {
+                val (rr, n, dd) = s.type.dims
+                val nd = n * dd
+                val prepAttrs = mapOf<String, Any>(io.tlaloc.ir.GatedResidualPrepAttrs.EPS to config.rmsNormEps)
+                val (sOut, flatBf16, invRms, nextWts) = if (prevInject != null) {
+                    val prepOps = buildList {
+                        add(s); add(norm); add(injectW); add(prevInject.subOut); add(prevInject.wts)
+                        if (prevInject.scaleA != null && prevInject.scaleB != null) {
+                            add(prevInject.scaleA); add(prevInject.scaleB)
+                        }
+                    }
+                    val prep = opMulti(
+                        OpKind.GATED_RESIDUAL_PREP,
+                        prepOps,
+                        listOf(
+                            s.type,
+                            DxirType(BF16, listOf(rr, nd)),
+                            DxirType(F32, listOf(rr, n)),
+                            DxirType(F32, listOf(rr, n)),
+                        ),
+                        prepAttrs,
+                    )
+                    listOf(prep.result(0), prep.result(1), prep.result(2), prep.result(3))
+                } else {
+                    val prep = opMulti(
+                        OpKind.GATED_RESIDUAL_PREP,
+                        listOf(s, norm, injectW),
+                        listOf(
+                            DxirType(BF16, listOf(rr, nd)),
+                            DxirType(F32, listOf(rr, n)),
+                            DxirType(F32, listOf(rr, n)),
+                        ),
+                        prepAttrs,
+                    )
+                    listOf(s, prep.result(0), prep.result(1), prep.result(2))
+                }
+                val low = proj(flatBf16, down, gr!!.lowRank)
+                val x = if (rr >= 32) {
+                    op(
+                        OpKind.GATED_RESIDUAL_MIX,
+                        listOf(sOut, invRms, norm, low, up, scaleOf[up]!!),
+                        DxirType(F32, listOf(rr, dd)),
+                    )
+                } else {
+                    val lowAct = op(OpKind.SILU, listOf(op(OpKind.DIV, listOf(low, const(n.toFloat(), low.type)), low.type)), low.type)
+                    val upOut = proj(lowAct, up, nd)
+                    op(
+                        OpKind.GATED_RESIDUAL_MIX,
+                        listOf(sOut, invRms, norm, upOut),
+                        DxirType(F32, listOf(rr, dd)),
+                    )
+                }
+                return Triple(sOut, x, nextWts)
+            }
+
             fun gatedMixFused(
                 s: DxirNode,
                 norm: DxirNode,
@@ -1485,14 +1566,12 @@ object HfDecoderGraph {
                     listOf(flatFp8, down, aScale, scaleOf[down]!!),
                     DxirType(F32, listOf(rr, gr!!.lowRank)),
                 )
-                val lowAct = op(OpKind.SILU, listOf(op(OpKind.DIV, listOf(low, const(n.toFloat(), low.type)), low.type)), low.type)
-                val (lowFp8, lowScale) = quantizeRowFp8(lowAct)
-                // Unscaled FP8 -> BF16 dot_general; row/col scales are applied in registers inside GATED_RESIDUAL_MIX.
-                val rawUp = op(OpKind.MATMUL, listOf(lowFp8, up), DxirType(BF16, listOf(rr, nd)))
+                // Fused Up+Mix: computes silu(low / N) @ up * upScaleB and mean_s(sigmoid(up) * sn)
+                // in registers inside @tlaloc_hc_mix without materializing [R, N*D] up in HBM.
                 val x = if (emitXFp8) {
                     val mix = opMulti(
                         OpKind.GATED_RESIDUAL_MIX,
-                        listOf(sOut, invRms, norm, rawUp, lowScale, scaleOf[up]!!),
+                        listOf(sOut, invRms, norm, low, up, scaleOf[up]!!),
                         listOf(
                             DxirType(F32, listOf(rr, dd)),
                             DxirType(F8E4M3FN, listOf(rr, dd)),
@@ -1505,7 +1584,7 @@ object HfDecoderGraph {
                 } else {
                     op(
                         OpKind.GATED_RESIDUAL_MIX,
-                        listOf(sOut, invRms, norm, rawUp, lowScale, scaleOf[up]!!),
+                        listOf(sOut, invRms, norm, low, up, scaleOf[up]!!),
                         DxirType(F32, listOf(rr, dd)),
                     )
                 }
@@ -1685,13 +1764,17 @@ object HfDecoderGraph {
                 val keep = if (ctx <= ix.denseContext) {
                     null
                 } else {
+                    val numChunks = ctx / c
+                    val bitpacked = m.cudaKernels && numChunks >= 512 && numChunks % 32 == 0
+                    val keepCols = if (bitpacked) numChunks / 32 else numChunks
                     op(
-                        OpKind.INDEXER_TOPK, listOf(qr, chunks, tables, lens), DxirType(io.tlaloc.core.I32, listOf(rr, ctx / c)),
+                        OpKind.INDEXER_TOPK, listOf(qr, chunks, tables, lens), DxirType(io.tlaloc.core.I32, listOf(rr, keepCols)),
                         attrs = buildMap {
                             put("chunk", c)
                             put("top_k", ix.topK)
                             put("scale", 1.0 / sqrt(dI.toDouble()))
                             if (m.cudaKernels) put(io.tlaloc.ir.IndexerTopkAttrs.FUSED_KERNEL, true)
+                            if (bitpacked) put(io.tlaloc.ir.IndexerTopkAttrs.BITPACKED, true)
                         },
                     )
                 }
@@ -1706,7 +1789,8 @@ object HfDecoderGraph {
             // During large prefill chunks with BF16 weights, keep gated residual streams in BF16
             // to halve [rows, 4, hidden] memory bandwidth across all layers.
             val numStreams = config.hyper?.streams ?: gr?.streams
-            val bf16Streams = gr != null && spec.kind == DecodeGraphKind.PREFILL && r >= 512 && wdt == BF16
+            val bf16Prefill = gr != null && spec.kind == DecodeGraphKind.PREFILL && r >= 512 && wdt == BF16
+            val bf16Streams = bf16Prefill || (gr != null && m.cudaKernels && spec.kind == DecodeGraphKind.DECODE && wdt == BF16)
             var streams: DxirNode? = numStreams?.let { n ->
                 val hInit = if (bf16Streams) op(OpKind.CAST, listOf(h), DxirType(BF16, h.type.dims)) else h
                 bcast(hInit, listOf(r, n, d), listOf(0, 2))
@@ -1751,6 +1835,11 @@ object HfDecoderGraph {
                             streams!!, lw(DecoderLayerPart.ATTN_HC_NORM), attnDown, attnUp,
                             lw(DecoderLayerPart.ATTN_HC_INJECT), pendingInject, emitXFp8 = true,
                         ).also { pendingInject = null }
+                    } else if (canFuseGatedMixDecode(streams!!, attnDown, attnUp)) {
+                        gatedMixFusedDecode(
+                            streams!!, lw(DecoderLayerPart.ATTN_HC_NORM), attnDown, attnUp,
+                            lw(DecoderLayerPart.ATTN_HC_INJECT), pendingInject,
+                        ).also { pendingInject = null }
                     } else {
                         flushPendingInject()
                         val (xx, wts) = gatedMix(
@@ -1768,7 +1857,7 @@ object HfDecoderGraph {
                             convIn, stateIn, tokenSlots!!, positions2!!,
                             { xx, gain, dims -> rmsNorm(xx, gain, dims) },
                             cudaKernels = m.cudaKernels,
-                            bf16Prefill = bf16Streams,
+                            bf16Prefill = bf16Prefill,
                             commit = commitOf("recurrentRecords$l"),
                             convCommit = commitOf("convRecords$l"),
                             projRawFp8 = { xx, wt, out -> projRawFp8(xx, wt, out) },
@@ -1798,7 +1887,7 @@ object HfDecoderGraph {
                         }
                         val (att, kc, vc) = attention(
                             l, layerSpec, null, x, keyIn, valIn, slotMapping, rowTables, rowLens, ropeQ, ropeK, false, keep,
-                            bf16GateAndRawOProj = bf16Streams,
+                            bf16GateAndRawOProj = bf16Prefill,
                             rawOutConsumer = if (nextMlpFuses) { raw, sA, sB -> rawSubOut = Triple(raw, sA, sB) } else null,
                         )
                         poolOuts += kc
@@ -1816,6 +1905,11 @@ object HfDecoderGraph {
                     }
                     val (s1, x2, mlpInjectWts) = if (canFuseGatedMix(streams!!, mlpDown, mlpUp)) {
                         gatedMixFused(
+                            streams!!, lw(DecoderLayerPart.MLP_HC_NORM), mlpDown, mlpUp,
+                            lw(DecoderLayerPart.MLP_HC_INJECT), pendingInject,
+                        ).also { pendingInject = null }
+                    } else if (canFuseGatedMixDecode(streams!!, mlpDown, mlpUp)) {
+                        gatedMixFusedDecode(
                             streams!!, lw(DecoderLayerPart.MLP_HC_NORM), mlpDown, mlpUp,
                             lw(DecoderLayerPart.MLP_HC_INJECT), pendingInject,
                         ).also { pendingInject = null }
@@ -2709,8 +2803,8 @@ object HfDecoderGraph {
         fun f32(x: DxirNode): DxirNode =
             if (x.type.dtype == F32) x else op(OpKind.CAST, listOf(x), DxirType(F32, x.type.dims))
         fun t3(vararg dims: Int) = DxirType(F32, listOf(b, t) + dims.toList())
-        val fusedSiluConv = cudaKernels && t >= 16 && convCommit?.mode != io.tlaloc.ir.GatedDeltaRuleAttrs.Commit.RECORDS
-        val bf16Conv = fusedSiluConv && bf16Prefill
+        val fusedSiluConv = cudaKernels && la.convKernel <= 16
+        val bf16Conv = fusedSiluConv && bf16Prefill && t >= 16 && convCommit?.mode != io.tlaloc.ir.GatedDeltaRuleAttrs.Commit.RECORDS
         val qkvDt = if (bf16Conv) BF16 else F32
 
         val group = fusedGroups(config)[DecoderLayerPart.IN_PROJ_QKV].orEmpty()
