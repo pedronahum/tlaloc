@@ -148,8 +148,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
 
+      # --no-parallel avoids overlapping Dokka K2 workers + Kotlin compilations in
+      # the 4 GiB single-use Gradle daemon and concurrent ~/.m2 writes on a cold run.
       - name: Publish to mavenLocal
-        run: ./gradlew publishToMavenLocal -x test --no-daemon --stacktrace
+        run: ./gradlew publishToMavenLocal -x test --no-daemon --no-parallel --stacktrace
 
       - name: Run the examples that need no GPU
         run: |
