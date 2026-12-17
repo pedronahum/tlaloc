@@ -279,6 +279,9 @@ object ServingArtifactWriter {
                 linearState = model.linearState?.let {
                     ServingLinearState(it.layers, it.numSlots, it.convStateType.dims, it.recurrentStateType.dims)
                 },
+                loopRes = model.loopRes?.let {
+                    ServingLoopRes(it.loopStart, it.loopEnd, it.numLoops, it.numHeads, it.queryRank)
+                },
                 refusedTokens = refusedTokenIds.entries.sortedBy { it.key }
                     .map { ServingRefusedToken(it.key, it.value) },
                 mtpDraftTokens = model.mtpDraftTokens,

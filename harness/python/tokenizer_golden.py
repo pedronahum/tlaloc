@@ -50,6 +50,9 @@ FAMILIES = {
     # Qwen4-35B-A3B: no root tokenizer.json (the native path is tiktoken); the
     # conventional tokenizer lives in tokenizer-compat/ (TokenizersBackend).
     "qwen4": ("hub", "Qwen/Qwen4-35B-A3B-FP8"),
+    # sabicap's Sabi-Noema-1.5: Qwen3.8-27B's tokenizer files with a different
+    # Split regex (no \p{M}) and ByteLevel decoder flags; same vocab and merges.
+    "sabi_noema": ("hub", "sabicap/sabi-noema-1.5"),
 }
 
 # A family's tokenizer files in a subdirectory of the snapshot, not its root.
@@ -68,6 +71,7 @@ SPECIALS = {
     "twil": ["<|im_start|>", "<|im_end|>", "<s>", "<think>", "</think>", "<tool_call>"],
     "inkling": ["<|message_user|>", "<|content_text|>", "<|end_message|>", "<|message_model|>", "<|endoftext|>"],
     "qwen4": ["<|im_start|>", "<|im_end|>", "<|endoftext|>", "<think>", "</think>"],
+    "sabi_noema": ["<|im_start|>", "<|im_end|>", "<|endoftext|>", "<think>", "</think>"],
 }
 
 CORPUS = [
@@ -352,6 +356,40 @@ def chat_cases(family: str):
             [{"role": "user", "content": "\u65e5\u672c\u8a9e \U0001f44d\n\ttab"}],
         ]
         variants = [dict(), dict(reasoning_effort="low"), dict(reasoning_effort="xhigh"), dict(reasoning_effort="off"),
+                    dict(enable_thinking=False), dict(preserve_thinking=False),
+                    dict(tools=[tool, bare], tools_json=[json.dumps(tool), json.dumps(bare)])]
+    elif family == "sabi_noema":
+        # Sabi-Noema-1.5 ships Qwen3.8's template: qwen3_xml tools, reasoning
+        # effort xhigh/medium/low (no 'off'), preserve_thinking, no developer role.
+        tool = {"type": "function", "function": {"name": "get_weather", "description": "Weather in a city.",
+                                                 "parameters": {"type": "object", "properties": {"city": {"type": "string"}, "days": {"type": "integer"}}}}}
+        bare = {"name": "lookup", "parameters": {"q": {"type": "string"}}}
+        args = {"city": "Paris", "days": 2, "opts": {"unit": "C"}, "ok": True, "x": None, "f": 1.5, "s": "caf\u00e9 \"q\" <&>"}
+        call = {"name": "get_weather", "arguments": args}
+        tc_json = [{"name": "get_weather", "arguments": json.dumps(args)}]
+        called = {"role": "assistant", "content": "", "tool_calls": [call], "tool_calls_json": tc_json}
+        called_text = {"role": "assistant", "content": "Let me check.", "reasoning_content": "Need weather.",
+                       "tool_calls": [call], "tool_calls_json": tc_json}
+        convs = [
+            [{"role": "user", "content": q}],
+            [{"role": "system", "content": "You are terse."}, {"role": "user", "content": q}],
+            [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello!"},
+             {"role": "user", "content": q}],
+            [{"role": "user", "content": "Hi"},
+             {"role": "assistant", "content": "Hello!", "reasoning_content": "Greet back."},
+             {"role": "user", "content": q}],
+            [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "", "reasoning_content": "Only thoughts."}],
+            [{"role": "user", "content": "Hi"},
+             {"role": "assistant", "content": "  spaced content  ", "reasoning_content": "  spaced thoughts  "},
+             {"role": "user", "content": q}],
+            # No interleaved-system case: this template raises unless system is first.
+            [{"role": "user", "content": "Weather?"}, called,
+             {"role": "tool", "content": "sunny"}, {"role": "tool", "content": "warm"},
+             {"role": "user", "content": "Thanks"}],
+            [{"role": "user", "content": "Weather?"}, called_text, {"role": "tool", "content": "sunny"}],
+            [{"role": "user", "content": "\u65e5\u672c\u8a9e \U0001f44d\n\ttab"}],
+        ]
+        variants = [dict(), dict(reasoning_effort="low"), dict(reasoning_effort="medium"), dict(reasoning_effort="xhigh"),
                     dict(enable_thinking=False), dict(preserve_thinking=False),
                     dict(tools=[tool, bare], tools_json=[json.dumps(tool), json.dumps(bare)])]
     else:

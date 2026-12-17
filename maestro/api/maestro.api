@@ -558,6 +558,31 @@ public final class io/tlaloc/maestro/serving/ServingLinearState$Companion {
 	public final fun fromJson (Lio/tlaloc/core/io/JsonObject;)Lio/tlaloc/maestro/serving/ServingLinearState;
 }
 
+public final class io/tlaloc/maestro/serving/ServingLoopRes {
+	public static final field Companion Lio/tlaloc/maestro/serving/ServingLoopRes$Companion;
+	public fun <init> (IIIII)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun copy (IIIII)Lio/tlaloc/maestro/serving/ServingLoopRes;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/serving/ServingLoopRes;IIIIIILjava/lang/Object;)Lio/tlaloc/maestro/serving/ServingLoopRes;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLoopEnd ()I
+	public final fun getLoopStart ()I
+	public final fun getNumHeads ()I
+	public final fun getNumLoops ()I
+	public final fun getQueryRank ()I
+	public fun hashCode ()I
+	public final fun toJson ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/maestro/serving/ServingLoopRes$Companion {
+	public final fun fromJson (Lio/tlaloc/core/io/JsonObject;)Lio/tlaloc/maestro/serving/ServingLoopRes;
+}
+
 public final class io/tlaloc/maestro/serving/ServingManifest {
 	public static final field Companion Lio/tlaloc/maestro/serving/ServingManifest$Companion;
 	public static final field FILE_NAME Ljava/lang/String;
@@ -598,8 +623,8 @@ public final class io/tlaloc/maestro/serving/ServingManifest$Companion {
 
 public final class io/tlaloc/maestro/serving/ServingModelShape {
 	public static final field Companion Lio/tlaloc/maestro/serving/ServingModelShape$Companion;
-	public fun <init> (IIIIIIIILjava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/serving/ServingKvQuant;Lio/tlaloc/maestro/serving/ServingWindowedKv;Ljava/util/List;Ljava/util/List;Lio/tlaloc/maestro/serving/ServingLinearState;ILio/tlaloc/maestro/serving/ServingDraftPolicy;Z)V
-	public synthetic fun <init> (IIIIIIIILjava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/serving/ServingKvQuant;Lio/tlaloc/maestro/serving/ServingWindowedKv;Ljava/util/List;Ljava/util/List;Lio/tlaloc/maestro/serving/ServingLinearState;ILio/tlaloc/maestro/serving/ServingDraftPolicy;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (IIIIIIIILjava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/serving/ServingKvQuant;Lio/tlaloc/maestro/serving/ServingWindowedKv;Ljava/util/List;Ljava/util/List;Lio/tlaloc/maestro/serving/ServingLinearState;Lio/tlaloc/maestro/serving/ServingLoopRes;ILio/tlaloc/maestro/serving/ServingDraftPolicy;Z)V
+	public synthetic fun <init> (IIIIIIIILjava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/serving/ServingKvQuant;Lio/tlaloc/maestro/serving/ServingWindowedKv;Ljava/util/List;Ljava/util/List;Lio/tlaloc/maestro/serving/ServingLinearState;Lio/tlaloc/maestro/serving/ServingLoopRes;ILio/tlaloc/maestro/serving/ServingDraftPolicy;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()I
 	public final fun component10 ()Ljava/lang/String;
 	public final fun component11 ()Lio/tlaloc/maestro/serving/ServingKvQuant;
@@ -607,9 +632,10 @@ public final class io/tlaloc/maestro/serving/ServingModelShape {
 	public final fun component13 ()Ljava/util/List;
 	public final fun component14 ()Ljava/util/List;
 	public final fun component15 ()Lio/tlaloc/maestro/serving/ServingLinearState;
-	public final fun component16 ()I
-	public final fun component17 ()Lio/tlaloc/maestro/serving/ServingDraftPolicy;
-	public final fun component18 ()Z
+	public final fun component16 ()Lio/tlaloc/maestro/serving/ServingLoopRes;
+	public final fun component17 ()I
+	public final fun component18 ()Lio/tlaloc/maestro/serving/ServingDraftPolicy;
+	public final fun component19 ()Z
 	public final fun component2 ()I
 	public final fun component3 ()I
 	public final fun component4 ()I
@@ -618,8 +644,8 @@ public final class io/tlaloc/maestro/serving/ServingModelShape {
 	public final fun component7 ()I
 	public final fun component8 ()I
 	public final fun component9 ()Ljava/lang/String;
-	public final fun copy (IIIIIIIILjava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/serving/ServingKvQuant;Lio/tlaloc/maestro/serving/ServingWindowedKv;Ljava/util/List;Ljava/util/List;Lio/tlaloc/maestro/serving/ServingLinearState;ILio/tlaloc/maestro/serving/ServingDraftPolicy;Z)Lio/tlaloc/maestro/serving/ServingModelShape;
-	public static synthetic fun copy$default (Lio/tlaloc/maestro/serving/ServingModelShape;IIIIIIIILjava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/serving/ServingKvQuant;Lio/tlaloc/maestro/serving/ServingWindowedKv;Ljava/util/List;Ljava/util/List;Lio/tlaloc/maestro/serving/ServingLinearState;ILio/tlaloc/maestro/serving/ServingDraftPolicy;ZILjava/lang/Object;)Lio/tlaloc/maestro/serving/ServingModelShape;
+	public final fun copy (IIIIIIIILjava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/serving/ServingKvQuant;Lio/tlaloc/maestro/serving/ServingWindowedKv;Ljava/util/List;Ljava/util/List;Lio/tlaloc/maestro/serving/ServingLinearState;Lio/tlaloc/maestro/serving/ServingLoopRes;ILio/tlaloc/maestro/serving/ServingDraftPolicy;Z)Lio/tlaloc/maestro/serving/ServingModelShape;
+	public static synthetic fun copy$default (Lio/tlaloc/maestro/serving/ServingModelShape;IIIIIIIILjava/lang/String;Ljava/lang/String;Lio/tlaloc/maestro/serving/ServingKvQuant;Lio/tlaloc/maestro/serving/ServingWindowedKv;Ljava/util/List;Ljava/util/List;Lio/tlaloc/maestro/serving/ServingLinearState;Lio/tlaloc/maestro/serving/ServingLoopRes;ILio/tlaloc/maestro/serving/ServingDraftPolicy;ZILjava/lang/Object;)Lio/tlaloc/maestro/serving/ServingModelShape;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBlockSize ()I
 	public final fun getCudaKernels ()Z
@@ -633,6 +659,7 @@ public final class io/tlaloc/maestro/serving/ServingModelShape {
 	public final fun getKvPoolDims ()Ljava/util/List;
 	public final fun getKvQuant ()Lio/tlaloc/maestro/serving/ServingKvQuant;
 	public final fun getLinearState ()Lio/tlaloc/maestro/serving/ServingLinearState;
+	public final fun getLoopRes ()Lio/tlaloc/maestro/serving/ServingLoopRes;
 	public final fun getMtpDraftTokens ()I
 	public final fun getNumBlocks ()I
 	public final fun getNumHeads ()I

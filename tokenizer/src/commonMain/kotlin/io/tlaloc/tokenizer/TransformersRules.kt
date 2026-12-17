@@ -69,6 +69,13 @@ internal class TokenizerConfig(private val o: JsonObject) {
         else -> unsupported("tokenizer_config.json 'chat_template' is not a single template string")
     }
 
+    /**
+     * `pretokenize_regex`: transformers 5.27's Qwen2Tokenizer splits with this
+     * pattern when the config states it (Qwen3.8 / Sabi-Noema-1.5 admit
+     * combining marks, `\p{M}`, into the letter class), not the file's Split.
+     */
+    val pretokenizeRegex: String? = (o["pretokenize_regex"] as? JsonString)?.value
+
     private fun tokenValue(v: JsonValue?, what: String): String? = when (v) {
         null, JsonNull -> null
         is JsonString -> v.value
@@ -103,7 +110,7 @@ internal fun applyTransformersRules(spec: PipelineSpec, config: TokenizerConfig)
             spec.normalizer = UnicodeNormalizer(UnicodeForm.NFC)
             spec.preTokenizer = SequencePreTokenizer(
                 listOf(
-                    SplitPreTokenizer(compileSplitRegex(QWEN2_PATTERN), SplitBehavior.ISOLATED),
+                    SplitPreTokenizer(compileSplitRegex(config.pretokenizeRegex ?: QWEN2_PATTERN), SplitBehavior.ISOLATED),
                     ByteLevelPreTokenizer(addPrefixSpace = config.bool("add_prefix_space") ?: false, useRegex = false),
                 ),
             )

@@ -49,6 +49,9 @@ class GoldenTest {
     /** Qwen4-35B-A3B's tokenizer-compat/: TokenizersBackend, the file's own pipeline, 33 added tokens. */
     @Test fun qwen4() = check("qwen4")
 
+    /** Sabi-Noema-1.5: Qwen3.8's tokenizer files (a Split regex without \p{M}) and the Qwen3.5/3.8 chat template. */
+    @Test fun sabiNoema() = check("sabi_noema")
+
     private fun ints(v: JsonValue?): IntArray = (v as JsonArray).asIntList("ids").toIntArray()
 
     private fun check(family: String) {

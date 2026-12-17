@@ -671,6 +671,10 @@ this; `generate_client.py` adds a tokenizer.
   backend in separate batches, and each is prefilled in a call of its own: four
   prompts on Qwen3.6-35B-A3B reach their first token in 0.29 s with 10
   candidate sequences and 0.20 s with 4 (`-PstateSlots` sets the slots).
+  A LoopRes artifact (`model.loopRes`, Sabi-Noema-1.5) runs its core layers
+  twice: every pass after the first keeps its own pools — the core layers'
+  conv/recurrent states or KV pages again, suffixed `P2` — indexed by the same
+  slots and pages, allocated and counted as the first pass's are.
 - **Speculative decoding.** An artifact exported with `-PmtpDraftTokens=k`
   (`tlaloc-serving-v5`, the Qwen3.5 family's MTP head) has no `LOGITS` output.
   Its `NEXT_TOKENS` output (INT32 `[1, n]`) holds the tokens a request emits;

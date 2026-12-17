@@ -1,0 +1,103 @@
+# Sabi-Noema-1.5 (LoopRes) — progress
+
+Branch `feat/sabi-noema`, started 2026-12-17. Goal: run
+[`sabicap/sabi-noema-1.5`](https://huggingface.co/sabicap/sabi-noema-1.5) in Tlaloc and
+document it.
+
+## What the model is
+
+Sabi-Noema-1.5 is Qwen3.8-27B (`model_type: qwen3_5`, 64 hybrid Gated DeltaNet + full-attention
+layers, dense MLP, 248,320 vocab) with a **LoopRes** recurrent core published as a 24 MB
+side-car (`loopres_adapter/adapter_config.json` + `adapter.safetensors`, 23 BF16 tensors):
+
+- Layers 16..47 — 8 superblocks of 4 — run **twice** (`num_loops=2`, capacity `max_loops=3`).
+  The shipped adapter has `lora_rank=0`: both passes run the stock layer weights.
+- Before every superblock of pass 2, and once at the pass exit (site 8), a router **replaces**
+  the hidden state with a per-token, per-head softmax mixture over banked hidden states: the
+  prelude's output, all 8 pass-1 superblock outputs, and the current pass's earlier superblock
+  outputs (window 2). Keys are the banked states under a Gemma-style (`1+w`) RMSNorm plus a
+  learned per-slot offset (`k_loop[25,5120]`); the query is a static pseudo-query
+  (`w_pseudo[2,9,5120]`) plus a SiLU low-rank token correction (`A_q/B_q` per site, rank 128);
+  the logits add a per-site per-head relative bias (`rel_bias[9,8,25]`). All FP32.
+- Pass 2 keeps its **own** KV and Gated DeltaNet states (`state_policy: A_FULL`); it never
+  reads pass 1's cache.
+- `loopres_seq_prior`, `use_parcae_anchor`, `pass_gate_init` are training-only knobs; the
+  serving router loads none of them.
+
+The reference implementation is the checkpoint's bundled `vllm-loopres` plugin
+(`model.py`, `loopres_router.py`); transformers has no LoopRes class. The chat template is
+byte-identical to Qwen3.8-27B's; the tokenizer's vocab, merges and added tokens are identical,
+but its `tokenizer.json` Split regex omits `\p{M}` and its `tokenizer_config.json` states a
+`pretokenize_regex` (with `\p{M}`) that transformers 5.27 uses instead of the file's.
+
+## What is implemented
+
+- **`LoopResConfig`** (`ir`, `HfDecoder.kt`): parses `adapter_config.json` against the backbone
+  config, strict — unknown keys, LoRA ranks, other granularities/state policies are refused by
+  name. `sources(pass, site)` ports the reference's static source table. `HfDecoderConfig.loopRes`
+  carries it; `unsupportedFeatures` refuses gated-residual/hyper/PLE/indexer/sliding core layers
+  and speculative drafts beside the loop.
+- **Ingestion** (`HfCheckpoint.open`): detects the side-car, overlays its `loopres.*` tensors on
+  the checkpoint's weight source (`LoopResAdapterSource`), attaches the config. R=1 is the stock
+  path (adapter bypassed). `verifyInventory` maps every backbone tensor; only the vision tower's
+  are left over (text-only graph).
+- **Weight roles**: `DecoderWeightRole.LoopRes` / `LoopResQuery` (23 roles for the released
+  model), staged F32 (BF16 upcast), `A_q/B_q` transposed to math layout.
+- **Decode contract** (`DecodeGraphSpec`): pass-r pools as `extraPools`
+  (`convState$l`/`recurrentState$l`/`keyCache$l`/`valueCache$l` suffixed `P$r`), same geometry,
+  pages and slots as pass 1's; the executable cache key names the loop.
+- **Graph** (`HfDecoderGraph.build`): the plain-layer path is shared (`runPlainLayer`); under
+  LoopRes the schedule is prelude+pass 1 (banking superblock outputs) → routed pass 2 over its
+  own pools → exit route → coda. The router is FP32 StableHLO (slices, broadcasts, softmax over
+  the source slots, convex mixture).
+- **Serving**: `HfServingExport` writes the artifact (the loop in the model hash, the router
+  tensors in the weight digest); `ServingManifest` carries `model.loopRes` and validates the
+  extra state pools; the Triton backend parses it, allocates the extra pools as the per-layer
+  ones and counts them in its state-pool check.
+- **Tokenizer/chat**: `ChatTemplate.QWEN35` renders the Qwen3.5/3.8 template (thinking on by
+  default, effort xhigh/medium/low, `preserve_thinking`, qwen3_xml tools, tool results folded
+  into user turns); `outputParser` reuses the qwen3_xml `TwilOutputParser`; the endpoint passes
+  `preserve_thinking` through. `Qwen2Tokenizer`'s transformers rules honor the config's
+  `pretokenize_regex`.
+
+## Evidence
+
+- `HfSabiNoemaParityTest` (host interpreter, tiny 16-layer fixture
+  `ir/.../tiny_sabi_noema/`, oracle `harness/python/sabi_noema_fixture.py` driving transformers'
+  own qwen3_5 layers through the schedule with one DynamicCache per pass): greedy ids exact,
+  worst |logit diff| **4.8e-7**, two prompts; chunked two-sequence prefill (pieces of 3) the
+  same; control: without the adapter the logits move (max diff 0.157).
+- `PjrtSabiNoemaParityTest` (GB10): ids exact, worst |logit diff| **8e-4** ≤ 1e-3 (the device's
+  f32 matmuls run as TF32 and accumulate over the core's two passes; the sibling
+  `PjrtQwen35MoeParityTest` uses the same tolerance).
+- `HfSabiNoemaCheckpointTest` (released 55 GB checkpoint, headers only): config reads as
+  qwen3_5 + LoopRes(16..48, R=2, 8 superblocks, heads 8, rank 128); all 1,184 tensors map but
+  the vision tower's; adapter shapes/dtypes verified; the decode shape carries 64 second-pass
+  pools; the graph builds and matches the contract; an adapter with `lora_rank=16` is refused
+  by name.
+- `GoldenTest.sabiNoema`: **1,125 checks** (encode/decode/streaming + 126 chat renderings)
+  equal to transformers 5.27. The qwen35 goldens were regenerated for the `pretokenize_regex`
+  behavior (9 combining-mark cases); the full `:tokenizer` and `:endpoint` suites pass.
+- `LoopResArtifactExportTest`: the artifact is v4 with `model.loopRes`, 36 state pools + 12 KV
+  pools per entry (12 + 4 of them pass 2's), the router tensors in the weight table, the loop
+  in the model hash; manifest round-trips; the Triton config caps sequences at the state slots.
+- Regression: the qwen3_5/qwen4 parity, graph, padding-invariant and checkpoint suites pass
+  unchanged (29 tests).
+- **Real-checkpoint oracle (2026-12-17):** `harness/python/sabi_noema_real_oracle.py` on the
+  released bf16 checkpoint (GB10, transformers 5.27 layers through the schedule, FP32 router,
+  per-pass DynamicCache) generates coherent, correct greedy output for two chat prompts
+  (64 tokens each, thinking on): the capital-of-France prompt reasons briefly and answers
+  **"Paris"**; the Fibonacci prompt reasons about the request. 24 tokens each, recorded in
+  `.qwen/tmp/sabi-noema-1.5/real-oracle/oracle.json` (not committed — regenerate with the
+  script). `PjrtSabiNoemaRealParityTest` runs the same prompts through Tlaloc's decode graph
+  on the device (bf16 weights streamed slot by slot, pools carried as buffers): **47 of 48
+  greedy tokens equal the oracle's** — prompt 0 exact 24/24, prompt 1 23/24 (the last token
+  flips within bf16 rounding: the oracle runs bf16 activations, Tlaloc f32 activations over
+  the same bf16 weights); worst prefill logit difference 0.30. Env-gated on
+  `TLALOC_SABI_NOEMA_ORACLE`.
+
+## Open (see FOLLOWUPS §22)
+
+- Measured serving performance/quality on the GB10 (Triton gate on the released checkpoint).
+- Quantized weights, R=3, speculative decoding beside the loop, the vision tower, the
+  reference's `EosGuard`.

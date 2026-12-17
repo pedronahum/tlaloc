@@ -433,7 +433,7 @@ class OpenAiEndpoint(
             ?: JsonObject(emptyMap())
         val known = setOf(
             "enable_thinking", "clear_thinking", "current_date", "reasoning_strength", "knowledge_cutoff",
-            "reasoning_effort", "low_effort", "truncate_history_thinking",
+            "reasoning_effort", "low_effort", "truncate_history_thinking", "preserve_thinking",
         )
         kw.fields.keys.firstOrNull { it !in known }?.let {
             throw BadRequest("chat_template_kwargs.$it is not a variable the Kotlin templates read (${known.joinToString()})")
@@ -446,6 +446,7 @@ class OpenAiEndpoint(
             reasoningEffort = kw.stringOpt("reasoning_effort") ?: (if (kw.boolOpt("low_effort") == true) "low" else null)
                 ?: body.stringOpt("reasoning_effort"),
             truncateHistoryThinking = kw.boolOpt("truncate_history_thinking"),
+            preserveThinking = kw.boolOpt("preserve_thinking"),
             knowledgeCutoff = kw.stringOpt("knowledge_cutoff"),
             tools = tools,
             clearThinking = kw.boolOpt("clear_thinking") ?: false,

@@ -272,6 +272,9 @@ object HfServingExport {
                 (if (config.mtpDraftVocab == 0) "" else ":dv${config.mtpDraftVocab}+${config.mtpDraftVocabTail}") +
                 (if (config.headQuant == WeightQuant.NONE) "" else ":h${config.headQuant.tag}") +
                 (if (config.pleTableQuant == WeightQuant.NONE) "" else ":pt${config.pleTableQuant.tag}") +
+                // The LoopRes adapter: a second pass over the core layers with its own
+                // router weights and pools is a different program and a different model.
+                (config.loopRes?.let { ":lr${it.loopStart}-${it.loopEnd}x${it.numLoops}h${it.numHeads}q${it.queryRank}" } ?: "") +
                 // A tied head that reads the embedding table binds one weight
                 // fewer than one staged as a copy: a different signature.
                 (if (HfDecoderGraph.headReadsEmbedding(config)) ":tiedHead" else ""),

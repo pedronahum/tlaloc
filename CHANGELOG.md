@@ -13,6 +13,29 @@ and in [`DIFFKTX_SPEC.md`](DIFFKTX_SPEC.md).
 
 ### Added
 
+- **Sabi-Noema-1.5 (LoopRes).** The decode graph runs `sabicap/sabi-noema-1.5` — Qwen3.8-27B
+  (`qwen3_5`) whose core layers 16..47 run twice, an FP32 router replacing the hidden state
+  before each second-pass superblock of 4 layers and at the pass exit with a per-token,
+  per-head softmax mixture over the banked hidden states, each pass with its own KV and
+  Gated DeltaNet state pools. `HfCheckpoint` reads the `loopres_adapter/` side-car
+  (`LoopResConfig.parse`, strict: LoRA ranks, other granularities and state policies are
+  refused by name); the router's 23 tensors stage as F32 weights; `DecodeGraphSpec` carries
+  the second pass's pools (`convState$l`/`recurrentState$l`/`keyCache$l`/`valueCache$l`
+  suffixed `P$r`) and the executable cache key names the loop. On a tiny fixture
+  (`harness/python/sabi_noema_fixture.py`, transformers' own qwen3_5 layers driven through
+  the published schedule) the greedy ids equal the oracle's and every logit is within
+  4.8e-7 on the host (`HfSabiNoemaParityTest`) and 1e-3 on the GPU
+  (`PjrtSabiNoemaParityTest`); the released checkpoint's 1,184 tensors all map
+  (`HfSabiNoemaCheckpointTest`). On the released checkpoint's GB10 greedy decode, 47 of 48
+  tokens equal the transformers-driven oracle's (`PjrtSabiNoemaRealParityTest`, bf16; the
+  tiny fixture's f32 parity is the exact-math certificate). `HfServingExport` writes it (`model.loopRes` in the
+  manifest, the loop in the model hash, `LoopResArtifactExportTest`); the Triton backend
+  allocates and counts the extra pools. `ChatTemplate.QWEN35` renders the Qwen3.5/3.8 chat
+  template (Sabi-Noema-1.5 ships it byte-for-byte; 126 golden chats), with the qwen3_xml
+  output parser and `preserve_thinking` through the endpoint; `GoldenTest.sabiNoema`
+  reproduces 1,125 tokenizer checks. `Qwen2Tokenizer`'s rules now honor the config's
+  `pretokenize_regex` (transformers 5.27 admits combining marks into the letter class);
+  the qwen35 goldens were regenerated accordingly.
 - **Inkling 2 through Triton.** `InklingLoop.batchChunk`: rows with their own positions and
   state slots, in the Triton backend's sequence-mode convention; `InklingServingExport` writes a
   `tlaloc-serving-v4` artifact whose state pools are every layer application's caches and

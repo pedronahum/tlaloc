@@ -1,10 +1,14 @@
 package io.tlaloc.ir.inference
 
 import io.tlaloc.core.io.JsonException
+import io.tlaloc.core.io.JsonNumber
+import io.tlaloc.core.io.JsonObject
 import io.tlaloc.core.io.LoadedTensor
 import io.tlaloc.core.io.SafetensorsEntry
+import io.tlaloc.core.io.SafetensorsFile
 import io.tlaloc.core.io.SafetensorsIndex
 import io.tlaloc.core.io.WeightSource
+import io.tlaloc.core.io.parseJson
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -47,6 +51,26 @@ private class PrefixedDraftSource(private val target: WeightSource, private val 
     override fun close() {
         target.close()
         draft.close()
+    }
+}
+
+/**
+ * A target's tensors plus its LoopRes router's, from the
+ * `loopres_adapter/adapter.safetensors` side-car. The adapter's tensors are
+ * already named `loopres.*`, so no prefix is added; a name the adapter holds
+ * comes from it, everything else from the target.
+ */
+private class LoopResAdapterSource(private val target: WeightSource, private val adapter: SafetensorsFile) : WeightSource {
+    override val names: Set<String> = target.names + adapter.names
+    private fun isAdapter(name: String) = name in adapter.names
+    override fun load(name: String) = if (isAdapter(name)) adapter.load(name) else target.load(name)
+    override fun entry(name: String) = if (isAdapter(name)) adapter.entry(name) else target.entry(name)
+    override fun readBytes(name: String, byteOffset: Long, into: ByteArray, offset: Int, length: Int) =
+        if (isAdapter(name)) adapter.readBytes(name, byteOffset, into, offset, length)
+        else target.readBytes(name, byteOffset, into, offset, length)
+    override fun close() {
+        target.close()
+        adapter.close()
     }
 }
 
@@ -454,13 +478,45 @@ class HfCheckpoint private constructor(
                 String(Files.readAllBytes(cfgPath), StandardCharsets.UTF_8),
                 strictArchitecture,
             )
-            val config = if (draftDir == null) target else target.copy(
-                dflash = DFlash2Config.parse(String(Files.readAllBytes(draftDir.resolve(CONFIG_JSON)), StandardCharsets.UTF_8), target),
-            )
-            val weights = if (draftDir == null) {
+            // The LoopRes side-car: a qwen3_5 derivative whose core layers run twice
+            // (sabi-noema-1.5). R=1 is the stock backbone, the adapter bypassed.
+            val adapterCfgPath = dir.resolve(LoopResConfig.ADAPTER_DIR).resolve(LoopResConfig.ADAPTER_CONFIG)
+            val loopRes = if (Files.isRegularFile(adapterCfgPath)) {
+                val json = String(Files.readAllBytes(adapterCfgPath), StandardCharsets.UTF_8)
+                val root = parseJson(json) as? JsonObject
+                    ?: throw JsonException("HfCheckpoint: $adapterCfgPath is not a JSON object")
+                val numLoops = (root["num_loops"] as? JsonNumber)?.asInt("LoopResConfig: num_loops") ?: 2
+                if (numLoops >= 2) LoopResConfig.parse(json, target) else null
+            } else {
+                null
+            }
+            val config = (
+                if (draftDir == null) target else target.copy(
+                    dflash = DFlash2Config.parse(String(Files.readAllBytes(draftDir.resolve(CONFIG_JSON)), StandardCharsets.UTF_8), target),
+                )
+                ).let { if (loopRes != null) it.copy(loopRes = loopRes) else it }
+            val base = if (draftDir == null) {
                 SafetensorsIndex.openCheckpoint(dir)
             } else {
                 PrefixedDraftSource(SafetensorsIndex.openCheckpoint(dir), SafetensorsIndex.openCheckpoint(draftDir))
+            }
+            val weights = if (loopRes == null) {
+                base
+            } else {
+                val adapterPath = dir.resolve(LoopResConfig.ADAPTER_DIR).resolve(LoopResConfig.ADAPTER_WEIGHTS)
+                if (!Files.isRegularFile(adapterPath)) {
+                    base.close()
+                    throw JsonException(
+                        "HfCheckpoint: $dir has ${LoopResConfig.ADAPTER_CONFIG} but no " +
+                            "${LoopResConfig.ADAPTER_WEIGHTS} beside it; the router's tensors are missing",
+                    )
+                }
+                try {
+                    LoopResAdapterSource(base, SafetensorsFile.open(adapterPath))
+                } catch (t: Throwable) {
+                    base.close()
+                    throw t
+                }
             }
             try {
                 val present = HfDecoderNames.LM_HEAD in weights.names

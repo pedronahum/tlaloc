@@ -238,8 +238,9 @@ saveCheckpoint(path, model, optimizer, state)   // one safetensors file
 | Hugging Face models | `HfCausalLm` reads a Llama, Qwen3, Granite (TwIL-8B) or Ripple checkpoint into a `CausalLM` and writes one back; [`examples/fine-tune`](examples/fine-tune/) fine-tunes Qwen3-0.6B on the GPU |
 | LoRA | `Lora.apply` adds adapters to the layers PEFT's `target_modules` names select, `capture(..., Lora.frozen)` trains them with the base frozen, `HfLoraAdapter` reads and writes PEFT's adapter files, `Lora.merge` folds them in for serving; [`examples/lora-finetune`](examples/lora-finetune/) trains Qwen3-0.6B on the GPU, AdamW in the compiled step, at about 0.1 s a step |
 | Inkling 2 | `InklingLoop` runs Thinking Machines' [Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (26.4B MoE, layers 6-17 looped 3 times, attention residuals, no RoPE, NVFP4 and MXFP8 experts) as a trace: a forward, a prefill and a decode step, compiled through PJRT. On a tiny checkpoint it matches transformers, gradients included (`InklingLoopTest`, `PjrtInklingTest`); the released checkpoint on a GB10 generates 24 of 24 greedy tokens equal to transformers 5.24.0. Chat template, tokenizer and output parser (reasoning, answer, tool calls) in Kotlin. `InklingModel` runs it in a JVM with its experts kept in FP8 on the device (19.7 tokens/s decode, 53 GiB at an 8,192-token context); `InklingServingExport` writes it for the Triton backend, four conversations in their own state slots behind `tlaloc-endpoint` ([`examples/inkling-chat`](examples/inkling-chat/)) → [work-log/inkling-plan.md](docs/work-log/inkling-plan.md) |
+| Sabi-Noema-1.5 | The decode graph runs [sabicap/sabi-noema-1.5](https://huggingface.co/sabicap/sabi-noema-1.5) (Qwen3.8-27B with a **LoopRes** recurrent core: layers 16-47 run twice, an FP32 router mixing the banked hidden states before each second-pass superblock, per-pass KV and Gated DeltaNet states). The `loopres_adapter/` side-car is read with the checkpoint (`LoopResConfig`, refused by name beyond the implemented schedule); on a tiny fixture the greedy ids equal the oracle's and every logit is within 4.8e-7 on the host and 1e-3 on the GPU (`HfSabiNoemaParityTest`, `PjrtSabiNoemaParityTest`), the released 55 GB checkpoint's 1,184 tensors all map (`HfSabiNoemaCheckpointTest`) and its greedy output on the GB10 matches the transformers-driven oracle's 47 of 48 tokens (`PjrtSabiNoemaRealParityTest`, bf16), and `HfServingExport` writes it with the second pass's pools (`LoopResArtifactExportTest`). Its Qwen3.5/3.8 chat template renders in Kotlin (`ChatTemplate.QWEN35`, 126 golden chats), tokenizer included (`GoldenTest.sabiNoema`, 1,125 checks) → [work-log/sabi-noema-progress.md](docs/work-log/sabi-noema-progress.md) |
 | Teacher scoring | `TeacherScorer` (`:runtime-pjrt`) gives every position's top-k next tokens and log-probabilities under a checkpoint quantized as its serving export is, in the calling JVM: Ripple-65B NVFP4 scores at 119 tokens/s on a GB10, for distillation |
-| Tokenizers | `HfTokenizer` (`:tokenizer`) reads a checkpoint's `tokenizer.json` and gives the ids, decoded text and chat prompts transformers gives, for Qwen3, Qwen3.5, Qwen4, Muse Glimmer, Ripple, TwIL-8B, Inkling 2, TinyLlama, GPT-2 and Gemma 4 |
+| Tokenizers | `HfTokenizer` (`:tokenizer`) reads a checkpoint's `tokenizer.json` and gives the ids, decoded text and chat prompts transformers gives, for Qwen3, Qwen3.5, Qwen4, Muse Glimmer, Ripple, TwIL-8B, Inkling 2, Sabi-Noema-1.5 (the Qwen3.5/3.8 template), TinyLlama, GPT-2 and Gemma 4 |
 
 ## Serving
 
@@ -265,7 +266,11 @@ artifact, so the boundary is an observation rather than a claim:
 **Models.** TinyLlama and Qwen3-0.6B generate the same greedy token ids as Hugging Face
 transformers on the real checkpoints; Muse Glimmer matches 31 of 32, and the 32nd is where
 two transformers runs differ. Ripple and TwIL match transformers on tiny
-checkpoints; their real checkpoints were compared with vLLM. Step times are one stream on
+checkpoints; their real checkpoints were compared with vLLM. Sabi-Noema-1.5 (Qwen3.8-27B
+with the LoopRes recurrent core) matches its oracle on a tiny checkpoint on the host and
+the GPU; on the released 55 GB checkpoint its GB10 greedy output matches the
+transformers-driven oracle's 47 of 48 tokens (bf16), and all 1,184 tensors map and export
+with the second pass's pools. Step times are one stream on
 an idle GPU with a short context.
 
 | Model | Weights | Decode step (GB10, Triton) |

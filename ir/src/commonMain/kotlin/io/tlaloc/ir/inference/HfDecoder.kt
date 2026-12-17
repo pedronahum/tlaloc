@@ -81,6 +81,21 @@ sealed interface DecoderWeightRole {
 
     /** One tensor inside `layers.$layer` of a DFlash2 draft. */
     data class DraftLayer(val layer: Int, val part: DecoderLayerPart) : DecoderWeightRole
+
+    /**
+     * A tensor of the LoopRes router ([LoopResConfig]), in the checkpoint's
+     * `loopres_adapter/adapter.safetensors` side-car (`loopres.*`). Staged F32
+     * whatever the backbone's weight dtype: the router's softmax mixture is
+     * an FP32 computation, as the reference plugin runs it.
+     */
+    data class LoopRes(val part: LoopResPart) : DecoderWeightRole
+
+    /** One site's low-rank query projection of the LoopRes router (`loopres.A_q.$site`, `loopres.B_q.$site`). */
+    data class LoopResQuery(val site: Int, val up: Boolean) : DecoderWeightRole {
+        init {
+            require(site >= 0) { "DecoderWeightRole.LoopResQuery: site must be >= 0, got $site" }
+        }
+    }
 }
 
 /** The tensors of a DFlash2 draft outside its layers. */
@@ -114,6 +129,24 @@ enum class MixerPart(val leaf: String) {
 
     /** The up projection, `[n * hidden, rank]`. */
     UP("input_mix_weight_up.weight"),
+}
+
+/** The tensors of the LoopRes router outside its per-site query projections ([DecoderWeightRole.LoopRes]). */
+enum class LoopResPart(val leaf: String) {
+    /** The Gemma-style (`1 + w`) key-norm gain, `[hidden]`. */
+    NORM_KEY("norm_key.weight"),
+
+    /** The Gemma-style (`1 + w`) query-norm gain, `[hidden]`; present with a query rank. */
+    NORM_QUERY("norm_query.weight"),
+
+    /** The learned key offset per depth slot, `[1 + maxLoops * superblocks, hidden]`. */
+    K_LOOP("k_loop"),
+
+    /** The static pseudo-query per pass slot and site, `[maxLoops - 1, sites, hidden]`. */
+    W_PSEUDO("w_pseudo"),
+
+    /** The relative-position bias per site, head and lag slot, `[sites, heads, 1 + maxLoops * superblocks]`. */
+    REL_BIAS("rel_bias"),
 }
 
 /** The decoder-layer part of a [DecoderWeightRole.Layer], [DecoderWeightRole.MtpLayer] or [DecoderWeightRole.DraftLayer], else null. */
@@ -1089,6 +1122,8 @@ sealed class HfModelFamily(
             "tie_word_embeddings", "language_model_only", "quantization_config",
             // Repeated from text_config by some fine-tunes (Ornith 1.5); hidden_size must agree.
             "bos_token_id", "eos_token_id", "pad_token_id", "hidden_size",
+            // Inert outside text_config too (sabi-noema-1.5 repeats it at the top level).
+            "use_cache",
         )
         override val modelPrefix: String = "model.language_model."
         override val defaultWeightDType: DType = BF16
@@ -1792,6 +1827,13 @@ data class HfDecoderConfig(
      * attention is bf16 stores them.
      */
     val attentionQuant: WeightQuant? = null,
+    /**
+     * The LoopRes recurrent core ([LoopResConfig]), from the checkpoint's
+     * `loopres_adapter/` side-car, or null for a stock backbone. With it the
+     * core layers run [LoopResConfig.numLoops] passes, each pass after the
+     * first with its own KV and DeltaNet state pools.
+     */
+    val loopRes: LoopResConfig? = null,
 ) {
     /** The rows of the drafts' head: [mtpDraftVocab] and [mtpDraftVocabTail], or the whole vocabulary. */
     val draftVocab: Int get() = if (mtpDraftVocab == 0) vocabSize else mtpDraftVocab + mtpDraftVocabTail
@@ -1846,6 +1888,11 @@ data class HfDecoderConfig(
         }
         require(partialRotaryFactor > 0.0 && partialRotaryFactor <= 1.0) {
             "HfDecoderConfig: partial_rotary_factor must be in (0, 1], got $partialRotaryFactor"
+        }
+        loopRes?.let { lr ->
+            require(lr.loopEnd <= numLayers) {
+                "HfDecoderConfig: loop_end ${lr.loopEnd} is past this config's $numLayers layers"
+            }
         }
     }
 
@@ -1971,6 +2018,18 @@ data class HfDecoderConfig(
         if (pl.isNotEmpty() && (ple == null || !ple.layers.containsAll(pl))) add("n-gram memory layers $pl without the PLE config")
         val ix = (0 until numLayers).filter { layer(it).indexer }
         if (ix.isNotEmpty() && indexer == null) add("indexed attention layers $ix without the indexer config")
+        loopRes?.let { lr ->
+            for (l in lr.loopStart until lr.loopEnd) {
+                val s = layer(l)
+                if (s.gatedResidual || s.hyperConnections || s.ple || s.indexer) {
+                    add("LoopRes core layer $l with gated-residual, hyper-connected, n-gram or indexed streams (the loop runs the plain residual path)")
+                }
+                if (s.attention == AttentionKind.SLIDING) {
+                    add("LoopRes core layer $l with sliding-window attention (the second pass's window rings are not implemented)")
+                }
+            }
+            if (mtpDraftTokens > 0) add("LoopRes with speculative drafts (the loop's per-pass states have no commit records)")
+        }
     }
 
     /**
@@ -2048,6 +2107,7 @@ data class HfDecoderConfig(
             prefillDenseActFp4 = prefillDenseActFp4,
             sampling = sampling,
             draftWindowedKv = draftWindowedKv,
+            loopRes = loopRes,
         )
     }
 
@@ -2310,6 +2370,8 @@ object HfDecoderNames {
             is DecoderWeightRole.Mixer -> "${family.modelPrefix}$MIXER_PREFIX${role.part.leaf}"
             is DecoderWeightRole.Draft -> "$DRAFT_PREFIX${role.part.leaf}"
             is DecoderWeightRole.DraftLayer -> "${DRAFT_PREFIX}layers.${role.layer}.${HfModelFamily.Qwen3.leaf(role.part)}"
+            is DecoderWeightRole.LoopRes -> "$LOOPRES_PREFIX${role.part.leaf}"
+            is DecoderWeightRole.LoopResQuery -> "$LOOPRES_PREFIX${if (role.up) "B_q" else "A_q"}.${role.site}"
         }
 
     /** How [HfCheckpoint] names a DFlash2 draft's tensors, which sit in a checkpoint of their own. */
@@ -2320,6 +2382,9 @@ object HfDecoderNames {
 
     /** The MTP head's tensors are at the checkpoint's top level, outside the language model. */
     const val MTP_PREFIX: String = "mtp."
+
+    /** The LoopRes router's tensors, in the checkpoint's `loopres_adapter/adapter.safetensors`. */
+    const val LOOPRES_PREFIX: String = "loopres."
 
     /**
      * The inverse of [hfName], or null when the name is not one this mapping
@@ -2337,6 +2402,12 @@ object HfDecoderNames {
             MtpPart.entries.firstOrNull { it.leaf == rest }?.let { return DecoderWeightRole.Mtp(it) }
             val leaf = rest.removePrefix("layers.0.").takeIf { it != rest } ?: return null
             return DecoderLayerPart.entries.firstOrNull { family.leaf(it) == leaf }?.let { DecoderWeightRole.MtpLayer(it) }
+        }
+        if (name.startsWith(LOOPRES_PREFIX)) {
+            val rest = name.removePrefix(LOOPRES_PREFIX)
+            LoopResPart.entries.firstOrNull { it.leaf == rest }?.let { return DecoderWeightRole.LoopRes(it) }
+            val m = Regex("(A_q|B_q)\\.(\\d+)").matchEntire(rest) ?: return null
+            return DecoderWeightRole.LoopResQuery(m.groupValues[2].toInt(), m.groupValues[1] == "B_q")
         }
         val mixerPrefix = "${family.modelPrefix}$MIXER_PREFIX"
         if (name.startsWith(mixerPrefix)) {
@@ -2372,8 +2443,28 @@ object HfDecoderNames {
             add(DecoderWeightRole.FinalNorm)
         }
         add(DecoderWeightRole.LmHead)
+        config.loopRes?.let { addAll(loopResRoles(it)) }
         if (config.mtpDraftTokens > 0) addAll(if (config.dflash != null) draftRoles(config.dflash) else mtpRoles(config))
         if (config.mtpDraftHeadQuant != WeightQuant.NONE) add(DecoderWeightRole.DraftHead)
+    }
+
+    /**
+     * The LoopRes router's roles: its five tensors, then each site's low-rank
+     * query projections (with a query rank). The adapter stores them BF16;
+     * staging widens them to F32, the dtype the router computes in.
+     */
+    fun loopResRoles(lr: LoopResConfig): List<DecoderWeightRole> = buildList {
+        add(DecoderWeightRole.LoopRes(LoopResPart.NORM_KEY))
+        if (lr.queryRank > 0) add(DecoderWeightRole.LoopRes(LoopResPart.NORM_QUERY))
+        add(DecoderWeightRole.LoopRes(LoopResPart.K_LOOP))
+        add(DecoderWeightRole.LoopRes(LoopResPart.W_PSEUDO))
+        add(DecoderWeightRole.LoopRes(LoopResPart.REL_BIAS))
+        if (lr.queryRank > 0) {
+            for (s in 0 until lr.numSites) {
+                add(DecoderWeightRole.LoopResQuery(s, up = false))
+                add(DecoderWeightRole.LoopResQuery(s, up = true))
+            }
+        }
     }
 
     /** A DFlash2 draft's roles: its tensors, then its layers' parts. */
@@ -2456,6 +2547,23 @@ object HfDecoderNames {
                 MixerPart.UP -> intArrayOf(w, g.lowRank)
             }
         }
+        is DecoderWeightRole.LoopRes -> {
+            val lr = config.loopRes ?: throw JsonException("HfDecoderNames: $role needs the config's LoopRes adapter")
+            val d = config.hiddenSize
+            when (role.part) {
+                LoopResPart.NORM_KEY, LoopResPart.NORM_QUERY -> intArrayOf(d)
+                LoopResPart.K_LOOP -> intArrayOf(lr.keyIds, d)
+                LoopResPart.W_PSEUDO -> intArrayOf(lr.passSlots, lr.numSites, d)
+                LoopResPart.REL_BIAS ->
+                    if (lr.numHeads == 1) intArrayOf(lr.numSites, lr.relSlots)
+                    else intArrayOf(lr.numSites, lr.numHeads, lr.relSlots)
+            }
+        }
+        is DecoderWeightRole.LoopResQuery -> {
+            val lr = config.loopRes ?: throw JsonException("HfDecoderNames: $role needs the config's LoopRes adapter")
+            val d = config.hiddenSize
+            if (role.up) intArrayOf(d, lr.queryRank) else intArrayOf(lr.queryRank, d)
+        }
     }
 
     private fun layerDims(part: DecoderLayerPart, spec: DecoderLayerSpec, config: HfDecoderConfig): IntArray {
@@ -2518,6 +2626,8 @@ object HfDecoderNames {
                 part != DecoderLayerPart.PLE_TABLE
         }
         is DecoderWeightRole.Mixer -> role.part != MixerPart.NORM
+        is DecoderWeightRole.LoopRes -> false
+        is DecoderWeightRole.LoopResQuery -> true
     }
 
     /** The dims of a gated-residual layer's mixing, n-gram memory and indexer parts, else null. */
@@ -2635,6 +2745,188 @@ object HfDecoderNames {
         DecoderLayerPart.ATTN_HC_DOWN, DecoderLayerPart.ATTN_HC_UP,
         DecoderLayerPart.MLP_HC_DOWN, DecoderLayerPart.MLP_HC_UP,
     )
+}
+
+/**
+ * The LoopRes recurrent core of a qwen3_5 derivative (sabicap/sabi-noema-1.5:
+ * Qwen3.8-27B with layers 16..47 run twice), read from the checkpoint's
+ * `loopres_adapter/adapter_config.json` side-car.
+ *
+ * Layers [loopStart, loopEnd) — [numSuperblocks] superblocks of [SUPERBLOCK]
+ * layers — run [numLoops] passes with the stock weights. Before every
+ * superblock of a pass after the first, and once more at the pass exit
+ * ([exitAttn]), a router REPLACES the hidden state with a per-token, per-head
+ * softmax mixture over the banked hidden states: the prelude's output
+ * ([includePrelude]), every superblock output of the passes within [window],
+ * and the current pass's earlier superblock outputs. Each pass keeps its own
+ * KV and Gated DeltaNet states (the adapter's `A_FULL` policy), so pass 2
+ * never reads pass 1's cache.
+ *
+ * The router's query is a static pseudo-query plus a SiLU low-rank
+ * token-conditioned correction ([queryRank]); its keys are the banked states
+ * under a Gemma-style (`1 + w`) RMSNorm plus a learned per-slot offset
+ * (`k_loop`); the logits add a per-site, per-head relative bias (`rel_bias`).
+ * All of it in FP32, whatever the backbone's dtype. The shipped adapter has
+ * `lora_rank = 0`: both passes run the stock layer weights, and the adapter
+ * holds only the router's tensors.
+ */
+data class LoopResConfig(
+    val loopStart: Int,
+    val loopEnd: Int,
+    val numLoops: Int = 2,
+    /** The adapter's capacity: the router tensors are sized for this many passes. */
+    val maxLoops: Int = 3,
+    val numHeads: Int = 8,
+    val queryRank: Int = 128,
+    /** How many earlier passes' superblock outputs a router call reads; 0 reads all of them. */
+    val window: Int = 2,
+    val includePrelude: Boolean = true,
+    /** The extra router call at site [numSuperblocks] that reads a pass's final hidden state. */
+    val exitAttn: Boolean = true,
+) {
+    val numSuperblocks: Int get() = (loopEnd - loopStart) / SUPERBLOCK
+
+    /** The router's sites: one per superblock, plus the exit's when [exitAttn]. */
+    val numSites: Int get() = numSuperblocks + (if (exitAttn) 1 else 0)
+
+    /** The pseudo-query's pass slots: `max(1, maxLoops - 1)`, indexed `min(pass - 2, slots - 1)`. */
+    val passSlots: Int get() = maxOf(1, maxLoops - 1)
+
+    /** Depth-slot key ids: the prelude's 0, then `1 + (pass - 1) * superblocks + superblock`. */
+    val keyIds: Int get() = 1 + maxLoops * numSuperblocks
+
+    /** Relative-bias slots: the prelude's 0, then `1 + lag * superblocks + superblock`. */
+    val relSlots: Int get() = keyIds
+
+    init {
+        require(loopStart >= 0 && loopEnd > loopStart) {
+            "LoopResConfig: loop range [$loopStart, $loopEnd) is empty or negative"
+        }
+        require((loopEnd - loopStart) % SUPERBLOCK == 0) {
+            "LoopResConfig: the recurrent core [$loopStart, $loopEnd) is not a whole number of $SUPERBLOCK-layer superblocks"
+        }
+        require(numLoops in 2..maxLoops) {
+            "LoopResConfig: num_loops $numLoops outside 2..max_loops $maxLoops (R=1 is the stock qwen3_5 path)"
+        }
+        require(numHeads >= 1 && queryRank >= 0 && window >= 0) {
+            "LoopResConfig: non-positive heads/window or negative query rank in $this"
+        }
+    }
+
+    /**
+     * The source slots of the router call at ([passIdx], [siteIdx]): the bank
+     * keys in mixture order, each one's `k_loop` row id and `rel_bias` slot id.
+     * A port of the reference plugin's `_compute_static_sources` at
+     * `superblock` granularity. Bank keys: `"pre"`, then `"$pass_$superblock"`.
+     */
+    fun sources(passIdx: Int, siteIdx: Int): Triple<List<String>, IntArray, IntArray> {
+        require(passIdx in 2..numLoops && siteIdx in 0 until numSites) {
+            "LoopResConfig.sources: pass $passIdx site $siteIdx outside 2..$numLoops / 0..${numSites - 1}"
+        }
+        val keys = ArrayList<String>()
+        val kids = ArrayList<Int>()
+        val rids = ArrayList<Int>()
+        if (includePrelude) {
+            keys += "pre"; kids += 0; rids += 0
+        }
+        val rStart = if (window == 0) 1 else maxOf(1, passIdx - window)
+        for (rPrev in rStart until passIdx) {
+            val lag = passIdx - rPrev
+            for (sPrev in 0 until numSuperblocks) {
+                keys += "${rPrev}_$sPrev"
+                kids += minOf(1 + (rPrev - 1) * numSuperblocks + sPrev, keyIds - 1)
+                rids += minOf(1 + lag * numSuperblocks + sPrev, relSlots - 1)
+            }
+        }
+        if (siteIdx > 0) {
+            val sUpper = if (siteIdx >= numSuperblocks) numSuperblocks else siteIdx
+            for (sCur in 0 until sUpper) {
+                keys += "${passIdx}_$sCur"
+                kids += minOf(1 + (passIdx - 1) * numSuperblocks + sCur, keyIds - 1)
+                rids += minOf(1 + sCur, relSlots - 1)
+            }
+        }
+        return Triple(keys, kids.toIntArray(), rids.toIntArray())
+    }
+
+    companion object {
+        /** Layers per superblock, fixed by the reference implementation. */
+        const val SUPERBLOCK: Int = 4
+
+        /** The side-car directory and files inside the checkpoint. */
+        const val ADAPTER_DIR: String = "loopres_adapter"
+        const val ADAPTER_CONFIG: String = "adapter_config.json"
+        const val ADAPTER_WEIGHTS: String = "adapter.safetensors"
+
+        /**
+         * Every key the shipped adapter config carries. The training-only and
+         * plugin-internal ones are known inert for a serving forward pass: the
+         * router loads none of them (its `load_adapter_weights` reads only the
+         * 23 tensors), and the LoRA ranks are zero.
+         */
+        private val KNOWN_KEYS: Set<String> = setOf(
+            "loop_start", "loop_end", "num_loops", "max_loops",
+            "mixer_type", "loopres_granularity", "loopres_window", "loopres_include_prelude",
+            "loopres_query_rank", "loopres_exit_attn", "loopres_num_heads",
+            "state_policy", "kv_policy",
+            "lora_rank", "gate_lora_rank", "lora_alpha", "lora_dropout", "lora_targets",
+            "per_pass_lora", "coda_lora_rank", "coda_lora_alpha", "unfreeze_core", "unfreeze_coda",
+            "mixer_bottleneck", "use_parcae_anchor", "anchor_init", "pass_gate_init", "loopres_seq_prior",
+            "attn_implementation", "lpt_local_window", "index_cache_k", "index_cache_sink",
+            "index_cache_local", "xkv_rank",
+        )
+
+        /**
+         * An `adapter_config.json`, checked against the backbone [target].
+         * Strict like [HfDecoderConfig.parse]: a setting nobody reads may
+         * change the forward pass, so anything beyond the implemented schedule
+         * is refused by name.
+         */
+        fun parse(json: String, target: HfDecoderConfig): LoopResConfig {
+            val root = parseJson(json) as? JsonObject
+                ?: throw JsonException("LoopResConfig: adapter_config.json is not a JSON object")
+            fun refuse(what: String): Nothing = throw JsonException("LoopResConfig: $what. Refused by name")
+            val unknown = root.fields.keys.filter { it !in KNOWN_KEYS }.sorted()
+            if (unknown.isNotEmpty()) {
+                refuse("adapter_config.json has key(s) ${unknown.joinToString { "'$it'" }} that this reader neither reads nor knows to be inert")
+            }
+            fun int(key: String, default: Int): Int =
+                (root[key] as? JsonNumber)?.asInt("LoopResConfig: $key") ?: default
+            fun bool(key: String, default: Boolean): Boolean =
+                (root[key] as? JsonBool)?.value ?: default
+            fun str(key: String): String? = (root[key] as? JsonString)?.value
+            if (str("mixer_type") != "loopres") refuse("mixer_type = '${str("mixer_type")}' is not 'loopres'")
+            if (str("loopres_granularity") != "superblock") {
+                refuse("loopres_granularity = '${str("loopres_granularity")}'; the router is implemented at 'superblock' granularity")
+            }
+            if (str("state_policy") != "A_FULL") refuse("state_policy = '${str("state_policy")}' is not 'A_FULL' (per-pass KV and DeltaNet states)")
+            if (str("kv_policy") != "a_full") refuse("kv_policy = '${str("kv_policy")}' is not 'a_full'")
+            for (key in listOf("lora_rank", "gate_lora_rank", "coda_lora_rank")) {
+                if (int(key, 0) != 0) refuse("$key = ${int(key, 0)}; the LoopRes reader runs the stock weights on every pass (the shipped adapter has no layer LoRA)")
+            }
+            for (key in listOf("per_pass_lora", "unfreeze_core", "unfreeze_coda")) {
+                if (bool(key, false)) refuse("$key = true; the LoopRes reader runs the stock weights on every pass")
+            }
+            val start = int("loop_start", 16)
+            val end = int("loop_end", 48)
+            if (end > target.numLayers) refuse("loop_end = $end is past the backbone's ${target.numLayers} layers")
+            val heads = int("loopres_num_heads", 8)
+            if (target.hiddenSize % heads != 0) {
+                refuse("loopres_num_heads = $heads does not divide hidden_size ${target.hiddenSize}")
+            }
+            return LoopResConfig(
+                loopStart = start,
+                loopEnd = end,
+                numLoops = int("num_loops", 2),
+                maxLoops = int("max_loops", 3),
+                numHeads = heads,
+                queryRank = int("loopres_query_rank", 128),
+                window = int("loopres_window", 2),
+                includePrelude = bool("loopres_include_prelude", true),
+                exitAttn = bool("loopres_exit_attn", true),
+            )
+        }
+    }
 }
 
 /**

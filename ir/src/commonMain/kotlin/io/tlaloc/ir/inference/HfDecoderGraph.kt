@@ -144,6 +144,9 @@ object HfDecoderGraph {
                     DecodeSlot(slotName(role) + "Scale", DxirType(F32, listOf(dims[0], dims[1])), DecodeSlotRole.WEIGHT)
                 src.scale ->
                     DecodeSlot(slotName(role) + "Scale", DxirType(F32, listOf(dims.last())), DecodeSlotRole.WEIGHT)
+                // The LoopRes router computes in FP32 whatever the backbone's weight dtype.
+                role is DecoderWeightRole.LoopRes || role is DecoderWeightRole.LoopResQuery ->
+                    DecodeSlot(slotName(role), DxirType(F32, dims), DecodeSlotRole.WEIGHT)
                 HfDecoderNames.isQuantized(role, config) ->
                     DecodeSlot(slotName(role), DxirType(HfDecoderNames.quantOf(role, config).codeDType, dims), DecodeSlotRole.WEIGHT)
                 part?.alwaysF32 == true -> DecodeSlot(slotName(role), DxirType(F32, dims), DecodeSlotRole.WEIGHT)
@@ -315,6 +318,14 @@ object HfDecoderGraph {
             MixerPart.DOWN -> "mixerDown"
             MixerPart.UP -> "mixerUp"
         }
+        is DecoderWeightRole.LoopRes -> when (role.part) {
+            LoopResPart.NORM_KEY -> "loopNormKey"
+            LoopResPart.NORM_QUERY -> "loopNormQuery"
+            LoopResPart.K_LOOP -> "loopKLoop"
+            LoopResPart.W_PSEUDO -> "loopWPseudo"
+            LoopResPart.REL_BIAS -> "loopRelBias"
+        }
+        is DecoderWeightRole.LoopResQuery -> (if (role.up) "loopBq" else "loopAq") + role.site
     }
 
     private fun partSlotName(part: DecoderLayerPart): String = when (part) {
@@ -1810,7 +1821,173 @@ object HfDecoderGraph {
                     pendingInject = null
                 }
             }
-            for (l in 0 until m.numLayers) {
+            /**
+             * One plain-residual layer over the given pools: the Gated DeltaNet
+             * or full-attention branch of the layer loop, shared by the stock
+             * pass and LoopRes's extra passes (which run the same weights over
+             * their own pools). [emit] receives the layer's two updated pools.
+             */
+            fun runPlainLayer(
+                l: Int,
+                poolA: DxirNode,
+                poolB: DxirNode,
+                hIn: DxirNode,
+                emit: (DxirNode, DxirNode) -> Unit,
+            ): DxirNode {
+                val layerSpec = config.layer(l)
+                val hn = rmsNorm(
+                    hIn, layerWeight(l, DecoderLayerPart.INPUT_LAYERNORM), listOf(rp, d), plusOne = plusOne,
+                )
+                if (layerSpec.mixer == TokenMixer.GATED_DELTA_NET) {
+                    val net = gatedDeltaNet(
+                        this, config, l, hn, b, t, ::layerWeight, { xx, wt, out, dt -> proj(xx, wt, out, dt) },
+                        poolA, poolB, tokenSlots!!, positions2!!,
+                        { x, gain, dims -> rmsNorm(x, gain, dims) },
+                        cudaKernels = m.cudaKernels,
+                        unpack = ::unpackRows, pack = ::packRows,
+                        commit = commitOf("recurrentRecords$l"),
+                        convCommit = commitOf("convRecords$l"),
+                    )
+                    emit(net.conv, net.state)
+                    net.records?.let { extraOut["recurrentRecords$l"] = it }
+                    net.convRecords?.let { extraOut["convRecords$l"] = it }
+                    val hOut = mlp(op(OpKind.ADD, listOf(hIn, net.out), hIn.type), l, layerSpec)
+                    if (dflash != null && l in dflash.targetLayers) draftTaps += hOut
+                    return hOut
+                }
+                val windowed = spec.isWindowed(l)
+                val (hAttn, kc, vc) = attention(
+                    l, layerSpec, hIn, hn, poolA, poolB,
+                    if (windowed) windowSlots!! else rowSlots,
+                    if (windowed) windowRowTables!! else rowTables,
+                    rowLens, ropeQKRows?.first, ropeQKRows?.second, windowed && ringRead,
+                    coreIn = ::unpackRows, coreOut = ::packRows,
+                )
+                emit(kc, vc)
+                val hOut = mlp(hAttn, l, layerSpec)
+                if (dflash != null && l in dflash.targetLayers) draftTaps += hOut
+                return hOut
+            }
+
+            val loopRes = m.loopRes
+            if (loopRes != null) {
+                // The LoopRes schedule (the reference plugin's forward): prelude and
+                // pass 1 run the layers in order, banking the prelude's output and
+                // every superblock output; each later pass routes before every
+                // superblock and once at the exit, over its OWN pools; the coda runs
+                // last. Pass 1's pool outputs stay in layer order; the extra passes'
+                // go to extraOut under their pool names.
+                val lrH = loopRes.numHeads
+                val lrDh = d / lrH
+                val lrScale = 1.0 / sqrt(lrDh.toDouble())
+                val wNormKey = weight(DecoderWeightRole.LoopRes(LoopResPart.NORM_KEY))
+                val wNormQuery = if (loopRes.queryRank > 0) weight(DecoderWeightRole.LoopRes(LoopResPart.NORM_QUERY)) else null
+                val wKLoop = weight(DecoderWeightRole.LoopRes(LoopResPart.K_LOOP))
+                val wWPseudo = weight(DecoderWeightRole.LoopRes(LoopResPart.W_PSEUDO))
+                val wRelBias = weight(DecoderWeightRole.LoopRes(LoopResPart.REL_BIAS))
+                val bank = LinkedHashMap<String, DxirNode>()
+                val normBank = LinkedHashMap<String, DxirNode>()
+                fun bankInsert(key: String, v: DxirNode) {
+                    bank[key] = v
+                    normBank[key] = rmsNorm(v, wNormKey, listOf(rp, d), plusOne = true)
+                }
+
+                /**
+                 * The router call at ([passIdx], [siteIdx]): a per-token, per-head
+                 * softmax mixture over the banked states, in FP32. The query is the
+                 * site's pseudo-query plus a SiLU low-rank correction of the current
+                 * hidden state; the keys are the normalized bank plus `k_loop`; the
+                 * logits add the site's `rel_bias`. Port of ServingLoopResRouter.route.
+                 */
+                fun route(passIdx: Int, siteIdx: Int): DxirNode {
+                    val (keys, kids, rids) = loopRes.sources(passIdx, siteIdx)
+                    val k = keys.size
+                    val hCurr = bank.getValue(keys.last())
+                    val pIdx = minOf(passIdx - 2, loopRes.passSlots - 1)
+                    val wp = op(
+                        OpKind.RESHAPE,
+                        listOf(sliceAt(wWPseudo, listOf(pIdx, siteIdx, 0), listOf(pIdx + 1, siteIdx + 1, d))),
+                        DxirType(F32, listOf(d)),
+                    )
+                    var q = bcast(wp, listOf(rp, d), listOf(1))
+                    if (loopRes.queryRank > 0) {
+                        val hc = rmsNorm(hCurr, wNormQuery, listOf(rp, d), plusOne = true)
+                        val aq = weight(DecoderWeightRole.LoopResQuery(siteIdx, up = false))
+                        val bq = weight(DecoderWeightRole.LoopResQuery(siteIdx, up = true))
+                        val low = proj(hc, aq, loopRes.queryRank)
+                        q = op(OpKind.ADD, listOf(q, proj(op(OpKind.SILU, listOf(low), low.type), bq, d)), q.type)
+                    }
+                    val qh = op(OpKind.RESHAPE, listOf(q), DxirType(F32, listOf(rp, lrH, lrDh)))
+                    val tRH1 = DxirType(F32, listOf(rp, lrH, 1))
+                    val logits = ArrayList<DxirNode>(k)
+                    val biasCols = ArrayList<DxirNode>(k)
+                    for (j in 0 until k) {
+                        val kl = op(
+                            OpKind.RESHAPE,
+                            listOf(sliceAt(wKLoop, listOf(kids[j], 0), listOf(kids[j] + 1, d))),
+                            DxirType(F32, listOf(1, lrH, lrDh)),
+                        )
+                        val klB = bcast(kl, listOf(rp, lrH, lrDh), listOf(0, 1, 2))
+                        val nk = op(OpKind.RESHAPE, listOf(normBank.getValue(keys[j])), DxirType(F32, listOf(rp, lrH, lrDh)))
+                        val kh = op(OpKind.ADD, listOf(nk, klB), nk.type)
+                        val dot = op(
+                            OpKind.SUM, listOf(op(OpKind.MUL, listOf(qh, kh), kh.type)),
+                            DxirType(F32, listOf(rp, lrH)), attrs = mapOf("reduction_dims" to listOf(2)),
+                        )
+                        logits += op(OpKind.RESHAPE, listOf(times(dot, lrScale)), tRH1)
+                        val rb = if (lrH == 1) {
+                            sliceAt(wRelBias, listOf(siteIdx, rids[j]), listOf(siteIdx + 1, rids[j] + 1))
+                        } else {
+                            sliceAt(wRelBias, listOf(siteIdx, 0, rids[j]), listOf(siteIdx + 1, lrH, rids[j] + 1))
+                        }
+                        biasCols += op(OpKind.RESHAPE, listOf(rb), DxirType(F32, listOf(1, lrH, 1)))
+                    }
+                    val tLog = DxirType(F32, listOf(rp, lrH, k))
+                    val biasB = bcast(cat(biasCols, 2), listOf(rp, lrH, k), listOf(0, 1, 2))
+                    val alpha = op(OpKind.SOFTMAX, listOf(op(OpKind.ADD, listOf(cat(logits, 2), biasB), tLog)), tLog)
+                    var acc: DxirNode? = null
+                    for (j in 0 until k) {
+                        val aj = sliceAt(alpha, listOf(0, 0, j), listOf(rp, lrH, j + 1))
+                        val aB = op(
+                            OpKind.RESHAPE, listOf(bcast(aj, listOf(rp, lrH, lrDh), listOf(0, 1, 2))),
+                            DxirType(F32, listOf(rp, d)),
+                        )
+                        val term = op(OpKind.MUL, listOf(aB, bank.getValue(keys[j])), aB.type)
+                        acc = acc?.let { op(OpKind.ADD, listOf(it, term), it.type) } ?: term
+                    }
+                    return acc!!
+                }
+
+                fun stockLayer(l: Int) {
+                    h = runPlainLayer(l, pools[l].first, pools[l].second, h) { a, bb -> poolOuts += a; poolOuts += bb }
+                }
+                if (loopRes.loopStart == 0) bankInsert("pre", h)
+                for (l in 0 until loopRes.loopEnd) {
+                    stockLayer(l)
+                    if (l == loopRes.loopStart - 1) bankInsert("pre", h)
+                    if (l >= loopRes.loopStart && (l - loopRes.loopStart + 1) % LoopResConfig.SUPERBLOCK == 0) {
+                        bankInsert("1_${(l - loopRes.loopStart) / LoopResConfig.SUPERBLOCK}", h)
+                    }
+                }
+                for (r in 2..loopRes.numLoops) {
+                    for (s in 0 until loopRes.numSuperblocks) {
+                        h = route(r, s)
+                        for (k in 0 until LoopResConfig.SUPERBLOCK) {
+                            val l = loopRes.loopStart + LoopResConfig.SUPERBLOCK * s + k
+                            val (na, nb) = spec.poolNames(l)
+                            h = runPlainLayer(l, extraIn.getValue("${na}P$r"), extraIn.getValue("${nb}P$r"), h) { a, bb ->
+                                extraOut["${na}P$r"] = a
+                                extraOut["${nb}P$r"] = bb
+                            }
+                        }
+                        bankInsert("${r}_$s", h)
+                    }
+                    if (loopRes.exitAttn) h = route(r, loopRes.numSuperblocks)
+                }
+                for (l in loopRes.loopEnd until m.numLayers) stockLayer(l)
+            }
+            // The stock single-pass layer loop; empty under LoopRes, whose schedule above ran the layers.
+            for (l in 0 until (if (loopRes == null) m.numLayers else 0)) {
                 val layerSpec = config.layer(l)
                 if (layerSpec.gatedResidual) {
                     fun lw(part: DecoderLayerPart) = layerWeight(l, part)
@@ -1943,43 +2120,7 @@ object HfDecoderGraph {
                     streams = hyperAdd(s1, ffn, post2, comb2)
                     continue
                 }
-                val hn = rmsNorm(
-                    h, layerWeight(l, DecoderLayerPart.INPUT_LAYERNORM), listOf(rp, d), plusOne = plusOne,
-                )
-
-                if (layerSpec.mixer == TokenMixer.GATED_DELTA_NET) {
-                    val (convIn, stateIn) = pools[l]
-                    val net = gatedDeltaNet(
-                        this, config, l, hn, b, t, ::layerWeight, { xx, wt, out, dt -> proj(xx, wt, out, dt) },
-                        convIn, stateIn, tokenSlots!!, positions2!!,
-                        { x, gain, dims -> rmsNorm(x, gain, dims) },
-                        cudaKernels = m.cudaKernels,
-                        unpack = ::unpackRows, pack = ::packRows,
-                        commit = commitOf("recurrentRecords$l"),
-                        convCommit = commitOf("convRecords$l"),
-                    )
-                    poolOuts += net.conv
-                    poolOuts += net.state
-                    net.records?.let { extraOut["recurrentRecords$l"] = it }
-                    net.convRecords?.let { extraOut["convRecords$l"] = it }
-                    h = mlp(op(OpKind.ADD, listOf(h, net.out), h.type), l, layerSpec)
-                    if (dflash != null && l in dflash.targetLayers) draftTaps += h
-                    continue
-                }
-
-                val (keyIn, valIn) = pools[l]
-                val windowed = spec.isWindowed(l)
-                val (hAttn, kc, vc) = attention(
-                    l, layerSpec, h, hn, keyIn, valIn,
-                    if (windowed) windowSlots!! else rowSlots,
-                    if (windowed) windowRowTables!! else rowTables,
-                    rowLens, ropeQKRows?.first, ropeQKRows?.second, windowed && ringRead,
-                    coreIn = ::unpackRows, coreOut = ::packRows,
-                )
-                poolOuts += kc
-                poolOuts += vc
-                h = mlp(hAttn, l, layerSpec)
-                if (dflash != null && l in dflash.targetLayers) draftTaps += h
+                h = runPlainLayer(l, pools[l].first, pools[l].second, h) { a, bb -> poolOuts += a; poolOuts += bb }
             }
             flushPendingInject()
             // The tail reads each sequence as a row of T.

@@ -649,6 +649,25 @@ SequenceModel::ReadManifest(const std::string& text)
       return Invalid(sat + "numSlots " + std::to_string(state_slots_) + " holds no speculative sequence, which needs " +
                      std::to_string(mtp_drafts_ + 2));
     }
+    // The LoopRes recurrent core: layers [loopStart, loopEnd) run numLoops passes,
+    // each extra pass with its own pools (the per-layer ones suffixed P<r).
+    triton::common::TritonJson::Value lr;
+    if (model.Find("loopRes", &lr) && !lr.IsNull()) {
+      const std::string lrat = at + "model.loopRes: ";
+      RETURN_IF_ERROR(IntMember(lr, "loopStart", &loop_start_, lrat));
+      RETURN_IF_ERROR(IntMember(lr, "loopEnd", &loop_end_, lrat));
+      RETURN_IF_ERROR(IntMember(lr, "numLoops", &loop_passes_, lrat));
+      if (loop_start_ < 0 || loop_end_ <= loop_start_ || loop_passes_ < 2) {
+        return Invalid(lrat + "loop [" + std::to_string(loop_start_) + ", " + std::to_string(loop_end_) +
+                       ") with " + std::to_string(loop_passes_) + " passes");
+      }
+      if (speculative()) return Invalid(lrat + "LoopRes has no speculative commit records for its per-pass states");
+      for (size_t i = 0; i < layers.ArraySize(); ++i) {
+        int64_t l = 0;
+        RETURN_IF_ERROR(layers.IndexAsInt(i, &l));
+        if (l >= loop_start_ && l < loop_end_) ++loop_state_layers_;
+      }
+    }
   }
   triton::common::TritonJson::Value wkv;
   const bool has_window = model.Find("windowedKv", &wkv) && !wkv.IsNull();
@@ -1021,11 +1040,14 @@ SequenceModel::ReadManifest(const std::string& text)
   }
   const size_t per_layer = commits_all() ? 4 : commits_ ? 3 : 2;
   const size_t head_pools = speculative() && !dflash && state_slots_ > 0 ? (commits_all() ? 2 : 1) : 0;
-  if (state_pools != per_layer * static_cast<size_t>(state_layers_) + head_pools) {
+  // LoopRes: every pass after the first keeps its own two pools per core linear layer.
+  const size_t loop_pools = 2 * static_cast<size_t>(loop_passes_ - 1) * static_cast<size_t>(loop_state_layers_);
+  if (state_pools != per_layer * static_cast<size_t>(state_layers_) + head_pools + loop_pools) {
     return Invalid(
         at + "the entries bind " + std::to_string(state_pools) + " STATE_POOL_IN pools; the linear "
         "state lists " + std::to_string(state_layers_) + " layers, " + std::to_string(per_layer) + " pools each" +
-        (speculative() ? ", and the MTP head carries " + std::to_string(head_pools) + " more (its hidden states)" : ""));
+        (speculative() ? ", and the MTP head carries " + std::to_string(head_pools) + " more (its hidden states)" : "") +
+        (loop_pools > 0 ? ", and LoopRes's extra passes carry " + std::to_string(loop_pools) + " more" : ""));
   }
   if (ple_pools % (commits_all() ? 4 : 2) != 0) {
     return Invalid(

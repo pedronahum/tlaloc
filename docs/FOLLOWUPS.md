@@ -487,8 +487,10 @@ History: [work-log/ripple-plan.md](work-log/ripple-plan.md).
 - **The TPU AOT programs** (`PjrtRippleTest` in `aot-check.sh`) are recorded but not yet compiled
   for a TPU.
 - **The endpoint** renders the chat templates `ChatTemplate` knows (Qwen3, Zephyr, Muse Glimmer,
-  Ripple), and tools for Ripple's only. Qwen3.5's template is not among them: for Qwen3.5 it
-  serves `/v1/completions` and refuses chat requests.
+  Ripple, TwIL, Inkling 2, Qwen4, Qwen3.5/3.8). Qwen3.5's template is now among them
+  (`QWEN35`, added with Sabi-Noema-1.5, which ships it byte-for-byte): chat requests render
+  with thinking, reasoning effort and tools, and the qwen3_xml output parser splits
+  reasoning, answer and tool calls.
 
 ## 19. TwIL-8B (branch feat/ripple)
 
@@ -565,6 +567,30 @@ History: [work-log/inkling-plan.md](work-log/inkling-plan.md).
   GB10 runs it at TF32; through a flipped routing choice that moved a tiny Inkling's logits by
   0.81. `InklingModel.highestF32Dots` rewrites the f32 dots to `precision = HIGHEST`; the emitter
   has no option for it, and other GPU parity tests use tolerances sized for TF32 instead.
+
+## 22. Sabi-Noema-1.5 (branch feat/sabi-noema)
+
+History: [work-log/sabi-noema-progress.md](work-log/sabi-noema-progress.md).
+
+- **No measured serving performance yet.** The export writes the second pass's pools and the
+  Triton backend admits them, but no GB10 step time, concurrency sweep or quality gate has been
+  run on the released 55 GB bf16 checkpoint. The LoopRes core doubles the core layers' work
+  (32 of 64 layers run twice); a step reads the stock weights twice and the router is small.
+  The real-checkpoint greedy oracle exists (`sabi_noema_real_oracle.py`, coherent correct
+  output) and `PjrtSabiNoemaRealParityTest` matches 47 of 48 of its tokens on the GB10 (bf16;
+  the last token of the second prompt flips within bf16 rounding).
+- **bf16 weights only.** The released checkpoint is bf16; no NVFP4/FP8 variant is published, and
+  `weightQuant` on a LoopRes model is untested (the router stays F32 either way).
+- **R=2 only in practice.** The graph and the router source table are written for any
+  `numLoops <= maxLoops`, but only the shipped R=2 (and the R=1 bypass, which is the stock
+  qwen3_5 path) is exercised; the adapter's `max_loops=3` capacity is read, not run.
+- **No speculative decoding.** LoopRes's per-pass states have no commit records;
+  `unsupportedFeatures` refuses an MTP draft beside the loop by name.
+- **Text only.** The vision tower is not read; image and video tokens are refused.
+- **The eos guard is not ported.** The reference plugin's `EosGuard` logits processor (no EOS
+  inside an open think/tool block) is a serving-side nicety; the endpoint does not apply it.
+- **DFlash2 drafts are zero-shot compatible per the model card** (the loop is invisible to a
+  drafter that reads the final hidden states), but untested here.
 
 ## 9. Test infrastructure
 

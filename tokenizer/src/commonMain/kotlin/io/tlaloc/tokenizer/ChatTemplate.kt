@@ -104,6 +104,14 @@ enum class ChatTemplate {
      * ids the source keeps input order too.
      */
     QWEN4,
+
+    /**
+     * Qwen3.5 / Qwen3.8 (`<|im_start|>` turns, thinking on by default with a reasoning-effort
+     * system note, XML tool calls, tool results folded into user turns). Sabi-Noema-1.5 ships
+     * this template byte-for-byte. Unlike [QWEN4] the system turn appears only when there is
+     * something to put in it, and `medium` effort writes no note.
+     */
+    QWEN35,
     ;
 
     /**
@@ -113,12 +121,15 @@ enum class ChatTemplate {
     fun outputParser(options: ChatOptions): ChatOutputParser? = when (this) {
         RIPPLE -> RippleOutputParser()
         TWIL -> TwilOutputParser(reasoning = options.enableThinking != false, tools = options.tools)
+        // Qwen3.5/3.8 (Sabi-Noema-1.5) generates the same qwen3_xml shape TwIL does:
+        // reasoning to </think>, answer, then <function=...> calls in <tool_call> blocks.
+        QWEN35 -> TwilOutputParser(reasoning = options.enableThinking != false, tools = options.tools)
         INKLING -> InklingOutputParser()
         else -> null
     }
 
     /** Whether the template renders tool definitions and calls. */
-    val rendersTools: Boolean get() = this == RIPPLE || this == TWIL || this == INKLING || this == QWEN4
+    val rendersTools: Boolean get() = this == RIPPLE || this == TWIL || this == INKLING || this == QWEN4 || this == QWEN35
 
     /**
      * Whether [outputParser] reads special tokens: a generated turn must then be decoded with them
@@ -136,6 +147,7 @@ enum class ChatTemplate {
             TWIL -> renderTwil(messages, options)
             INKLING -> renderInkling(messages, options)
             QWEN4 -> renderQwen4(messages, options)
+            QWEN35 -> renderQwen35(messages, options)
         }
     }
 
@@ -151,6 +163,7 @@ enum class ChatTemplate {
             0xA6C61EC67F38BF63uL to TWIL,
             0x73916286448643C8uL to INKLING,
             0x032C55D191C2E0F3uL to QWEN4,
+            0x8B6B0871C5DB260BuL to QWEN35,
         )
 
         /** The template whose Jinja source is exactly [source], or null. */
@@ -401,7 +414,7 @@ private fun renderTwil(messages: List<ChatMessage>, options: ChatOptions): Strin
     return sb.toString()
 }
 
-private const val TWIL_TOOL_INSTRUCTIONS =
+internal const val TWIL_TOOL_INSTRUCTIONS =
     "\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n" +
         "<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n" +
         "<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n" +
@@ -538,7 +551,7 @@ private fun renderQwen4(messages: List<ChatMessage>, options: ChatOptions): Stri
 }
 
 // Python's json.dumps with separators (",", ":"), keys sorted at every level or as given.
-private fun compactJson(v: JsonValue, sortKeys: Boolean): String = when (v) {
+internal fun compactJson(v: JsonValue, sortKeys: Boolean): String = when (v) {
     is JsonObject -> (if (sortKeys) v.fields.entries.sortedBy { it.key } else v.fields.entries)
         .joinToString(",", "{", "}") { jsonQuote(it.key) + ":" + compactJson(it.value, sortKeys) }
     is JsonArray -> v.elements.joinToString(",", "[", "]") { compactJson(it, sortKeys) }
@@ -548,7 +561,7 @@ private fun compactJson(v: JsonValue, sortKeys: Boolean): String = when (v) {
     JsonNull -> "null"
 }
 
-private fun String.pyTrim() = trim { it.isWhitespace() }
+internal fun String.pyTrim() = trim { it.isWhitespace() }
 
 // Jinja truthiness of a JSON value read from Python.
 private fun pyTruthy(v: JsonValue?): Boolean = when (v) {
@@ -561,7 +574,7 @@ private fun pyTruthy(v: JsonValue?): Boolean = when (v) {
 }
 
 // `tojson`: Python's json.dumps, numbers as the Python-written text holds them.
-private fun pyJson(v: JsonValue): String = when (v) {
+internal fun pyJson(v: JsonValue): String = when (v) {
     is JsonObject -> v.fields.entries.joinToString(", ", "{", "}") { jsonQuote(it.key) + ": " + pyJson(it.value) }
     is JsonArray -> v.elements.joinToString(", ", "[", "]") { pyJson(it) }
     is JsonString -> jsonQuote(v.value)

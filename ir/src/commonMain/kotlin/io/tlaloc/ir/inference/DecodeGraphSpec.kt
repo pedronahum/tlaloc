@@ -395,6 +395,18 @@ data class DecodeGraphSpec(
                 for (l in ls.layers) add(Triple("recurrentRecords$l", recurrentRecordsType, true))
                 for (l in ls.layers) add(Triple("convRecords$l", convRecordsType(ls.convStateType), true))
             }
+            // LoopRes: every pass after the first keeps its own copy of each core
+            // layer's two pools, same geometry, same pages and slots as pass 1's.
+            model.loopRes?.let { lr ->
+                for (r in 2..lr.numLoops) {
+                    for (l in lr.loopStart until lr.loopEnd) {
+                        val (na, nb) = poolNames(l)
+                        val (ta, tb) = poolTypesOf(l)
+                        add(Triple("${na}P$r", ta, isLinear(l)))
+                        add(Triple("${nb}P$r", tb, isLinear(l)))
+                    }
+                }
+            }
         }
 
     /** All pools in call order: two per layer, then [extraPools], then [mtpPools]. */
@@ -607,6 +619,7 @@ data class DecodeGraphSpec(
                 verifyDrafts?.takeIf { it < model.mtpDraftTokens }?.let { "k$it" },
                 model.pleState?.let { "ple${it.layers.size}c${it.convKernel}" },
                 model.indexerKeys?.let { "idx${it.layers.size}d${it.dim}${it.dtype.name}" },
+                model.loopRes?.let { "lr${it.loopStart}-${it.loopEnd}x${it.numLoops}h${it.numHeads}q${it.queryRank}" },
                 model.residualStreams.takeIf { it > 1 }?.let { "hs$it" },
                 "cuda".takeIf { model.cudaKernels },
                 // Only prefill programs change; decode keys stay.
@@ -881,6 +894,14 @@ data class DecodeModelShape(
      * keeps full-history pages. Empty without a draft or without rings.
      */
     val draftWindowedKv: List<WindowedKvPool> = emptyList(),
+    /**
+     * The LoopRes recurrent core, or null for a single-pass backbone. With it
+     * the core layers run [LoopResConfig.numLoops] passes; every pass after
+     * the first keeps its own pools ([DecodeGraphSpec.extraPools]:
+     * `convState$l`/`recurrentState$l` or `keyCache$l`/`valueCache$l suffixed
+     * `P$r`), paged and slotted exactly as the first pass's are.
+     */
+    val loopRes: LoopResConfig? = null,
 ) {
     /** [windowedKv] then [draftWindowedKv]: what [DecodeSlot.windowClass] indexes. */
     val windowClasses: List<WindowedKvPool> get() = listOfNotNull(windowedKv) + draftWindowedKv
@@ -928,6 +949,14 @@ data class DecodeModelShape(
         }
         require(pleState == null || (linearState != null && pleState.numSlots == linearState.numSlots)) {
             "DecodeModelShape: the n-gram memory's states use the linear state's slots"
+        }
+        loopRes?.let { lr ->
+            require(lr.loopEnd <= numLayers) {
+                "DecodeModelShape: loop_end ${lr.loopEnd} is past $numLayers layers"
+            }
+            require(mtpDraftTokens == 0) {
+                "DecodeModelShape: LoopRes has no speculative commit records for its per-pass states"
+            }
         }
         linearState?.let { ls ->
             require(ls.layers.last() < numLayers) {

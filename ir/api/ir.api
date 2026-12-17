@@ -1325,8 +1325,8 @@ public final class io/tlaloc/ir/inference/DecodeGraphSpec$Companion {
 }
 
 public final class io/tlaloc/ir/inference/DecodeModelShape {
-	public fun <init> (IIIIIIIIILio/tlaloc/core/DType;Lio/tlaloc/core/DType;Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;Lio/tlaloc/ir/inference/WindowedKvPool;Lio/tlaloc/ir/inference/LinearStatePool;IILio/tlaloc/ir/inference/PleStatePool;Lio/tlaloc/ir/inference/IndexerKeyPool;IZZZZLjava/util/List;)V
-	public synthetic fun <init> (IIIIIIIIILio/tlaloc/core/DType;Lio/tlaloc/core/DType;Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;Lio/tlaloc/ir/inference/WindowedKvPool;Lio/tlaloc/ir/inference/LinearStatePool;IILio/tlaloc/ir/inference/PleStatePool;Lio/tlaloc/ir/inference/IndexerKeyPool;IZZZZLjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (IIIIIIIIILio/tlaloc/core/DType;Lio/tlaloc/core/DType;Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;Lio/tlaloc/ir/inference/WindowedKvPool;Lio/tlaloc/ir/inference/LinearStatePool;IILio/tlaloc/ir/inference/PleStatePool;Lio/tlaloc/ir/inference/IndexerKeyPool;IZZZZLjava/util/List;Lio/tlaloc/ir/inference/LoopResConfig;)V
+	public synthetic fun <init> (IIIIIIIIILio/tlaloc/core/DType;Lio/tlaloc/core/DType;Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;Lio/tlaloc/ir/inference/WindowedKvPool;Lio/tlaloc/ir/inference/LinearStatePool;IILio/tlaloc/ir/inference/PleStatePool;Lio/tlaloc/ir/inference/IndexerKeyPool;IZZZZLjava/util/List;Lio/tlaloc/ir/inference/LoopResConfig;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()I
 	public final fun component10 ()Lio/tlaloc/core/DType;
 	public final fun component11 ()Lio/tlaloc/core/DType;
@@ -1344,6 +1344,7 @@ public final class io/tlaloc/ir/inference/DecodeModelShape {
 	public final fun component22 ()Z
 	public final fun component23 ()Z
 	public final fun component24 ()Ljava/util/List;
+	public final fun component25 ()Lio/tlaloc/ir/inference/LoopResConfig;
 	public final fun component3 ()I
 	public final fun component4 ()I
 	public final fun component5 ()I
@@ -1351,8 +1352,8 @@ public final class io/tlaloc/ir/inference/DecodeModelShape {
 	public final fun component7 ()I
 	public final fun component8 ()I
 	public final fun component9 ()I
-	public final fun copy (IIIIIIIIILio/tlaloc/core/DType;Lio/tlaloc/core/DType;Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;Lio/tlaloc/ir/inference/WindowedKvPool;Lio/tlaloc/ir/inference/LinearStatePool;IILio/tlaloc/ir/inference/PleStatePool;Lio/tlaloc/ir/inference/IndexerKeyPool;IZZZZLjava/util/List;)Lio/tlaloc/ir/inference/DecodeModelShape;
-	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/DecodeModelShape;IIIIIIIIILio/tlaloc/core/DType;Lio/tlaloc/core/DType;Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;Lio/tlaloc/ir/inference/WindowedKvPool;Lio/tlaloc/ir/inference/LinearStatePool;IILio/tlaloc/ir/inference/PleStatePool;Lio/tlaloc/ir/inference/IndexerKeyPool;IZZZZLjava/util/List;ILjava/lang/Object;)Lio/tlaloc/ir/inference/DecodeModelShape;
+	public final fun copy (IIIIIIIIILio/tlaloc/core/DType;Lio/tlaloc/core/DType;Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;Lio/tlaloc/ir/inference/WindowedKvPool;Lio/tlaloc/ir/inference/LinearStatePool;IILio/tlaloc/ir/inference/PleStatePool;Lio/tlaloc/ir/inference/IndexerKeyPool;IZZZZLjava/util/List;Lio/tlaloc/ir/inference/LoopResConfig;)Lio/tlaloc/ir/inference/DecodeModelShape;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/DecodeModelShape;IIIIIIIIILio/tlaloc/core/DType;Lio/tlaloc/core/DType;Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;Lio/tlaloc/ir/inference/WindowedKvPool;Lio/tlaloc/ir/inference/LinearStatePool;IILio/tlaloc/ir/inference/PleStatePool;Lio/tlaloc/ir/inference/IndexerKeyPool;IZZZZLjava/util/List;Lio/tlaloc/ir/inference/LoopResConfig;ILjava/lang/Object;)Lio/tlaloc/ir/inference/DecodeModelShape;
 	public final fun draftWindowClass (I)Ljava/lang/Integer;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBlockSize ()I
@@ -1369,6 +1370,7 @@ public final class io/tlaloc/ir/inference/DecodeModelShape {
 	public final fun getKvQuant ()Lio/tlaloc/ir/recognizer/quant/KvQuantConfig;
 	public final fun getKvQuantDtypeTag ()Ljava/lang/String;
 	public final fun getLinearState ()Lio/tlaloc/ir/inference/LinearStatePool;
+	public final fun getLoopRes ()Lio/tlaloc/ir/inference/LoopResConfig;
 	public final fun getMtpDraftTokens ()I
 	public final fun getNumBlocks ()I
 	public final fun getNumHeads ()I
@@ -1652,6 +1654,30 @@ public final class io/tlaloc/ir/inference/DecoderWeightRole$LmHead : io/tlaloc/i
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/tlaloc/ir/inference/DecoderWeightRole$LoopRes : io/tlaloc/ir/inference/DecoderWeightRole {
+	public fun <init> (Lio/tlaloc/ir/inference/LoopResPart;)V
+	public final fun component1 ()Lio/tlaloc/ir/inference/LoopResPart;
+	public final fun copy (Lio/tlaloc/ir/inference/LoopResPart;)Lio/tlaloc/ir/inference/DecoderWeightRole$LoopRes;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/DecoderWeightRole$LoopRes;Lio/tlaloc/ir/inference/LoopResPart;ILjava/lang/Object;)Lio/tlaloc/ir/inference/DecoderWeightRole$LoopRes;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPart ()Lio/tlaloc/ir/inference/LoopResPart;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/ir/inference/DecoderWeightRole$LoopResQuery : io/tlaloc/ir/inference/DecoderWeightRole {
+	public fun <init> (IZ)V
+	public final fun component1 ()I
+	public final fun component2 ()Z
+	public final fun copy (IZ)Lio/tlaloc/ir/inference/DecoderWeightRole$LoopResQuery;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/DecoderWeightRole$LoopResQuery;IZILjava/lang/Object;)Lio/tlaloc/ir/inference/DecoderWeightRole$LoopResQuery;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSite ()I
+	public final fun getUp ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/tlaloc/ir/inference/DecoderWeightRole$Mixer : io/tlaloc/ir/inference/DecoderWeightRole {
 	public fun <init> (Lio/tlaloc/ir/inference/MixerPart;)V
 	public final fun component1 ()Lio/tlaloc/ir/inference/MixerPart;
@@ -1749,8 +1775,8 @@ public final class io/tlaloc/ir/inference/HfCheckpoint$Companion {
 
 public final class io/tlaloc/ir/inference/HfDecoderConfig {
 	public static final field Companion Lio/tlaloc/ir/inference/HfDecoderConfig$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;IIIIIIIDDIZZLjava/lang/String;Ljava/lang/String;Lio/tlaloc/ir/inference/HfModelFamily;Ljava/lang/String;ZLjava/util/List;Ljava/lang/Double;Ljava/lang/Double;Lio/tlaloc/core/DType;ZZLjava/lang/Double;DDLjava/util/Map;ZLio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/LinearAttentionConfig;DZZLio/tlaloc/ir/inference/MoeConfig;IILio/tlaloc/ir/inference/WeightQuant;IILio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/MlaConfig;Lio/tlaloc/ir/inference/HyperConnectionConfig;ZLio/tlaloc/ir/inference/GatedResidualConfig;Lio/tlaloc/ir/inference/PleConfig;Lio/tlaloc/ir/inference/IndexerConfig;Lio/tlaloc/ir/inference/WeightQuant;Ljava/lang/Double;Ljava/lang/Double;DLjava/lang/Double;Lio/tlaloc/ir/inference/DFlash2Config;Lio/tlaloc/ir/inference/WeightQuant;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;IIIIIIIDDIZZLjava/lang/String;Ljava/lang/String;Lio/tlaloc/ir/inference/HfModelFamily;Ljava/lang/String;ZLjava/util/List;Ljava/lang/Double;Ljava/lang/Double;Lio/tlaloc/core/DType;ZZLjava/lang/Double;DDLjava/util/Map;ZLio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/LinearAttentionConfig;DZZLio/tlaloc/ir/inference/MoeConfig;IILio/tlaloc/ir/inference/WeightQuant;IILio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/MlaConfig;Lio/tlaloc/ir/inference/HyperConnectionConfig;ZLio/tlaloc/ir/inference/GatedResidualConfig;Lio/tlaloc/ir/inference/PleConfig;Lio/tlaloc/ir/inference/IndexerConfig;Lio/tlaloc/ir/inference/WeightQuant;Ljava/lang/Double;Ljava/lang/Double;DLjava/lang/Double;Lio/tlaloc/ir/inference/DFlash2Config;Lio/tlaloc/ir/inference/WeightQuant;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;IIIIIIIDDIZZLjava/lang/String;Ljava/lang/String;Lio/tlaloc/ir/inference/HfModelFamily;Ljava/lang/String;ZLjava/util/List;Ljava/lang/Double;Ljava/lang/Double;Lio/tlaloc/core/DType;ZZLjava/lang/Double;DDLjava/util/Map;ZLio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/LinearAttentionConfig;DZZLio/tlaloc/ir/inference/MoeConfig;IILio/tlaloc/ir/inference/WeightQuant;IILio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/MlaConfig;Lio/tlaloc/ir/inference/HyperConnectionConfig;ZLio/tlaloc/ir/inference/GatedResidualConfig;Lio/tlaloc/ir/inference/PleConfig;Lio/tlaloc/ir/inference/IndexerConfig;Lio/tlaloc/ir/inference/WeightQuant;Ljava/lang/Double;Ljava/lang/Double;DLjava/lang/Double;Lio/tlaloc/ir/inference/DFlash2Config;Lio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/LoopResConfig;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;IIIIIIIDDIZZLjava/lang/String;Ljava/lang/String;Lio/tlaloc/ir/inference/HfModelFamily;Ljava/lang/String;ZLjava/util/List;Ljava/lang/Double;Ljava/lang/Double;Lio/tlaloc/core/DType;ZZLjava/lang/Double;DDLjava/util/Map;ZLio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/LinearAttentionConfig;DZZLio/tlaloc/ir/inference/MoeConfig;IILio/tlaloc/ir/inference/WeightQuant;IILio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/MlaConfig;Lio/tlaloc/ir/inference/HyperConnectionConfig;ZLio/tlaloc/ir/inference/GatedResidualConfig;Lio/tlaloc/ir/inference/PleConfig;Lio/tlaloc/ir/inference/IndexerConfig;Lio/tlaloc/ir/inference/WeightQuant;Ljava/lang/Double;Ljava/lang/Double;DLjava/lang/Double;Lio/tlaloc/ir/inference/DFlash2Config;Lio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/LoopResConfig;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun checkTextOnlyTokens ([I)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component10 ()D
@@ -1804,12 +1830,13 @@ public final class io/tlaloc/ir/inference/HfDecoderConfig {
 	public final fun component54 ()Ljava/lang/Double;
 	public final fun component55 ()Lio/tlaloc/ir/inference/DFlash2Config;
 	public final fun component56 ()Lio/tlaloc/ir/inference/WeightQuant;
+	public final fun component57 ()Lio/tlaloc/ir/inference/LoopResConfig;
 	public final fun component6 ()I
 	public final fun component7 ()I
 	public final fun component8 ()I
 	public final fun component9 ()I
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;IIIIIIIDDIZZLjava/lang/String;Ljava/lang/String;Lio/tlaloc/ir/inference/HfModelFamily;Ljava/lang/String;ZLjava/util/List;Ljava/lang/Double;Ljava/lang/Double;Lio/tlaloc/core/DType;ZZLjava/lang/Double;DDLjava/util/Map;ZLio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/LinearAttentionConfig;DZZLio/tlaloc/ir/inference/MoeConfig;IILio/tlaloc/ir/inference/WeightQuant;IILio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/MlaConfig;Lio/tlaloc/ir/inference/HyperConnectionConfig;ZLio/tlaloc/ir/inference/GatedResidualConfig;Lio/tlaloc/ir/inference/PleConfig;Lio/tlaloc/ir/inference/IndexerConfig;Lio/tlaloc/ir/inference/WeightQuant;Ljava/lang/Double;Ljava/lang/Double;DLjava/lang/Double;Lio/tlaloc/ir/inference/DFlash2Config;Lio/tlaloc/ir/inference/WeightQuant;)Lio/tlaloc/ir/inference/HfDecoderConfig;
-	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/HfDecoderConfig;Ljava/lang/String;Ljava/lang/String;IIIIIIIDDIZZLjava/lang/String;Ljava/lang/String;Lio/tlaloc/ir/inference/HfModelFamily;Ljava/lang/String;ZLjava/util/List;Ljava/lang/Double;Ljava/lang/Double;Lio/tlaloc/core/DType;ZZLjava/lang/Double;DDLjava/util/Map;ZLio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/LinearAttentionConfig;DZZLio/tlaloc/ir/inference/MoeConfig;IILio/tlaloc/ir/inference/WeightQuant;IILio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/MlaConfig;Lio/tlaloc/ir/inference/HyperConnectionConfig;ZLio/tlaloc/ir/inference/GatedResidualConfig;Lio/tlaloc/ir/inference/PleConfig;Lio/tlaloc/ir/inference/IndexerConfig;Lio/tlaloc/ir/inference/WeightQuant;Ljava/lang/Double;Ljava/lang/Double;DLjava/lang/Double;Lio/tlaloc/ir/inference/DFlash2Config;Lio/tlaloc/ir/inference/WeightQuant;IILjava/lang/Object;)Lio/tlaloc/ir/inference/HfDecoderConfig;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;IIIIIIIDDIZZLjava/lang/String;Ljava/lang/String;Lio/tlaloc/ir/inference/HfModelFamily;Ljava/lang/String;ZLjava/util/List;Ljava/lang/Double;Ljava/lang/Double;Lio/tlaloc/core/DType;ZZLjava/lang/Double;DDLjava/util/Map;ZLio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/LinearAttentionConfig;DZZLio/tlaloc/ir/inference/MoeConfig;IILio/tlaloc/ir/inference/WeightQuant;IILio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/MlaConfig;Lio/tlaloc/ir/inference/HyperConnectionConfig;ZLio/tlaloc/ir/inference/GatedResidualConfig;Lio/tlaloc/ir/inference/PleConfig;Lio/tlaloc/ir/inference/IndexerConfig;Lio/tlaloc/ir/inference/WeightQuant;Ljava/lang/Double;Ljava/lang/Double;DLjava/lang/Double;Lio/tlaloc/ir/inference/DFlash2Config;Lio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/LoopResConfig;)Lio/tlaloc/ir/inference/HfDecoderConfig;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/HfDecoderConfig;Ljava/lang/String;Ljava/lang/String;IIIIIIIDDIZZLjava/lang/String;Ljava/lang/String;Lio/tlaloc/ir/inference/HfModelFamily;Ljava/lang/String;ZLjava/util/List;Ljava/lang/Double;Ljava/lang/Double;Lio/tlaloc/core/DType;ZZLjava/lang/Double;DDLjava/util/Map;ZLio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/LinearAttentionConfig;DZZLio/tlaloc/ir/inference/MoeConfig;IILio/tlaloc/ir/inference/WeightQuant;IILio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/MlaConfig;Lio/tlaloc/ir/inference/HyperConnectionConfig;ZLio/tlaloc/ir/inference/GatedResidualConfig;Lio/tlaloc/ir/inference/PleConfig;Lio/tlaloc/ir/inference/IndexerConfig;Lio/tlaloc/ir/inference/WeightQuant;Ljava/lang/Double;Ljava/lang/Double;DLjava/lang/Double;Lio/tlaloc/ir/inference/DFlash2Config;Lio/tlaloc/ir/inference/WeightQuant;Lio/tlaloc/ir/inference/LoopResConfig;IILjava/lang/Object;)Lio/tlaloc/ir/inference/HfDecoderConfig;
 	public final fun draftWindowedKvPools (IIILjava/lang/Integer;I)Ljava/util/List;
 	public static synthetic fun draftWindowedKvPools$default (Lio/tlaloc/ir/inference/HfDecoderConfig;IIILjava/lang/Integer;IILjava/lang/Object;)Ljava/util/List;
 	public fun equals (Ljava/lang/Object;)Z
@@ -1842,6 +1869,7 @@ public final class io/tlaloc/ir/inference/HfDecoderConfig {
 	public final fun getLinearGateSigmoid ()Z
 	public final fun getLinearLayers ()Ljava/util/List;
 	public final fun getLogitMultiplier ()D
+	public final fun getLoopRes ()Lio/tlaloc/ir/inference/LoopResConfig;
 	public final fun getMaxPositionEmbeddings ()I
 	public final fun getMla ()Lio/tlaloc/ir/inference/MlaConfig;
 	public final fun getMlpBias ()Z
@@ -1953,6 +1981,7 @@ public final class io/tlaloc/ir/inference/HfDecoderNames {
 	public static final field FINAL_NORM Ljava/lang/String;
 	public static final field INSTANCE Lio/tlaloc/ir/inference/HfDecoderNames;
 	public static final field LM_HEAD Ljava/lang/String;
+	public static final field LOOPRES_PREFIX Ljava/lang/String;
 	public static final field MIXER_PREFIX Ljava/lang/String;
 	public static final field MTP_PREFIX Ljava/lang/String;
 	public final fun draftRoles (Lio/tlaloc/ir/inference/DFlash2Config;)Ljava/util/List;
@@ -1966,6 +1995,7 @@ public final class io/tlaloc/ir/inference/HfDecoderNames {
 	public final fun isTransposedLinear (Lio/tlaloc/ir/inference/DecoderWeightRole;)Z
 	public final fun leaf (Lio/tlaloc/ir/inference/DecoderLayerPart;Lio/tlaloc/ir/inference/HfModelFamily;)Ljava/lang/String;
 	public static synthetic fun leaf$default (Lio/tlaloc/ir/inference/HfDecoderNames;Lio/tlaloc/ir/inference/DecoderLayerPart;Lio/tlaloc/ir/inference/HfModelFamily;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun loopResRoles (Lio/tlaloc/ir/inference/LoopResConfig;)Ljava/util/List;
 	public final fun mtpRoles (Lio/tlaloc/ir/inference/HfDecoderConfig;)Ljava/util/List;
 	public final fun quantOf (Lio/tlaloc/ir/inference/DecoderWeightRole;Lio/tlaloc/ir/inference/HfDecoderConfig;)Lio/tlaloc/ir/inference/WeightQuant;
 	public final fun role (Ljava/lang/String;Lio/tlaloc/ir/inference/HfModelFamily;)Lio/tlaloc/ir/inference/DecoderWeightRole;
@@ -2256,6 +2286,61 @@ public final class io/tlaloc/ir/inference/LinearStatePool {
 	public final fun getValueHeads ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/ir/inference/LoopResConfig {
+	public static final field ADAPTER_CONFIG Ljava/lang/String;
+	public static final field ADAPTER_DIR Ljava/lang/String;
+	public static final field ADAPTER_WEIGHTS Ljava/lang/String;
+	public static final field Companion Lio/tlaloc/ir/inference/LoopResConfig$Companion;
+	public static final field SUPERBLOCK I
+	public fun <init> (IIIIIIIZZ)V
+	public synthetic fun <init> (IIIIIIIZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun component6 ()I
+	public final fun component7 ()I
+	public final fun component8 ()Z
+	public final fun component9 ()Z
+	public final fun copy (IIIIIIIZZ)Lio/tlaloc/ir/inference/LoopResConfig;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/LoopResConfig;IIIIIIIZZILjava/lang/Object;)Lio/tlaloc/ir/inference/LoopResConfig;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getExitAttn ()Z
+	public final fun getIncludePrelude ()Z
+	public final fun getKeyIds ()I
+	public final fun getLoopEnd ()I
+	public final fun getLoopStart ()I
+	public final fun getMaxLoops ()I
+	public final fun getNumHeads ()I
+	public final fun getNumLoops ()I
+	public final fun getNumSites ()I
+	public final fun getNumSuperblocks ()I
+	public final fun getPassSlots ()I
+	public final fun getQueryRank ()I
+	public final fun getRelSlots ()I
+	public final fun getWindow ()I
+	public fun hashCode ()I
+	public final fun sources (II)Lkotlin/Triple;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/ir/inference/LoopResConfig$Companion {
+	public final fun parse (Ljava/lang/String;Lio/tlaloc/ir/inference/HfDecoderConfig;)Lio/tlaloc/ir/inference/LoopResConfig;
+}
+
+public final class io/tlaloc/ir/inference/LoopResPart : java/lang/Enum {
+	public static final field K_LOOP Lio/tlaloc/ir/inference/LoopResPart;
+	public static final field NORM_KEY Lio/tlaloc/ir/inference/LoopResPart;
+	public static final field NORM_QUERY Lio/tlaloc/ir/inference/LoopResPart;
+	public static final field REL_BIAS Lio/tlaloc/ir/inference/LoopResPart;
+	public static final field W_PSEUDO Lio/tlaloc/ir/inference/LoopResPart;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getLeaf ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Lio/tlaloc/ir/inference/LoopResPart;
+	public static fun values ()[Lio/tlaloc/ir/inference/LoopResPart;
 }
 
 public final class io/tlaloc/ir/inference/MixerPart : java/lang/Enum {

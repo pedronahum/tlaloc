@@ -263,6 +263,22 @@ the other runtimes refuse it. The memory per sequence is fixed, whatever the con
 155 MB for Qwen3.8-27B (48 linear layers), against 128 KiB per token of f32 KV for its 16
 attention layers.
 
+#### LoopRes: a second pass with its own pools
+
+Sabi-Noema-1.5 (`sabicap/sabi-noema-1.5`) is a Qwen3.8-27B whose core layers 16..47 run
+**twice** (`model.loopRes`, read from the checkpoint's `loopres_adapter/` side-car). Before
+every superblock of 4 layers of the second pass, and once at the pass exit, a small FP32
+router replaces the hidden state with a per-token, per-head softmax mixture over the
+banked outputs of the prelude, the first pass and the second pass's earlier superblocks.
+The second pass keeps its **own** pools: each core layer's `convState`/`recurrentState`
+or `keyCache`/`valueCache` again, suffixed `P2`, paged and slotted exactly as the first
+pass's are (the same block tables and state slots index both). The manifest's
+`model.loopRes` names the loop range, the pass count and the router's head count and
+query rank; the Triton backend allocates the extra pools as it does the per-layer ones
+and counts them in its state-pool check. The router's 23 tensors are staged weights,
+widened from the adapter's BF16 to the FP32 it computes in; they are part of the
+artifact's weight digest, and the loop is part of its model hash.
+
 ### Long contexts: prefill in chunks
 
 Each token of a prefill call attends over the call's context, masked to its

@@ -195,6 +195,14 @@ data class ServingManifest(
                 val full = committed && !perToken
                 val dflash = e.inputs.any { it.name.startsWith("draftKeyCache") }
                 val want = ls.poolDims ?: ls.layers.flatMap { listOf(ls.convStateDims, ls.recurrentStateDims) } +
+                    // LoopRes's extra passes: the core linear layers' own pools again,
+                    // one pair per pass after the first, after every per-layer pool.
+                    (model.loopRes?.let { lr ->
+                        (2..lr.numLoops).flatMap {
+                            ls.layers.filter { it in lr.loopStart until lr.loopEnd }
+                                .flatMap { listOf(ls.convStateDims, ls.recurrentStateDims) }
+                        }
+                    } ?: emptyList()) +
                     // A committed delta rule's records, a committed conv's, then the MTP head's carried
                     // hidden states (and their records), one per state slot.
                     (if (committed) ls.layers.map { listOf(ls.numSlots, records, hv, dk + dv + 4) } else emptyList()) +
@@ -446,6 +454,14 @@ data class ServingModelShape(
     val refusedTokens: List<ServingRefusedToken> = emptyList(),
     /** The linear-attention layers' state pools, or null when every layer is attention. */
     val linearState: ServingLinearState? = null,
+    /**
+     * The LoopRes recurrent core, or null for a single-pass backbone: layers
+     * [loopStart, loopEnd) run [numLoops] passes, each pass after the first
+     * with its own pools — the core layers' `convState`/`recurrentState` or
+     * `keyCache`/`valueCache` suffixed `P$r`. A runtime allocates them as it
+     * does the first pass's, indexed by the same slots and pages.
+     */
+    val loopRes: ServingLoopRes? = null,
     /** Tokens the MTP head drafts per speculative step; 0 when the entries are not speculative ([ServingManifest.SCHEMA_VERSION_5]). */
     val mtpDraftTokens: Int = 0,
     /** How a server picks the draft count of a verify step; null leaves it to the server's defaults. */
@@ -499,6 +515,7 @@ data class ServingModelShape(
             append(",\"refusedTokens\":").append(refusedTokens.joinToString(",", "[", "]") { it.toJson() })
         }
         if (linearState != null) append(",\"linearState\":").append(linearState.toJson())
+        if (loopRes != null) append(",\"loopRes\":").append(loopRes.toJson())
         if (mtpDraftTokens > 0) append(",\"mtpDraftTokens\":").append(mtpDraftTokens)
         if (draftPolicy != null) append(",\"draftPolicy\":").append(draftPolicy.toJson())
         if (cudaKernels) append(",\"cudaKernels\":true")
@@ -526,6 +543,7 @@ data class ServingModelShape(
                 )
             } ?: emptyList(),
             linearState = (o["linearState"] as? JsonObject)?.let { ServingLinearState.fromJson(it) },
+            loopRes = (o["loopRes"] as? JsonObject)?.let { ServingLoopRes.fromJson(it) },
             mtpDraftTokens = (o["mtpDraftTokens"] as? io.tlaloc.core.io.JsonNumber)?.value?.toInt() ?: 0,
             draftPolicy = (o["draftPolicy"] as? JsonObject)?.let { ServingDraftPolicy.fromJson(it) },
             cudaKernels = (o["cudaKernels"] as? io.tlaloc.core.io.JsonBool)?.value ?: false,
@@ -590,6 +608,37 @@ data class ServingRefusedToken(val id: Int, val configKey: String) {
 
     companion object {
         fun fromJson(o: JsonObject): ServingRefusedToken = ServingRefusedToken(o.int("id"), o.str("configKey"))
+    }
+}
+
+/**
+ * The LoopRes recurrent core as the artifact publishes it (see
+ * `io.tlaloc.ir.inference.LoopResConfig`): the layers that run [numLoops]
+ * passes and the router's head count and query rank. The extra passes' pools
+ * are ordinary slots suffixed `P$r`; this field tells a runtime how many to
+ * expect beyond the per-layer ones.
+ */
+data class ServingLoopRes(
+    val loopStart: Int,
+    val loopEnd: Int,
+    val numLoops: Int,
+    val numHeads: Int,
+    val queryRank: Int,
+) {
+    init {
+        require(loopStart >= 0 && loopEnd > loopStart && numLoops >= 2 && numHeads >= 1 && queryRank >= 0) {
+            "ServingLoopRes: loop [$loopStart, $loopEnd), numLoops $numLoops, heads $numHeads, rank $queryRank"
+        }
+    }
+
+    fun toJson(): String =
+        "{\"loopStart\":$loopStart,\"loopEnd\":$loopEnd,\"numLoops\":$numLoops," +
+            "\"numHeads\":$numHeads,\"queryRank\":$queryRank}"
+
+    companion object {
+        fun fromJson(o: JsonObject): ServingLoopRes = ServingLoopRes(
+            o.int("loopStart"), o.int("loopEnd"), o.int("numLoops"), o.int("numHeads"), o.int("queryRank"),
+        )
     }
 }
 

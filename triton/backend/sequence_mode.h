@@ -276,6 +276,12 @@ class SequenceModel {
   std::vector<WindowClass> windows_;
   int state_slots_ = 0;
   int state_layers_ = 0;
+  // LoopRes: the core layers run loop_passes_ passes; each extra pass keeps its
+  // own pools. loop_state_layers_ counts the linear-attention layers in the core.
+  int loop_start_ = 0;
+  int loop_end_ = 0;
+  int loop_passes_ = 1;
+  int loop_state_layers_ = 0;
   int block_size_ = 0;
   int max_context_ = 0;
   int max_decode_batch_ = 0;

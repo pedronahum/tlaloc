@@ -114,6 +114,7 @@ public final class io/tlaloc/tokenizer/ChatTemplate : java/lang/Enum {
 	public static final field INKLING Lio/tlaloc/tokenizer/ChatTemplate;
 	public static final field MUSE_GLIMMER Lio/tlaloc/tokenizer/ChatTemplate;
 	public static final field QWEN3 Lio/tlaloc/tokenizer/ChatTemplate;
+	public static final field QWEN35 Lio/tlaloc/tokenizer/ChatTemplate;
 	public static final field QWEN4 Lio/tlaloc/tokenizer/ChatTemplate;
 	public static final field RIPPLE Lio/tlaloc/tokenizer/ChatTemplate;
 	public static final field TWIL Lio/tlaloc/tokenizer/ChatTemplate;
