@@ -32,9 +32,12 @@ snap() {  # snap <org/name>: first cached snapshot with a config.json
 CKPT=""; DRAFT=""; NAME="$KEY"; EXPORT_ARGS=(); PROFILE=1; VIZ_PROFILES=()
 case "$KEY" in
   qwen4)
-    DIR="$ARTROOT/qwen4-dflash2-v17"; NAME="qwen4"; PROFILE=0
-    VIZ_PROFILES=("profile=Decode-x1:$ROOT/triton/build/profile/qwen4-dflash2-v17-nsys/decode_p64_n4.sqlite@type=decode"
-                  "profile=Prefill-4K:$ROOT/triton/build/profile/qwen4-dflash2-v17-nsys/prefill_p4096_n1.sqlite@tokens=4096@type=prefill")
+    # The v17 repository is decoupled (endpoint streaming); profile.sh's client
+    # needs a plain one. Reuse its artifact through a symlink, export our own
+    # non-decoupled repository beside it.
+    DIR="$ARTROOT/showcase-qwen4"; NAME="qwen4"
+    mkdir -p "$DIR"
+    [[ -e "$DIR/artifact" ]] || ln -s "$ARTROOT/qwen4-dflash2-v17/artifact" "$DIR/artifact"
     ;;
   sabi)
     DIR="$ARTROOT/sabi-noema-1.5-int8"; NAME="sabi-noema-int8"
@@ -81,26 +84,50 @@ if [[ ! -f "$DIR/artifact/tlaloc-serving.json" ]]; then
     (cd "$ROOT" && ./gradlew -q :maestro:exportHfServingArtifact \
       -PckptDir="$CKPT" -PoutDir="$DIR/artifact" -PmodelName="$NAME" -PcudaKernels=true -PexportHeap=16g "${EXPORT_ARGS[@]}")
   fi
+fi
+if [[ ! -f "$DIR/repository/$NAME/config.pbtxt" ]]; then
   (cd "$ROOT" && ./gradlew -q :maestro:exportTritonModel \
     -PartifactDir="$DIR/artifact" -PoutDir="$DIR/repository" -PmodelName="$NAME" \
     -PkvMode=sequence -PmaxSequenceIdleMicros=60000000 -PmaxRequestMicros=0)
 fi
 
 # 2. Profile under nsys (idle-GPU gated) unless reusing an existing capture.
+# XLA_DUMP=1 writes each compiled program's HLO: without it, compiler-fused
+# kernels (the GEMM majority on most models) cannot be attributed to layers
+# and the per-layer breakdown collapses to one "Global" bar.
 PDIR="$ROOT/triton/build/profile/showcase-$KEY"
 if (( PROFILE )) && [[ ! -f "$PDIR/decode_p64_n8.sqlite" ]]; then
-  MODE=nsys REPEAT=1 OUT_DIR="$PDIR" TRITON_CLIENT_PYTHON="$CLIENT_PY" \
+  MODE=nsys REPEAT=1 XLA_DUMP=1 OUT_DIR="$PDIR" TRITON_CLIENT_PYTHON="$CLIENT_PY" \
     bash "$HERE/profile.sh" "$DIR" "$NAME" decode:64:8 prefill:512:1
 fi
 if (( PROFILE )); then
+  # Speculative models chain many executions per step; pick the largest (the
+  # target verify) unless EXEC overrides.
+  if [[ "$KEY" == ripple && -z "${EXEC:-}" ]]; then
+    EXEC="$("$PY" - "$PDIR/decode_p64_n8.sqlite" <<'EOF'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+ks = [(s, e) for s, e in db.execute("select start, end from CUPTI_ACTIVITY_KIND_KERNEL order by start")]
+d2h = [c for c in db.execute("select start, end, copyKind from CUPTI_ACTIVITY_KIND_MEMCPY order by start") if c[2] == 2]
+ex, ki = [], 0
+for c in d2h:
+    win = []
+    while ki < len(ks) and ks[ki][0] < c[1]:
+        win.append(ks[ki]); ki += 1
+    if win: ex.append(sum(e - s for s, e in win))
+print(max(range(len(ex)), key=lambda i: ex[i]))
+EOF
+)"
+  fi
   # EXEC selects the capture's execution (speculative models chain many per
   # step; the target verify is the large one — find it in the sqlite).
-  VIZ_PROFILES=("profile=Decode-x1:$PDIR/decode_p64_n8.sqlite@type=decode${EXEC:+@exec=$EXEC}"
-                "profile=Prefill-512:$PDIR/prefill_p512_n1.sqlite@tokens=512@type=prefill")
+  VIZ_PROFILES=("profile=Decode-x1:$PDIR/decode_p64_n8.sqlite:$PDIR/xla_dump@type=decode${EXEC:+@exec=$EXEC}"
+                "profile=Prefill-512:$PDIR/prefill_p512_n1.sqlite:$PDIR/xla_dump@tokens=512@type=prefill")
 fi
 
-# 3. Visualizer report + JSON.
+# 3. Visualizer report + JSON (the HLO dump attributes fused kernels to layers).
 (cd "$ROOT" && ./gradlew -q :maestro:visualizeModel --args="artifact=$DIR/artifact ${VIZ_PROFILES[*]} out=$OUT/$KEY.html json=$OUT/$KEY.json")
+rm -rf "$PDIR/xla_dump"
 
 # 4. Screenshot the model map + extract stats, and host the interactive report.
 "$PY" "$ROOT/harness/python/showcase_shot.py" "$OUT/$KEY.html" "$ROOT/docs/images/models/$KEY-map.png" "$OUT/$KEY-stats.json"

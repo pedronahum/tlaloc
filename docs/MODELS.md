@@ -93,9 +93,9 @@ against an independent reference (Hugging Face transformers or vLLM), and every 
 <div class="tl-stat"><span class="tl-label">Decode speed</span><span class="tl-value">84–104<small>tok/s</small></span><span class="tl-cap">one stream, prose to code</span></div>
 <div class="tl-stat"><span class="tl-label">Peak throughput</span><span class="tl-value">347<small>tok/s</small></span><span class="tl-cap">16 streams at once</span></div>
 <div class="tl-stat"><span class="tl-label">Prefill speed</span><span class="tl-value">6,623<small>tok/s</small></span><span class="tl-cap">4K-token prompt</span></div>
-<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">28.0<small>ms</small></span><span class="tl-cap">2071 kernel launches per decode step</span></div>
+<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">29.1<small>ms</small></span><span class="tl-cap">2071 kernel launches per decode step</span></div>
 </div>
-<div class="tl-subs"><div class="tl-sub"><span>MoE</span><span class="tl-bar"><i style="width:36%"></i></span><span>36.4%</span></div><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:35%"></i></span><span>35.5%</span></div><div class="tl-sub"><span>Draft</span><span class="tl-bar"><i style="width:10%"></i></span><span>10.4%</span></div></div>
+<div class="tl-subs"><div class="tl-sub"><span>MoE</span><span class="tl-bar"><i style="width:42%"></i></span><span>42.5%</span></div><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:15%"></i></span><span>14.5%</span></div><div class="tl-sub"><span>Draft</span><span class="tl-bar"><i style="width:14%"></i></span><span>13.8%</span></div></div>
 <p class="tl-note">Beats TensorFold's published DGX Spark numbers at every concurrency and context length. GSM8K &amp; MATH-500 10/10, needle-in-haystack 15/15 at 250K.</p>
 <div class="tl-cta"><a href="QWEN4_PERFORMANCE.md">Performance status →</a><span>·</span><a href="viz/qwen4.html">Interactive kernel report →</a></div>
 </div>
@@ -112,10 +112,10 @@ against an independent reference (Hugging Face transformers or vLLM), and every 
 <div class="tl-stats">
 <div class="tl-stat"><span class="tl-label">Decode speed</span><span class="tl-value">5.2<small>tok/s</small></span><span class="tl-cap">one stream, int8 weights</span></div>
 <div class="tl-stat"><span class="tl-label">Peak throughput</span><span class="tl-value">12.5<small>tok/s</small></span><span class="tl-cap">4 streams at once</span></div>
-<div class="tl-stat"><span class="tl-label">Prefill speed</span><span class="tl-value">454<small>tok/s</small></span><span class="tl-cap">512-token prompt (captured)</span></div>
-<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">190.4<small>ms</small></span><span class="tl-cap">2274 kernel launches per decode step</span></div>
+<div class="tl-stat"><span class="tl-label">Prefill speed</span><span class="tl-value">489<small>tok/s</small></span><span class="tl-cap">512-token prompt (captured)</span></div>
+<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">179.6<small>ms</small></span><span class="tl-cap">2274 kernel launches per decode step</span></div>
 </div>
-<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:95%"></i></span><span>95.4%</span></div><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:3%"></i></span><span>2.7%</span></div><div class="tl-sub"><span>GDN</span><span class="tl-bar"><i style="width:1%"></i></span><span>1.5%</span></div></div>
+<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:62%"></i></span><span>62.4%</span></div><div class="tl-sub"><span>GDN</span><span class="tl-bar"><i style="width:18%"></i></span><span>18.3%</span></div><div class="tl-sub"><span>Other</span><span class="tl-bar"><i style="width:9%"></i></span><span>9.0%</span></div></div>
 <p class="tl-note">Qwen3.8-27B's backbone with a recurrent core: layers 16–47 run twice, an FP32 router mixes the banked hidden states, pass 2 keeps its own KV and state pools. Gate: 47/48 oracle tokens.</p>
 <div class="tl-cta"><a href="https://github.com/pedronahum/tlaloc/blob/main/docs/work-log/sabi-noema-progress.md">Work-log →</a><span>·</span><a href="viz/sabi.html">Interactive kernel report →</a></div>
 </div>
@@ -132,10 +132,10 @@ against an independent reference (Hugging Face transformers or vLLM), and every 
 <div class="tl-stats">
 <div class="tl-stat"><span class="tl-label">Decode speed</span><span class="tl-value">7.2<small>tok/s</small></span><span class="tl-cap">one stream, with drafts</span></div>
 <div class="tl-stat"><span class="tl-label">Peak throughput</span><span class="tl-value">4<small>tok/s</small></span><span class="tl-cap">streams at 131K context</span></div>
-<div class="tl-stat"><span class="tl-label">Prefill speed</span><span class="tl-value">34,607<small>tok/s</small></span><span class="tl-cap">512-token prompt (captured)</span></div>
-<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">42.1<small>ms</small></span><span class="tl-cap">231 kernel launches per verify step</span></div>
+<div class="tl-stat"><span class="tl-label">Prefill speed</span><span class="tl-value">34,477<small>tok/s</small></span><span class="tl-cap">512-token prompt (captured)</span></div>
+<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">41.0<small>ms</small></span><span class="tl-cap">231 kernel launches per captured execution</span></div>
 </div>
-<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:88%"></i></span><span>87.5%</span></div><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:7%"></i></span><span>7.4%</span></div><div class="tl-sub"><span>Head</span><span class="tl-bar"><i style="width:5%"></i></span><span>5.1%</span></div></div>
+<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:60%"></i></span><span>59.9%</span></div><div class="tl-sub"><span>Attn</span><span class="tl-bar"><i style="width:19%"></i></span><span>18.8%</span></div><div class="tl-sub"><span>Other</span><span class="tl-bar"><i style="width:11%"></i></span><span>11.2%</span></div></div>
 <p class="tl-note">Sliding windows, value residual, sandwich norms — and a DFlash2 draft. GSM8K 5-shot 0.923 against vLLM's 0.916; a code word found across 102,530 tokens.</p>
 <div class="tl-cta"><a href="https://github.com/pedronahum/tlaloc/blob/main/docs/work-log/ripple-plan.md">Recipe →</a><span>·</span><a href="viz/ripple.html">Interactive kernel report →</a></div>
 </div>
@@ -152,10 +152,10 @@ against an independent reference (Hugging Face transformers or vLLM), and every 
 <div class="tl-stats">
 <div class="tl-stat"><span class="tl-label">Decode speed</span><span class="tl-value">12.2 / 27.8<small>tok/s</small></span><span class="tl-cap">one stream, bf16 / NVFP4</span></div>
 <div class="tl-stat"><span class="tl-label">Peak throughput</span><span class="tl-value">8<small>tok/s</small></span><span class="tl-cap">streams at 131K context</span></div>
-<div class="tl-stat"><span class="tl-label">Prefill speed</span><span class="tl-value">1,737<small>tok/s</small></span><span class="tl-cap">512-token prompt (captured)</span></div>
-<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">79.1<small>ms</small></span><span class="tl-cap">804 kernel launches per decode step</span></div>
+<div class="tl-stat"><span class="tl-label">Prefill speed</span><span class="tl-value">1,711<small>tok/s</small></span><span class="tl-cap">512-token prompt (captured)</span></div>
+<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">73.0<small>ms</small></span><span class="tl-cap">804 kernel launches per decode step</span></div>
 </div>
-<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:94%"></i></span><span>94.1%</span></div><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:5%"></i></span><span>5.1%</span></div><div class="tl-sub"><span>Attn</span><span class="tl-bar"><i style="width:1%"></i></span><span>0.7%</span></div></div>
+<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:84%"></i></span><span>83.6%</span></div><div class="tl-sub"><span>Attn</span><span class="tl-bar"><i style="width:10%"></i></span><span>9.8%</span></div><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:4%"></i></span><span>4.2%</span></div></div>
 <p class="tl-note">webAI's reasoning model, served through the Kotlin endpoint — and fine-tuned by Tlaloc: the Brooklyn-eats agent beats its teacher. MATH-500 0.91 bf16 / 0.90 NVFP4 (vLLM 0.92).</p>
 <div class="tl-cta"><a href="case-studies/brooklyn-eats.md">Case study →</a><span>·</span><a href="viz/twil.html">Interactive kernel report →</a></div>
 </div>
@@ -172,10 +172,10 @@ against an independent reference (Hugging Face transformers or vLLM), and every 
 <div class="tl-stats">
 <div class="tl-stat"><span class="tl-label">Decode speed</span><span class="tl-value">4.1 / 7.1<small>tok/s</small></span><span class="tl-cap">one stream, bf16 / int8</span></div>
 <div class="tl-stat"><span class="tl-label">Peak throughput</span><span class="tl-value">4<small>tok/s</small></span><span class="tl-cap">sequences at 32K context</span></div>
-<div class="tl-stat"><span class="tl-label">Prefill speed</span><span class="tl-value">805<small>tok/s</small></span><span class="tl-cap">512-token prompt (captured)</span></div>
-<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">238.2<small>ms</small></span><span class="tl-cap">1427 kernel launches per decode step</span></div>
+<div class="tl-stat"><span class="tl-label">Prefill speed</span><span class="tl-value">790<small>tok/s</small></span><span class="tl-cap">512-token prompt (captured)</span></div>
+<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">234.9<small>ms</small></span><span class="tl-cap">1427 kernel launches per decode step</span></div>
 </div>
-<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:98%"></i></span><span>97.9%</span></div><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:2%"></i></span><span>1.5%</span></div><div class="tl-sub"><span>Attn</span><span class="tl-bar"><i style="width:1%"></i></span><span>0.5%</span></div></div>
+<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:74%"></i></span><span>73.8%</span></div><div class="tl-sub"><span>Attn</span><span class="tl-bar"><i style="width:22%"></i></span><span>22.2%</span></div><div class="tl-sub"><span>Other</span><span class="tl-bar"><i style="width:3%"></i></span><span>3.0%</span></div></div>
 <p class="tl-note">Meta's multimodal model, text decoder: soft-capping, layers without RoPE, windowed KV rings cut 4×32K pool memory from 13.3 to 4.1 GiB. 32/32 greedy ids equal transformers.</p>
 <div class="tl-cta"><a href="CAPABILITIES.md">Capabilities →</a><span>·</span><a href="viz/muse.html">Interactive kernel report →</a></div>
 </div>
@@ -190,12 +190,12 @@ against an independent reference (Hugging Face transformers or vLLM), and every 
 
 </div><div class="tl-shotcap">LIVE CAPTURE · GB10 · Nsight Systems → Kernel Visualizer, model-map tab</div>
 <div class="tl-stats">
-<div class="tl-stat"><span class="tl-label">Decode speed</span><span class="tl-value">4.3<small>tok/s</small></span><span class="tl-cap">one stream, bf16 weights</span></div>
+<div class="tl-stat"><span class="tl-label">Decode speed</span><span class="tl-value">4.4<small>tok/s</small></span><span class="tl-cap">one stream, bf16 weights</span></div>
 <div class="tl-stat"><span class="tl-label">Peak throughput</span><span class="tl-value">4<small>tok/s</small></span><span class="tl-cap">requests at 32K, batched</span></div>
 <div class="tl-stat"><span class="tl-label">Prefill speed</span><span class="tl-value">924<small>tok/s</small></span><span class="tl-cap">512-token prompt (captured)</span></div>
-<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">229.3<small>ms</small></span><span class="tl-cap">1333 kernel launches per decode step</span></div>
+<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">226.9<small>ms</small></span><span class="tl-cap">1333 kernel launches per decode step</span></div>
 </div>
-<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:98%"></i></span><span>97.8%</span></div><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:1%"></i></span><span>1.3%</span></div><div class="tl-sub"><span>GDN</span><span class="tl-bar"><i style="width:1%"></i></span><span>0.8%</span></div></div>
+<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:58%"></i></span><span>58.4%</span></div><div class="tl-sub"><span>GDN</span><span class="tl-bar"><i style="width:18%"></i></span><span>17.9%</span></div><div class="tl-sub"><span>Attn</span><span class="tl-bar"><i style="width:10%"></i></span><span>10.0%</span></div></div>
 <p class="tl-note">The dense qwen3_5 backbone: 155 MB of state per sequence at any context, against 128 KiB per token of KV for its 16 attention layers. FP8 weights serve it at 15.5 tok/s.</p>
 <div class="tl-cta"><a href="SERVING_ARCHITECTURE.md">Serving architecture →</a><span>·</span><a href="viz/qwen38.html">Interactive kernel report →</a></div>
 </div>
@@ -212,10 +212,10 @@ against an independent reference (Hugging Face transformers or vLLM), and every 
 <div class="tl-stats">
 <div class="tl-stat"><span class="tl-label">Decode speed</span><span class="tl-value">19.7<small>tok/s</small></span><span class="tl-cap">one stream, FP8 experts</span></div>
 <div class="tl-stat"><span class="tl-label">Peak throughput</span><span class="tl-value">4<small>tok/s</small></span><span class="tl-cap">conversations, own slots</span></div>
-<div class="tl-stat"><span class="tl-label">Prefill speed</span><span class="tl-value">369<small>tok/s</small></span><span class="tl-cap">512-token prompt (captured)</span></div>
-<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">49.0<small>ms</small></span><span class="tl-cap">3132 kernel launches per decode step</span></div>
+<div class="tl-stat"><span class="tl-label">Prefill speed</span><span class="tl-value">371<small>tok/s</small></span><span class="tl-cap">512-token prompt (captured)</span></div>
+<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">48.6<small>ms</small></span><span class="tl-cap">3132 kernel launches per decode step</span></div>
 </div>
-<div class="tl-subs"><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:91%"></i></span><span>91.1%</span></div><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:9%"></i></span><span>8.6%</span></div><div class="tl-sub"><span>Other</span><span class="tl-bar"><i style="width:0%"></i></span><span>0.3%</span></div></div>
+<div class="tl-subs"><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:61%"></i></span><span>60.6%</span></div><div class="tl-sub"><span>Other</span><span class="tl-bar"><i style="width:31%"></i></span><span>30.7%</span></div><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:9%"></i></span><span>8.7%</span></div></div>
 <p class="tl-note">Thinking Machines' model: attention residuals, looped layers, FP8 experts on the device. 24/24 greedy ids equal transformers 5.24; served behind the Kotlin endpoint.</p>
 <div class="tl-cta"><a href="examples/inkling-chat.md">Example →</a><span>·</span><a href="viz/inkling.html">Interactive kernel report →</a></div>
 </div>
@@ -233,9 +233,9 @@ against an independent reference (Hugging Face transformers or vLLM), and every 
 <div class="tl-stat"><span class="tl-label">Decode speed</span><span class="tl-value">93<small>tok/s</small></span><span class="tl-cap">one stream</span></div>
 <div class="tl-stat"><span class="tl-label">Peak throughput</span><span class="tl-value">batched</span><span class="tl-cap">ids equal transformers</span></div>
 <div class="tl-stat"><span class="tl-label">Prefill speed</span><span class="tl-value">25<small>ms</small></span><span class="tl-cap">ms for a 128-token prompt</span></div>
-<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">6.7<small>ms</small></span><span class="tl-cap">538 kernel launches per decode step</span></div>
+<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">6.2<small>ms</small></span><span class="tl-cap">538 kernel launches per decode step</span></div>
 </div>
-<div class="tl-subs"><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:74%"></i></span><span>74.3%</span></div><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:20%"></i></span><span>19.7%</span></div><div class="tl-sub"><span>Attn</span><span class="tl-bar"><i style="width:5%"></i></span><span>5.3%</span></div></div>
+<div class="tl-subs"><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:40%"></i></span><span>39.6%</span></div><div class="tl-sub"><span>Head</span><span class="tl-bar"><i style="width:25%"></i></span><span>25.3%</span></div><div class="tl-sub"><span>Attn</span><span class="tl-bar"><i style="width:24%"></i></span><span>24.5%</span></div></div>
 <p class="tl-note">The quickstart model: ids equal transformers alone and batched; its Qwen3.5-0.8B sibling runs 3 MTP drafts with chained verify steps.</p>
 <div class="tl-cta"><a href="GETTING_STARTED.md">Getting started →</a><span>·</span><a href="viz/qwen3.html">Interactive kernel report →</a></div>
 </div>
@@ -252,10 +252,10 @@ against an independent reference (Hugging Face transformers or vLLM), and every 
 <div class="tl-stats">
 <div class="tl-stat"><span class="tl-label">Decode speed</span><span class="tl-value">46<small>tok/s</small></span><span class="tl-cap">one stream</span></div>
 <div class="tl-stat"><span class="tl-label">Peak throughput</span><span class="tl-value">batched</span><span class="tl-cap">6/6 ids equal transformers</span></div>
-<div class="tl-stat"><span class="tl-label">Prefill speed</span><span class="tl-value">5,415<small>tok/s</small></span><span class="tl-cap">512-token prompt (captured)</span></div>
-<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">10.4<small>ms</small></span><span class="tl-cap">444 kernel launches per decode step</span></div>
+<div class="tl-stat"><span class="tl-label">Prefill speed</span><span class="tl-value">5,510<small>tok/s</small></span><span class="tl-cap">512-token prompt (captured)</span></div>
+<div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">10.0<small>ms</small></span><span class="tl-cap">444 kernel launches per decode step</span></div>
 </div>
-<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:73%"></i></span><span>73.1%</span></div><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:24%"></i></span><span>24.2%</span></div><div class="tl-sub"><span>Attn</span><span class="tl-bar"><i style="width:2%"></i></span><span>2.3%</span></div></div>
+<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:50%"></i></span><span>49.7%</span></div><div class="tl-sub"><span>Attn</span><span class="tl-bar"><i style="width:20%"></i></span><span>20.3%</span></div><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:14%"></i></span><span>13.7%</span></div></div>
 <p class="tl-note">Trained end to end on the GB10 — a compiled AdamW step at about 0.1 s — and served at 46 tokens/s; 6/6 ids equal transformers driven directly and through vLLM.</p>
 <div class="tl-cta"><a href="examples/gpu-training.md">GPU training →</a><span>·</span><a href="viz/tinyllama.html">Interactive kernel report →</a></div>
 </div>
@@ -265,8 +265,9 @@ against an independent reference (Hugging Face transformers or vLLM), and every 
 <div class="tl-method"><b>How to read a card.</b> <i>Decode speed</i> is generated tokens per second
 for one stream; <i>peak throughput</i> is the combined rate with several streams decoding at once;
 <i>Prefill speed</i> is how fast a prompt is ingested (tokens per second, at the stated
-prompt size); <i>GPU kernel time</i> is the sum of every GPU kernel in one decode (or verify) step,
-with its launch count — the bar breakdown below it shows which subsystems own that time. One stream
+prompt size); <i>GPU kernel time</i> is the sum of every GPU kernel in one captured execution —
+a decode step, or one verify chunk for speculative models — with its launch count; the bar
+breakdown below it shows which subsystems own that time, layer by layer. One stream
 on an idle GPU with a short context unless stated otherwise; 3-run medians for step times,
 closed-loop ladders for concurrency (<code>:maestro:servedSloBench</code>). Each kernel capture is an
 Nsight Systems trace of a real served session (<code>triton/profile.sh</code>, idle-GPU gated),

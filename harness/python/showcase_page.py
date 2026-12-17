@@ -173,7 +173,7 @@ def card(key, name, chips, decode, peak, prefill, link, label, note):
             for s in tops)
         subs = f'<div class="tl-subs">{rows}</div>'
 
-    step_word = "verify step" if key == "ripple" else "decode step"
+    step_word = "captured execution" if key in ("ripple",) else "decode step"
     kernel_tile = tile("GPU kernel time", fmt_ms(dec.get("gpuKernelTimeMs")), "ms",
                        f'{dec.get("launchCount", "—")} kernel launches per {step_word}') if dec else \
                   tile("GPU kernel time", "—", "", "capture pending")
@@ -230,8 +230,9 @@ against an independent reference (Hugging Face transformers or vLLM), and every 
 <div class="tl-method"><b>How to read a card.</b> <i>Decode speed</i> is generated tokens per second
 for one stream; <i>peak throughput</i> is the combined rate with several streams decoding at once;
 <i>Prefill speed</i> is how fast a prompt is ingested (tokens per second, at the stated
-prompt size); <i>GPU kernel time</i> is the sum of every GPU kernel in one decode (or verify) step,
-with its launch count — the bar breakdown below it shows which subsystems own that time. One stream
+prompt size); <i>GPU kernel time</i> is the sum of every GPU kernel in one captured execution —
+a decode step, or one verify chunk for speculative models — with its launch count; the bar
+breakdown below it shows which subsystems own that time, layer by layer. One stream
 on an idle GPU with a short context unless stated otherwise; 3-run medians for step times,
 closed-loop ladders for concurrency (<code>:maestro:servedSloBench</code>). Each kernel capture is an
 Nsight Systems trace of a real served session (<code>triton/profile.sh</code>, idle-GPU gated),
