@@ -178,6 +178,41 @@ sequence-idle timeout must outlast the prefill (`-PmaxSequenceIdleMicros=6000000
 `responseTimeoutMs=` (default 120 s unchanged) for prefills that outlast the
 client's per-response wait.
 
+## FP8 conversion and idle-machine re-measurement (2026-12-17)
+
+`harness/python/sabi_noema_convert_fp8.py` converts the released bf16 checkpoint
+to ModelOpt-style FP8: the 496 layer linears become F8_E4M3 codes with one f32
+scale per output row (`max|row| / 448`), the format `HfCheckpoint` dequantizes as
+FP8_TENSOR; embeddings, head, norms, GDN 1D/3D parameters, vision and the LoopRes
+adapter stay as stored; shard layout preserved, `quantization_config: modelopt`
+added. 30.4 GB of shards against 55 bf16. The oracle script grew
+`--weight-quant fp8` (the identical round-trip) and a memory fix: `del state`
+after `load_state_dict` so the CUDA transfer frees each CPU copy as it goes —
+holding both peaked at ~102 GB and tripped the MemAvailable watchdog.
+
+Export: `-PweightQuant=fp8 -PkvDtype=fp8` (28,205 MiB artifact, hash `...:qfp8:...`).
+FP8 decode dequantizes to bf16 (W8A16, as int8); the native FP8 matmul fusion is
+prefill-only. Re-measured on an **idle** GPU (the first session's numbers were
+taken while the machine was busy; they held up within noise):
+
+| Config | Decode ×1 | Prefill (64 tok) | Gate |
+|---|---|---|---|
+| bf16, 51 GB | 347 ms / 2.9 tok/s | 786 ms | 47/48, last token a perfect tie |
+| int8, 28 GB | 193 ms / 5.2 tok/s | 995 ms | 47/48 vs its round-tripped oracle |
+| fp8 + fp8 KV, 28 GB | 193 ms / 5.2 tok/s | 833 ms | prompt 1 24/24; prompt 0 flips a 0.125-margin near-tie at token 3, both protocols agree |
+
+Decode is memory-bound: int8 and fp8 read the same ~28 GB a step and tie; fp8's
+native GEMMs help prefill (833 vs int8's 995 ms) but not decode. e4m3's coarser
+mantissa (~6% relative per value vs int8's ~0.8%) flips near-ties earlier — the
+fp8 gate passes the near-tie rule, but a quality benchmark (as TwIL NVFP4's MATH)
+is its proper certificate. Concurrency re-run (int8): ×1 4.2-4.5, ×2 7.7-7.8,
+×4 12.3-12.5 tok/s — confirms the earlier sweep.
+
+**Open observation**: two one-off gRPC check failures across the session (int8's
+first post-load run, bf16's first idle re-run) diverged at a late token with a
+large oracle margin (10.4 / 6.6) — never reproduced in 5+ later runs of either
+format. Not explained; noted for observation.
+
 ## Open (see FOLLOWUPS §22)
 
 - Measured serving performance/quality on the GB10 (Triton gate on the released checkpoint).

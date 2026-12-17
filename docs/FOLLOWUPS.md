@@ -572,17 +572,17 @@ History: [work-log/inkling-plan.md](work-log/inkling-plan.md).
 
 History: [work-log/sabi-noema-progress.md](work-log/sabi-noema-progress.md).
 
-- **bf16 decode is 355 ms a step (2.8 tokens/s ×1); int8 is 199 ms (5.0 tokens/s)** —
-  both gates pass (`triton/sabi_noema_gate.sh`, 47/48 bf16 oracle tokens; int8 against
-  its own round-tripped oracle, stable over 5 runs). int8 prefill is slower than bf16
-  (1,106 ms vs 828 for 64 tokens — dequantization overhead in the dense GEMMs). The
-  step reads the core's weights twice (~76 GB bf16 / ~38 GB int8), memory-bound. No
-  FP8/NVFP4 variant is published; a bf16→FP8 conversion harness (as
-  `qwen4_convert_bf16.py`) is the next speed path. Sweeps measured
-  (`triton/sabi_noema_sweep.sh`, int8): ×2 7.7 / ×4 12.4 tok/s aggregate (TPOT p99
-  ~210-240 ms at every N — near-linear, memory-bound); 8K TTFT 20 s; 32K TTFT
-  114 s, decode TPOT p99 284 ms. cohort-wait unmeasured (the default 20 ms suits
-  a ~200 ms step per the November sweeps).
+- **bf16 decode is 347 ms a step (2.9 tokens/s ×1); int8 and FP8 are 193 ms (5.2)** —
+  all gates pass (`triton/sabi_noema_gate.sh`; re-measured on an idle GPU). int8 prefill
+  995 ms, FP8 833 (native GEMMs), bf16 786; decode ties int8/FP8 (memory-bound, same
+  ~28 GB a step). FP8 conversion: `harness/python/sabi_noema_convert_fp8.py` (per-row
+  e4m3, ModelOpt format); e4m3's coarser mantissa flips near-ties earlier — a quality
+  benchmark (as TwIL NVFP4's MATH) is FP8's proper certificate. Sweeps measured
+  (`triton/sabi_noema_sweep.sh`, int8): ×2 7.7 / ×4 12.5 tok/s aggregate (TPOT p99
+  ~200 ms at ×1/×2, ~400 ms at ×4); 8K TTFT 20 s; 32K TTFT 114 s, decode TPOT p99
+  284 ms. cohort-wait unmeasured (the default 20 ms suits a ~200 ms step per the
+  November sweeps). Two one-off gRPC large-margin check failures never reproduced
+  (work-log); unexplained.
 - **bf16 weights only.** The released checkpoint is bf16; no NVFP4/FP8 variant is published, and
   `weightQuant` on a LoopRes model is untested (the router stays F32 either way).
 - **R=2 only in practice.** The graph and the router source table are written for any
