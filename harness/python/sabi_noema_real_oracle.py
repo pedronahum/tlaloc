@@ -71,18 +71,19 @@ def main():
     ap.add_argument("out", type=Path)
     ap.add_argument("--tokens", type=int, default=24)
     ap.add_argument("--loops", type=int, default=None, help="override num_loops (1 = stock backbone control)")
-    ap.add_argument("--weight-quant", choices=["none", "int8", "fp8"], default="none",
-                    help="int8: round-trip the layers' 2D weights through tlaloc's per-output-channel "
-                         "symmetric int8 (scale = max|w|/127, code = clamp(rint(w/scale), -127, 127)); "
-                         "fp8: per-output-row ModelOpt e4m3 (scale = max|row|/448), as "
-                         "sabi_noema_convert_fp8.py writes and HfCheckpoint dequantizes; "
+    ap.add_argument("--weight-quant", choices=["none", "int8", "fp8", "nvfp4"], default="none",
+                    help="int8: per-output-channel symmetric int8 (max|w|/127); "
+                         "fp8: per-output-row ModelOpt e4m3 (max|row|/448); "
+                         "nvfp4: Nvfp4Quantizer's e2m1 codes, e4m3 per-16 block scales, f32 tensor "
+                         "scale amax/(6*448), ties to even mantissa; "
                          "embeddings, head, norms and the router stay as stored")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     threading.Thread(target=watchdog, daemon=True).start()
 
     cfg = json.loads((args.checkpoint / "config.json").read_text())
-    acfg = json.loads((args.checkpoint / "loopres_adapter" / "adapter_config.json").read_text())
+    apath = args.checkpoint / "loopres_adapter" / "adapter_config.json"
+    acfg = json.loads(apath.read_text()) if apath.exists() else None
     text_config = Qwen3_5TextConfig(**cfg["text_config"])
     text_config._attn_implementation = "eager"
 
@@ -107,8 +108,9 @@ def main():
     del state
     import gc
     gc.collect()
-    if args.weight_quant in ("int8", "fp8"):
+    if args.weight_quant in ("int8", "fp8", "nvfp4"):
         n_q = 0
+        e2m1 = torch.tensor([0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0])
         with torch.no_grad():
             for name, p in model.named_parameters():
                 if ".layers." in name and name.endswith(".weight") and p.dim() == 2:
@@ -118,13 +120,33 @@ def main():
                         scale = torch.where(scale == 0, torch.ones_like(scale), scale)
                         codes = torch.clamp(torch.round(w / scale), -127, 127)
                         p.copy_((codes * scale).to(p.dtype))
-                    else:
+                    elif args.weight_quant == "fp8":
                         scale = w.abs().amax(dim=1, keepdim=True) / 448.0
                         scale = torch.where(scale == 0, torch.ones_like(scale), scale)
                         codes = (w / scale).clamp(-448.0, 448.0).to(torch.float8_e4m3fn)
                         p.copy_((codes.float() * scale).to(p.dtype))
+                    else:
+                        rows, cols = w.shape
+                        amax = w.abs().max()
+                        s2 = (amax / (6.0 * 448.0)) if amax > 0 else torch.tensor(1.0)
+                        g = w.reshape(rows, cols // 16, 16)
+                        gmax = g.abs().amax(dim=-1, keepdim=True)
+                        sb = (gmax / 6.0 / s2).clamp(max=448.0).to(torch.float8_e4m3fn).float()
+                        step = sb * s2
+                        x = (g / step).clamp(-6.0, 6.0)
+                        a = x.abs()
+                        best = torch.zeros_like(a, dtype=torch.long)
+                        bd = (e2m1[0] - a).abs()
+                        for m in range(1, 8):
+                            d = (e2m1[m] - a).abs()
+                            upd = (d < bd) | ((d == bd) & (m % 2 == 0))
+                            best = torch.where(upd, torch.full_like(best, m), best)
+                            bd = torch.where(upd, d, bd)
+                        sign = torch.where(x < 0, -1.0, 1.0)
+                        deq = e2m1[best] * sign * step
+                        p.copy_(deq.reshape(rows, cols).to(p.dtype))
                     n_q += 1
-        print(f"{args.weight_quant} round-tripped {n_q} layer linears (per-output-row)", flush=True)
+        print(f"{args.weight_quant} round-tripped {n_q} layer linears", flush=True)
     # Non-persistent buffers (the rotary tables) were built on meta and are not
     # in the state dict; give them real data before the move, then rebuild them
     # in FP32 on the device (the move narrows them to bf16 with the rest).
@@ -133,15 +155,20 @@ def main():
     model.model.language_model.rotary_emb = q35.Qwen3_5TextRotaryEmbedding(config=text_config).to("cuda")
     print(f"loaded {n_tensors} tensors to CUDA bf16", flush=True)
 
-    adapter = load_file(str(args.checkpoint / "loopres_adapter" / "adapter.safetensors"))
-    router = Router(
-        adapter, text_config.hidden_size, acfg["loopres_num_heads"],
-        (acfg["loop_end"] - acfg["loop_start"]) // 4, acfg["max_loops"],
-        acfg["loopres_window"], text_config.rms_norm_eps, acfg["loopres_query_rank"],
-        acfg["loopres_include_prelude"], acfg["loopres_exit_attn"],
-    ).to("cuda")
-    sched = LoopResSchedule(model.model.language_model, model.lm_head, router, text_config,
-                            acfg["loop_start"], acfg["loop_end"], args.loops or acfg["num_loops"])
+    if acfg is not None:
+        adapter = load_file(str(args.checkpoint / "loopres_adapter" / "adapter.safetensors"))
+        router = Router(
+            adapter, text_config.hidden_size, acfg["loopres_num_heads"],
+            (acfg["loop_end"] - acfg["loop_start"]) // 4, acfg["max_loops"],
+            acfg["loopres_window"], text_config.rms_norm_eps, acfg["loopres_query_rank"],
+            acfg["loopres_include_prelude"], acfg["loopres_exit_attn"],
+        ).to("cuda")
+        sched = LoopResSchedule(model.model.language_model, model.lm_head, router, text_config,
+                                acfg["loop_start"], acfg["loop_end"], args.loops or acfg["num_loops"])
+    else:
+        # Stock qwen3_5 checkpoint (no LoopRes side-car): a single pass, no router.
+        sched = LoopResSchedule(model.model.language_model, model.lm_head, None, text_config,
+                                0, 0, 1)
 
     tokenizer = AutoTokenizer.from_pretrained(str(args.checkpoint))
     entries = []

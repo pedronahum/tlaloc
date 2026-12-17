@@ -775,6 +775,9 @@ internal object XlaDumpMatcher {
     private val INSTR_DEF_RE = Regex("(?:ROOT )?%([\\w.\\-]+) = ")
     private val THUNK_LINE_RE = Regex("\\s*(\\d+): (k\\w+)")
     private val THUNK_KERNEL_RE = Regex("kernel=([\\w.\\-]+), profile_annotation=([\\w.\\-]+)")
+    // Newer XLA writes the kernel name as a bare token after the bracket block:
+    // "005: kCustomKernel [prev=... | next=...] gemm_fusion_dot_739 grid: ...".
+    private val THUNK_BRACKET_RE = Regex("\\]\\s+([\\w.\\-]+)")
     private val THUNK_META_RE = Regex("profile_annotation: \"([^\"]+)\"\\s*thunk_id: (\\d+)")
 
     fun attributeExecution(
@@ -797,8 +800,9 @@ internal object XlaDumpMatcher {
             val seqFile = Path.of("$base.thunk_sequence.txt")
             if (!Files.exists(seqFile)) continue
             val seqText = Files.readString(seqFile)
-            val seqKernels = Regex("kernel=([\\w.\\-]+)").findAll(seqText)
-                .map { it.groupValues[1].replace('.', '_') }.toSet()
+            val seqKernels = (Regex("kernel=([\\w.\\-]+)").findAll(seqText).map { it.groupValues[1] } +
+                THUNK_BRACKET_RE.findAll(seqText).map { it.groupValues[1] })
+                .map { it.replace('.', '_') }.toSet()
             val overlap = kernelNames.intersect(seqKernels).size.toDouble() / max(1, kernelNames.size)
             val score = overlap * 100.0 + (if (h2dSizes.isNotEmpty()) 1.0 else 0.0)
             if (score > bestScore) {
@@ -874,10 +878,16 @@ internal object XlaDumpMatcher {
                 val tid = tm.groupValues[1].toInt()
                 val kind = tm.groupValues[2]
                 val km = THUNK_KERNEL_RE.find(ln)
+                val bm = THUNK_BRACKET_RE.find(ln)
                 if (km != null) {
                     thunks.add(Triple(km.groupValues[2], km.groupValues[1], kind))
+                } else if (kind == "kCustomCall") {
+                    // The sequence names no kernel for custom calls; the metadata's
+                    // profile_annotation is the HLO instruction, and the launch is
+                    // consumed positionally by the walk.
+                    thunks.add(Triple(metaMap[tid] ?: "custom-call.$tid", null, kind))
                 } else if (kind !in setOf("kSequential", "kCommandBuffer", "kWhile", "kConditional")) {
-                    thunks.add(Triple(metaMap[tid] ?: "thunk$tid", null, kind))
+                    thunks.add(Triple(metaMap[tid] ?: bm?.groupValues?.get(1) ?: "thunk$tid", bm?.groupValues?.get(1), kind))
                 }
             }
         }
@@ -908,7 +918,12 @@ internal object XlaDumpMatcher {
 
         val numLayers = manifest?.model?.numLayers ?: 0
         val attrCache = HashMap<String, LaunchAttribution>()
-        fun buildAttr(instr: String): LaunchAttribution = attrCache.getOrPut(instr) {
+        fun buildAttr(raw: String, alt: String?): LaunchAttribution = attrCache.getOrPut("$raw|$alt") {
+            // Annotations and kernel names arrive with underscores where the HLO
+            // instruction names use dots (and sometimes without the specialization
+            // suffix); try the raw name, its dotted form, and the kernel's own name.
+            val instr = listOfNotNull(raw, raw.replace('_', '.'), alt?.replace('_', '.'))
+                .firstOrNull { it in instrMap } ?: raw
             val ops = operands(instr).map { resolve(it) }
             val weights = mutableListOf<String>()
             var layerIdx: Int? = null
@@ -970,7 +985,7 @@ internal object XlaDumpMatcher {
                     instr = rk.shortName
                 }
             }
-            perLaunch.add(instr?.let { buildAttr(it) })
+            perLaunch.add(instr?.let { buildAttr(it, rk.shortName) })
         }
 
         return MatchResult(chosen.fileName.toString(), matchedEntryId, perLaunch)
