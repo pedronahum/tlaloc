@@ -28,7 +28,11 @@ and in [`DIFFKTX_SPEC.md`](DIFFKTX_SPEC.md).
   (`PjrtSabiNoemaParityTest`); the released checkpoint's 1,184 tensors all map
   (`HfSabiNoemaCheckpointTest`). On the released checkpoint's GB10 greedy decode, 47 of 48
   tokens equal the transformers-driven oracle's (`PjrtSabiNoemaRealParityTest`, bf16; the
-  tiny fixture's f32 parity is the exact-math certificate). `HfServingExport` writes it (`model.loopRes` in the
+  tiny fixture's f32 parity is the exact-math certificate). The Triton serving gate
+  (`triton/sabi_noema_gate.sh` + `sabi_noema_checks.py`) passes over HTTP and gRPC with the
+  same 47/48 and a failing negative control; first GB10 measurement: prefill 828 ms for 64
+  tokens, decode step 355 ms (2.8 tokens/s ×1, bf16, the core's weights read twice —
+  memory-bound at ~214 GB/s). `HfServingExport` writes it (`model.loopRes` in the
   manifest, the loop in the model hash, `LoopResArtifactExportTest`); the Triton backend
   allocates and counts the extra pools. `ChatTemplate.QWEN35` renders the Qwen3.5/3.8 chat
   template (Sabi-Noema-1.5 ships it byte-for-byte; 126 golden chats), with the qwen3_xml

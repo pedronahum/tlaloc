@@ -96,6 +96,27 @@ but its `tokenizer.json` Split regex omits `\p{M}` and its `tokenizer_config.jso
   the same bf16 weights); worst prefill logit difference 0.30. Env-gated on
   `TLALOC_SABI_NOEMA_ORACLE`.
 
+## Serving gate and first performance (2026-12-17)
+
+`triton/sabi_noema_gate.sh` exports the released bf16 checkpoint
+(`:maestro:exportHfServingArtifact`, maxBatch 1, context ladder 512/2048, prefill
+chunk 512, 160 pages, 2 state slots, fused CUDA kernels; 4 entries, 730 staged
+weights, 51,345 MiB, 165 s), writes the Triton repository, serves it, and runs
+`triton/sabi_noema_checks.py` against the real oracle:
+
+- **GATE PASSED** over HTTP and gRPC: prompt 0 24/24 ids exact; prompt 1 23/24 with
+  the last token a perfect bf16 tie in the oracle (margin 0.0000, tlaloc's choice
+  0.0000 below the top). Worst logit difference over the agreeing prefix: 0.2986.
+  The negative control (perturbed expected ids) fails as it must.
+- **First decode measurement on the real weights (GB10, ×1, 64-token prompts,
+  24 new tokens, 3-run medians): prefill 828 ms, decode step 355 ms — 2.8 tokens/s.**
+  The step reads the stock weights twice for the core (about 76 GB of the 51 GB
+  checkpoint's tensors per step): 76 GB / 355 ms ≈ 214 GB/s, about 78% of the
+  GB10's ~273 GB/s — memory-bound as expected for bf16 with the doubled core.
+  Stock Qwen3.8-27B in FP8 serves at 15.5 tokens/s; the LoopRes equivalent needs
+  a quantized weight path (no FP8/NVFP4 variant is published; `-PweightQuant=int8`
+  is the on-the-fly option, at changed numerics).
+
 ## Open (see FOLLOWUPS §22)
 
 - Measured serving performance/quality on the GB10 (Triton gate on the released checkpoint).

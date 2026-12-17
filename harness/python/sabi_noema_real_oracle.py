@@ -126,21 +126,28 @@ def main():
         sched.reset()
         logits = sched.step(ids, probe=(pi == 0))
         prefill_logits = logits[0, -1].float().cpu().tolist()
+        step_logits = [prefill_logits]
         generated, decode_logits = [], None
         nxt = int(logits[0, -1].argmax())
         for step in range(args.tokens):
             generated.append(nxt)
             lg = sched.step([nxt])
+            row = lg[0, -1].float().cpu().tolist()
+            step_logits.append(row)
             if step == 0:
-                decode_logits = lg[0, -1].float().cpu().tolist()
+                decode_logits = row
             nxt = int(lg[0, -1].argmax())
         entry = {
+            "kind": "chat",
             "prompt": prompt,
             "promptTokens": ids,
             "generatedTokens": generated,
             "generatedText": tokenizer.decode(generated),
             "prefillLogits": prefill_logits,
             "firstDecodeLogits": decode_logits,
+            # One row per step (prefill first), the qwen4 fixture format the
+            # serving gate's near-tie rule reads.
+            "logits": step_logits,
         }
         if pi == 0:
             entry["probes"] = sched.probes
@@ -153,6 +160,7 @@ def main():
                       "(vllm-loopres port), bf16 CUDA eager backbone, FP32 router, "
                       "per-pass DynamicCache (A_FULL), greedy, thinking on",
             "tokens": args.tokens,
+            "maxNew": args.tokens,
             "prompts": entries,
         }
         (args.out / "oracle.json").write_text(json.dumps(oracle, indent=1) + "\n")

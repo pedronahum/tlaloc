@@ -572,13 +572,13 @@ History: [work-log/inkling-plan.md](work-log/inkling-plan.md).
 
 History: [work-log/sabi-noema-progress.md](work-log/sabi-noema-progress.md).
 
-- **No measured serving performance yet.** The export writes the second pass's pools and the
-  Triton backend admits them, but no GB10 step time, concurrency sweep or quality gate has been
-  run on the released 55 GB bf16 checkpoint. The LoopRes core doubles the core layers' work
-  (32 of 64 layers run twice); a step reads the stock weights twice and the router is small.
-  The real-checkpoint greedy oracle exists (`sabi_noema_real_oracle.py`, coherent correct
-  output) and `PjrtSabiNoemaRealParityTest` matches 47 of 48 of its tokens on the GB10 (bf16;
-  the last token of the second prompt flips within bf16 rounding).
+- **bf16 decode is 355 ms a step (2.8 tokens/s ×1)** — the serving gate passes
+  (`triton/sabi_noema_gate.sh`, 47/48 oracle tokens over HTTP and gRPC, prefill
+  828 ms for 64 tokens). The step reads about 76 GB (the core's weights twice) at
+  ~214 GB/s, memory-bound. No FP8/NVFP4 variant is published; `-PweightQuant=int8`
+  is the on-the-fly halving option (changed numerics, needs its own oracle), and a
+  bf16→FP8 conversion harness (as `qwen4_convert_bf16.py`) is the faster path.
+  Concurrency, long-context and cohort-wait sweeps are unmeasured.
 - **bf16 weights only.** The released checkpoint is bf16; no NVFP4/FP8 variant is published, and
   `weightQuant` on a LoopRes model is untested (the router stays F32 either way).
 - **R=2 only in practice.** The graph and the router source table are written for any
