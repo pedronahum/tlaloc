@@ -111,7 +111,7 @@ CSS = """
   font:400 clamp(10px,1.5vw,11px)/1.4 var(--mono); color:var(--muted); }
 .tl-showcase .tl-bar { height:6px; border-radius:3px; background:var(--bg2); overflow:hidden; }
 .tl-showcase .tl-bar i { display:block; height:100%; border-radius:3px; background:linear-gradient(90deg,#b38b4f,#d7b77c); }
-.tl-showcase .tl-note { color:var(--muted); font-size:clamp(.82rem,1.7vw,.9rem); line-height:1.6; margin:0; }
+.tl-showcase .tl-note { color:var(--muted); font-size:clamp(.72rem,1.45vw,.8rem); line-height:1.55; margin:0; }
 .tl-showcase .tl-cta { margin-top:auto; padding-top:6px; font:500 clamp(12px,1.7vw,13px)/1.5 var(--sans); display:flex; flex-wrap:wrap; gap:4px 10px; }
 .tl-showcase .tl-cta a { color:var(--gold-deep); text-decoration:none; border-bottom:1px solid rgba(164,128,76,.35); }
 .tl-showcase .tl-cta a:hover { border-bottom-color:var(--gold-deep); }
