@@ -32,7 +32,14 @@ and in [`DIFFKTX_SPEC.md`](DIFFKTX_SPEC.md).
   (`triton/sabi_noema_gate.sh` + `sabi_noema_checks.py`) passes over HTTP and gRPC with the
   same 47/48 and a failing negative control; first GB10 measurement: prefill 828 ms for 64
   tokens, decode step 355 ms (2.8 tokens/s ×1, bf16, the core's weights read twice —
-  memory-bound at ~214 GB/s). `HfServingExport` writes it (`model.loopRes` in the
+  memory-bound at ~214 GB/s). int8 linears (`-PweightQuant=int8`, 28 GB artifact) decode
+  at 199 ms (5.0 tokens/s ×1, 1.78× bf16) against an int8-round-tripped oracle
+  (`sabi_noema_real_oracle.py --weight-quant int8`), gate stable over 5 runs; int8 prefill
+  is slower (1,106 ms — dequantization in the dense GEMMs). Concurrency and long-context
+  sweeps (`triton/sabi_noema_sweep.sh`, int8, maxBatch 4, 2K/8K/33K ladder): near-linear
+  to ×4 (7.7 / 12.4 tok/s aggregate, TPOT p99 ~210-240 ms at every N), 8K TTFT 20 s,
+  32K TTFT 114 s with decode TPOT p99 284 ms. `servedSloBench` grew `responseTimeoutMs=`
+  for prefills that outlast the default 120 s response wait. `HfServingExport` writes it (`model.loopRes` in the
   manifest, the loop in the model hash, `LoopResArtifactExportTest`); the Triton backend
   allocates and counts the extra pools. `ChatTemplate.QWEN35` renders the Qwen3.5/3.8 chat
   template (Sabi-Noema-1.5 ships it byte-for-byte; 126 golden chats), with the qwen3_xml

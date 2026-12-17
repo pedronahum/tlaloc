@@ -117,6 +117,67 @@ weights, 51,345 MiB, 165 s), writes the Triton repository, serves it, and runs
   a quantized weight path (no FP8/NVFP4 variant is published; `-PweightQuant=int8`
   is the on-the-fly option, at changed numerics).
 
+## int8 weights (2026-12-17)
+
+`-PweightQuant=int8` stages the layers' 496 linears as per-output-channel symmetric
+int8 (`scale = max|w|/127`, `code = clamp(rint(w/scale), -127, 127)`); embeddings,
+head, norms and the router stay as stored. The artifact is 28,205 MiB against
+51,345 bf16 (1,178 staged weights: codes + scales), hash `...:qint8:lr16-48x2h8q128:...`.
+
+The oracle script grew `--weight-quant int8` (the same round-trip on the layers' 2D
+weights) so the gate compares like for like. int8 vs bf16 oracle: prompt 1 24/24
+identical; prompt 0's reasoning wording drifts (6/24) but still answers "Paris" —
+normal quantization drift, as TwIL NVFP4 vs bf16.
+
+**Gate passed** (`MODEL_NAME=sabi-noema-int8 GATE_DIR=...-int8`): 4/4 checks over
+HTTP and gRPC, stable across 5 consecutive runs (20 generations); the negative
+control fails as it must. Prompt 0 6/24 then a perfect tie (margin 0.0000), prompt 1
+23/24 then a perfect tie; worst prefix logit differences 0.4174 / 0.3481. One
+one-off anomaly on the very first post-load run (a gRPC generation diverged at
+token 10 with a large margin) did not reproduce in any of the 5 later runs; noted
+for observation, not explained.
+
+**Measurement (GB10, ×1, 64-token prompts, 3-run medians): decode step 199 ms —
+5.0 tokens/s, 1.78× the bf16 step**, as the memory-bound halving predicts
+(~38 GB read/step at ~190 GB/s). Prefill is *slower* than bf16: 1,106 ms against
+828 — the int8 codes dequantize for prefill's dense GEMMs, overhead the decode
+step's small matmuls amortize better.
+
+## Concurrency and long context (int8, 2026-12-17)
+
+`triton/sabi_noema_sweep.sh`: the int8 artifact at maxBatch 4, context ladder
+2048/8192/32768, 8,320 pages, 5 state slots, decoupled (servedSloBench streams
+through TritonClient), pool fraction 0.45; `:maestro:servedSloBench`, closed loop,
+cohort_wait at the backend default 20,000 us. Peak device memory 76.7 GiB.
+
+**Concurrency ladder (128-token prompts, 32 new tokens, 2 rounds):**
+
+| N | TPOT p99 (ms) | TTFT p99 (ms) | aggregate tok/s |
+|---|---|---|---|
+| 1 | 246 / 273 | 1,477 / 1,140 | 4.0 / 4.3 |
+| 2 | 241 / 208 | 2,306 / 2,123 | 7.4 / 7.7 |
+| 4 | 241 / 209 | 3,810 / 3,796 | 12.1 / 12.4 |
+
+Near-linear to ×4 — a batched decode step reads the weights once for all rows,
+so the memory-bound step barely grows with N (TPOT p99 ~210-240 ms at every N).
+Goodput at p99 TPOT 400 ms / TTFT 8 s: **12.24 tok/s at N=4**. At stricter targets
+(≤200 ms TPOT) no concurrency qualifies — the int8 step's ~200 ms floor is the
+binding constraint; FP8 weights are the path below it.
+
+**Long context (one sequence):** 8,192-token prompt: TTFT 20.0 s (~410 tok/s
+prefill), decode TPOT p99 210-250 ms — unchanged from short context, attention
+not yet dominant at 8K. 32,768-token prompt: **TTFT 114.0 s (~287 tok/s prefill),
+decode TPOT p50/p99 240/284 ms** — attention at 32K adds ~30-70 ms over the
+~200 ms short-context step. Three boundary issues found and fixed on the way,
+all encoded in the sweep script: the repository must be decoupled
+(`-Pdecoupled=true`, servedSloBench streams through TritonClient); the
+sequence-idle timeout must outlast the prefill (`-PmaxSequenceIdleMicros=600000000`
+— Triton counts a sequence idle while the backend holds its request, FOLLOWUPS
+§8's known issue); the top context bucket must cover prompt + generation
+(33,792 for a 32,768-token prompt + 16); and `servedSloBench` grew
+`responseTimeoutMs=` (default 120 s unchanged) for prefills that outlast the
+client's per-response wait.
+
 ## Open (see FOLLOWUPS §22)
 
 - Measured serving performance/quality on the GB10 (Triton gate on the released checkpoint).

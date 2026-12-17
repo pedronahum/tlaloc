@@ -229,9 +229,10 @@ tasks.register<JavaExec>("servedChatEval") {
  *     ./gradlew :maestro:servedSloBench --args="localhost:8001 twil http=localhost:8000 concurrency=1,2,4 rounds=2 promptTokens=128 maxNew=32 mode=step json=build/slo/twil.json"
  *
  * `mode` is `step` (a request per token, the default) or `stream` (one request a turn,
- * streamed per step). To sweep a knob that needs a server restart, start the server per
- * value with triton/run_server.sh and run this task once per value; `compare=<json,...>`
- * reads several results back and recommends a setting without touching a server.
+ * streamed per step). `responseTimeoutMs` (default 120000) raises the per-response wait
+ * for long prompts whose prefill outlasts it. To sweep a knob that needs a server restart,
+ * start the server per value with triton/run_server.sh and run this task once per value;
+ * `compare=<json,...>` reads several results back and recommends a setting without touching a server.
  */
 tasks.register<JavaExec>("servedSloBench") {
     group = "tlaloc"

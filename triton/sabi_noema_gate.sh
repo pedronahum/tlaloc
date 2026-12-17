@@ -24,8 +24,8 @@ CKPT="${CKPT:-$(echo "$HOME"/.cache/huggingface/hub/models--sabicap--sabi-noema-
 ORACLE="${ORACLE:-$HOME/.cache/tlaloc-checkpoints/sabi-noema-1.5/oracle.json}"
 GATE_DIR="${GATE_DIR:-$HOME/.cache/tlaloc-artifacts/sabi-noema-1.5}"
 PY="${TRITON_CLIENT_PYTHON:-$HOME/.local/venvs/triton-client/bin/python}"
-NAME="sabi-noema"
-CONTAINER="tlaloc-sabi-noema-gate"
+NAME="${MODEL_NAME:-sabi-noema}"
+CONTAINER="${CONTAINER_NAME:-tlaloc-sabi-noema-gate}"
 LOG="$GATE_DIR/server.log"
 
 [[ -f "$ORACLE" ]] || { echo "no oracle at $ORACLE; run harness/python/sabi_noema_real_oracle.py first" >&2; exit 1; }

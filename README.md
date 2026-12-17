@@ -284,6 +284,7 @@ an idle GPU with a short context.
 | [TwIL-8B](https://huggingface.co/webAI-Official/TwIL-8B) | bf16, 17 GB | 82 ms |
 | TwIL-8B | NVFP4 MLP, FP8 attention, 6.5 GB | 36 ms |
 | [Sabi-Noema-1.5](https://huggingface.co/sabicap/sabi-noema-1.5) (LoopRes R=2) | bf16, 55 GB | 355 ms (**2.8 tok/s** ×1; prefill 828 ms for 64 tokens — the core's weights read twice, memory-bound) |
+| Sabi-Noema-1.5 (LoopRes R=2) | int8 linears, bf16 rest, 28 GB | 199 ms (**5.0 tok/s** ×1, **12.4 tok/s** ×4; prefill 1,106 ms — dequantization overhead in the dense GEMMs; 32K context: TTFT 114 s, TPOT p99 284 ms) |
 
 **Qwen4-35B-A3B** (40-layer hybrid Gated DeltaNet + sparse-indexed attention, 4-stream gated residuals, per-layer n-gram memory / PLE, 256-expert MoE, DFlash2 speculative decoding) runs end to end in Kotlin + XLA + Tlaloc's CUDA custom calls on a single NVIDIA DGX Spark (GB10), passing **10/10** on the GSM8K/MATH quality gate and **15/15** Needle-in-a-Haystack up to **250K tokens**. In sampled decode (`temp=0.7, top_k=20`, thinking on) Tlaloc outperforms published TensorFold numbers across ×1–×16 concurrency (**83.8–84.2 tok/s** prose ×1, **103.5 tok/s** code ×1, **255.5 tok/s** prose ×8 beating TensorFold MTP's 231.4, **345–347 tok/s** aggregate at ×16, **60 ms** TTFT); prefill reaches **6,623 / 6,418 / 6,247 / 6,033 / 5,764 / 5,522 / 4,937 tok/s** across **4K–256K** (**3.46×** over baseline, beating TensorFold at every single length from 4K through 256K). → [QWEN4_PERFORMANCE.md](docs/QWEN4_PERFORMANCE.md)
 

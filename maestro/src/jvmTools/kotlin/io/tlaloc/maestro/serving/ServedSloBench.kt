@@ -273,6 +273,9 @@ private fun runPhase(o: Options, info: ServerInfo, http: HttpClient?, base: Stri
     val mem = MemPeak()
     val before = http?.let { modelStats(http, base, o.model) }
     val pool = Executors.newFixedThreadPool(n)
+    // A long prompt's prefill can outlast the default response wait (a 32K-token
+    // prompt of a 27B dense model takes ~2 min); raise it with responseTimeoutMs=.
+    val responseTimeoutMs = o.long("responseTimeoutMs", RESPONSE_TIMEOUT_MS)
     gpu.start()
 
     fun one(i: Int) {
@@ -298,7 +301,7 @@ private fun runPhase(o: Options, info: ServerInfo, http: HttpClient?, base: Stri
                     var prev = 0L
                     var first = true
                     while (true) {
-                        val toks = g.next(RESPONSE_TIMEOUT_MS) ?: break
+                        val toks = g.next(responseTimeoutMs) ?: break
                         val t = System.nanoTime()
                         if (first) {
                             // The first response's interval IS the time to first token: it
@@ -326,7 +329,7 @@ private fun runPhase(o: Options, info: ServerInfo, http: HttpClient?, base: Stri
                 val oneToken = mapOf("max_tokens" to TritonParameter.Int64(1))
                 var next: Int
                 client.generate(sid, prompt, start = true, end = maxNew == 1, parameters = oneToken).use { g ->
-                    val toks = g.next(RESPONSE_TIMEOUT_MS)?.takeIf { it.isNotEmpty() }
+                    val toks = g.next(responseTimeoutMs)?.takeIf { it.isNotEmpty() }
                         ?: error("the prompt request returned no token")
                     synchronized(ttft) { ttft.add((System.nanoTime() - t0) / 1e6) }
                     count += toks.size
@@ -335,7 +338,7 @@ private fun runPhase(o: Options, info: ServerInfo, http: HttpClient?, base: Stri
                 for (k in 1 until maxNew) {
                     val t1 = System.nanoTime()
                     client.generate(sid, intArrayOf(next), start = false, end = k == maxNew - 1, parameters = oneToken).use { g ->
-                        val toks = g.next(RESPONSE_TIMEOUT_MS)?.takeIf { it.isNotEmpty() }
+                        val toks = g.next(responseTimeoutMs)?.takeIf { it.isNotEmpty() }
                             ?: error("no token at step $k")
                         val dt = (System.nanoTime() - t1) / 1e6
                         val each = dt / toks.size

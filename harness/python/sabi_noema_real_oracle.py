@@ -71,6 +71,10 @@ def main():
     ap.add_argument("out", type=Path)
     ap.add_argument("--tokens", type=int, default=24)
     ap.add_argument("--loops", type=int, default=None, help="override num_loops (1 = stock backbone control)")
+    ap.add_argument("--weight-quant", choices=["none", "int8"], default="none",
+                    help="int8: round-trip the layers' 2D weights through tlaloc's per-output-channel "
+                         "symmetric int8 (scale = max|w|/127, code = clamp(rint(w/scale), -127, 127)), "
+                         "as -PweightQuant=int8 stages them; embeddings, head, norms and the router stay as stored")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     threading.Thread(target=watchdog, daemon=True).start()
@@ -94,6 +98,18 @@ def main():
     missing, unexpected = model.load_state_dict(state, strict=False, assign=True)
     assert not unexpected, f"unexpected keys: {unexpected[:5]}"
     assert not missing, f"missing keys: {missing[:5]}"
+    if args.weight_quant == "int8":
+        n_q = 0
+        with torch.no_grad():
+            for name, p in model.named_parameters():
+                if ".layers." in name and name.endswith(".weight") and p.dim() == 2:
+                    w = p.float()
+                    scale = w.abs().amax(dim=1, keepdim=True) / 127.0
+                    scale = torch.where(scale == 0, torch.ones_like(scale), scale)
+                    codes = torch.clamp(torch.round(w / scale), -127, 127)
+                    p.copy_((codes * scale).to(p.dtype))
+                    n_q += 1
+        print(f"int8 round-tripped {n_q} layer linears (per-output-channel, max|w|/127)", flush=True)
     # Non-persistent buffers (the rotary tables) were built on meta and are not
     # in the state dict; give them real data before the move, then rebuild them
     # in FP32 on the device (the move narrows them to bf16 with the rest).
@@ -161,6 +177,7 @@ def main():
                       "per-pass DynamicCache (A_FULL), greedy, thinking on",
             "tokens": args.tokens,
             "maxNew": args.tokens,
+            "weightQuant": args.weight_quant,
             "prompts": entries,
         }
         (args.out / "oracle.json").write_text(json.dumps(oracle, indent=1) + "\n")
