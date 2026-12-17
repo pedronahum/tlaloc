@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Generate docs/MODELS.md — the mia-ai.net-style model showcase.
+
+Reads the per-model capture stats (build/showcase/<key>-stats.json, written by
+triton/showcase_capture.sh) and emits model cards in Mia's design language:
+pearl-ivory ground, champagne-gold accents, serif display headlines with italic
+accents, pill chips, big-number stat tiles — each card carrying its model's
+real "where all the kernels go" screenshot and measured kernel stats.
+
+  ~/.local/venvs/vllm/bin/python harness/python/showcase_page.py
+"""
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+STATS = ROOT / "build" / "showcase"
+
+# name, chips, headline decode, peak, prefill, evidence link, evidence label, note
+MODELS = [
+    ("qwen4", "Qwen4-35B-A3B", ["NVFP4 MoE", "DFlash2 draft", "40 hybrid layers", "256K context"],
+     "84–104", "347 ×16", "6,623 @4K", "QWEN4_PERFORMANCE.md", "Performance status",
+     "Beats TensorFold's published DGX Spark numbers at every concurrency and context length. GSM8K &amp; MATH-500 10/10, needle-in-haystack 15/15 at 250K."),
+    ("sabi", "Sabi-Noema-1.5", ["LoopRes R=2", "int8 linears", "27B hybrid", "32K context"],
+     "5.2", "12.5 ×4", "995 ms / 64 tok", "https://github.com/pedronahum/tlaloc/blob/main/docs/work-log/sabi-noema-progress.md", "Work-log",
+     "Qwen3.8-27B's backbone with a recurrent core: layers 16–47 run twice, an FP32 router mixes the banked hidden states, pass 2 keeps its own KV and state pools. Gate: 47/48 oracle tokens."),
+    ("ripple", "Ripple-65B Preview", ["NVFP4 MLP", "DFlash2 draft", "FP8 KV", "131K context"],
+     "7.2", "4 streams", "131K live", "https://github.com/pedronahum/tlaloc/blob/main/docs/work-log/ripple-plan.md", "Recipe",
+     "Sliding windows, value residual, sandwich norms — and a DFlash2 draft. GSM8K 5-shot 0.923 against vLLM's 0.916; a code word found across 102,530 tokens."),
+    ("twil", "TwIL-8B", ["Granite", "bf16 / NVFP4", "FP8 attn+KV", "131K context"],
+     "12.2 / 27.8", "8 streams", "131K live", "case-studies/brooklyn-eats.md", "Case study",
+     "webAI's reasoning model, served through the Kotlin endpoint — and fine-tuned by Tlaloc: the Brooklyn-eats agent beats its teacher. MATH-500 0.91 bf16 / 0.90 NVFP4 (vLLM 0.92)."),
+    ("muse", "Muse Glimmer 30B", ["bf16 / int8", "39 sliding layers", "windowed KV rings", "32K context"],
+     "4.1 / 7.1", "4 sequences", "32K live", "CAPABILITIES.md", "Capabilities",
+     "Meta's multimodal model, text decoder: soft-capping, layers without RoPE, windowed KV rings cut 4×32K pool memory from 13.3 to 4.1 GiB. 32/32 greedy ids equal transformers."),
+    ("qwen38", "Qwen3.8-27B", ["bf16 dense hybrid", "48 GDN + 16 attn", "fixed state / seq", "32K context"],
+     None, "4 × 32K", "32K live", "SERVING_ARCHITECTURE.md", "Serving architecture",
+     "The dense qwen3_5 backbone: 155 MB of state per sequence at any context, against 128 KiB per token of KV for its 16 attention layers."),
+    ("inkling", "Inkling-2-Mini", ["26.4B MoE", "layers 6–17 looped 3×", "NVFP4 / MXFP8", "no RoPE"],
+     "19.7", "4 conversations", "8K live", "examples/inkling-chat.md", "Example",
+     "Thinking Machines' model: attention residuals, looped layers, FP8 experts on the device. 24/24 greedy ids equal transformers 5.24; served behind the Kotlin endpoint."),
+    ("qwen3", "Qwen3-0.6B", ["bf16", "28 layers", "MTP sibling", "the fast lane"],
+     "93", "batched", "25 ms / 128 tok", "GETTING_STARTED.md", "Getting started",
+     "The quickstart model: ids equal transformers alone and batched; its Qwen3.5-0.8B sibling runs 3 MTP drafts with chained verify steps."),
+    ("tinyllama", "TinyLlama-1.1B", ["bf16", "22 layers", "trained on device", "Zephyr chat"],
+     "46", "batched", "21.7 ms / step", "examples/gpu-training.md", "GPU training",
+     "Trained end to end on the GB10 — a compiled AdamW step at about 0.1 s — and served at 46 tokens/s; 6/6 ids equal transformers driven directly and through vLLM."),
+]
+
+CSS = """
+<style>
+.tl-showcase { --bg:#f8f4ef; --bg2:#f1e9df; --surface:#fffdfa; --surface2:#faf6f0;
+  --line:rgba(92,70,42,.12); --line2:rgba(92,70,42,.22); --text:#1d1a17; --muted:#62584e; --dim:#95897c;
+  --gold:#a4804c; --gold-deep:#7a5a2e; --gold-light:#e8d3a6; --live:#2f8a57;
+  --serif:"Instrument Serif","Iowan Old Style","Palatino Linotype",Georgia,serif;
+  --sans:"Geist",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  background:var(--bg); color:var(--text); font-family:var(--sans);
+  margin:-1.2rem -0.8rem 0; padding:2.4rem 1.6rem 2rem; border-radius:12px; }
+.tl-showcase * { box-sizing:border-box; }
+.tl-showcase .eyebrow { display:inline-flex; align-items:center; gap:12px; margin:0 0 10px;
+  font:500 11.5px/1.6 var(--sans); letter-spacing:.3em; text-transform:uppercase; color:var(--gold-deep); }
+.tl-showcase h1.tl-title { font-family:var(--serif); font-weight:400; font-size:clamp(2.4rem,4.6vw,3.6rem);
+  line-height:1.05; margin:.2rem 0 1rem; color:var(--text); }
+.tl-showcase h1.tl-title em { font-style:italic; color:var(--gold-deep); }
+.tl-showcase .tl-lede { max-width:64ch; color:var(--muted); font-size:1.02rem; line-height:1.65; margin:0 0 1.4rem; }
+.tl-showcase .tl-aggregate { display:flex; flex-wrap:wrap; gap:clamp(20px,4vw,48px); padding:18px 0 4px;
+  border-top:1px solid var(--line2); margin-top:18px; }
+.tl-showcase .tl-aggregate div { display:flex; flex-direction:column; gap:2px; }
+.tl-showcase .tl-aggregate b { font-family:var(--serif); font-size:1.9rem; font-weight:400; color:var(--text); }
+.tl-showcase .tl-aggregate span { font:400 12px/1.4 var(--mono); color:var(--dim); }
+.tl-showcase .tl-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(340px,1fr)); gap:22px; margin-top:26px; }
+.tl-showcase .tl-card { position:relative; isolation:isolate; border-radius:18px; padding:20px 20px 18px;
+  background:radial-gradient(60% 70% at 85% 0%, rgba(209,173,110,.07), transparent 60%), linear-gradient(180deg,#fffefb,#fdf9f3);
+  box-shadow:0 10px 30px rgba(92,70,42,.08), inset 0 0 0 1px var(--line);
+  display:flex; flex-direction:column; gap:12px; transition:box-shadow .4s, transform .5s; }
+.tl-showcase .tl-card:hover { box-shadow:0 16px 44px rgba(92,70,42,.14), inset 0 0 0 1px var(--line2); transform:translateY(-2px); }
+.tl-showcase .tl-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
+.tl-showcase .tl-name { font-family:var(--serif); font-size:1.5rem; font-weight:400; margin:0; color:var(--text); }
+.tl-showcase .tl-rate { font:500 1.05rem/1 var(--mono); color:var(--gold-deep); white-space:nowrap; }
+.tl-showcase .tl-rate small { display:block; font-size:10.5px; color:var(--dim); margin-top:3px; letter-spacing:.08em; }
+.tl-showcase .tl-chips { display:flex; flex-wrap:wrap; gap:6px; }
+.tl-showcase .tl-chip { display:inline-flex; align-items:center; padding:4px 10px; border-radius:999px;
+  background:var(--surface2); box-shadow:inset 0 0 0 1px var(--line); font:400 11.5px/1.4 var(--mono); color:var(--muted); white-space:nowrap; }
+.tl-showcase .tl-chip.hw { color:var(--gold-deep); box-shadow:inset 0 0 0 1px rgba(164,128,76,.4); }
+.tl-showcase .tl-shot { border-radius:12px; overflow:hidden; box-shadow:inset 0 0 0 1px var(--line2); background:#0b0e14; }
+.tl-showcase .tl-shot img { display:block; width:100%; height:auto; }
+.tl-showcase .tl-shotcap { font:400 11px/1.5 var(--mono); color:var(--dim); margin-top:-4px; }
+.tl-showcase .tl-stats { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; padding-top:12px; border-top:1px solid var(--line2); }
+.tl-showcase .tl-stat b { display:block; font-family:var(--serif); font-size:1.35rem; font-weight:400; color:var(--text); }
+.tl-showcase .tl-stat span { font:400 10.5px/1.4 var(--mono); color:var(--dim); letter-spacing:.04em; }
+.tl-showcase .tl-subs { display:flex; flex-direction:column; gap:5px; }
+.tl-showcase .tl-sub { display:grid; grid-template-columns:86px 1fr 44px; align-items:center; gap:8px;
+  font:400 11px/1.4 var(--mono); color:var(--muted); }
+.tl-showcase .tl-bar { height:6px; border-radius:3px; background:var(--bg2); overflow:hidden; }
+.tl-showcase .tl-bar i { display:block; height:100%; border-radius:3px; background:linear-gradient(90deg,#b38b4f,#d7b77c); }
+.tl-showcase .tl-note { color:var(--muted); font-size:.86rem; line-height:1.6; margin:0; }
+.tl-showcase .tl-cta { margin-top:auto; padding-top:6px; font:500 13px/1.4 var(--sans); }
+.tl-showcase .tl-cta a { color:var(--gold-deep); text-decoration:none; border-bottom:1px solid rgba(164,128,76,.35); }
+.tl-showcase .tl-cta a:hover { border-bottom-color:var(--gold-deep); }
+.tl-showcase .tl-pending { border-radius:12px; padding:26px 16px; text-align:center; background:var(--surface2);
+  box-shadow:inset 0 0 0 1px var(--line); font:400 12px/1.6 var(--mono); color:var(--dim); }
+.tl-showcase h2.tl-h2 { font-family:var(--serif); font-weight:400; font-size:1.9rem; margin:2.4rem 0 .6rem; color:var(--text); }
+.tl-showcase .tl-method { margin-top:26px; padding:16px 18px; border-radius:14px; background:var(--surface2);
+  box-shadow:inset 0 0 0 1px var(--line); color:var(--muted); font-size:.88rem; line-height:1.65; }
+</style>
+"""
+
+
+def fmt_ms(v):
+    return f"{v:.1f}" if v is not None else "—"
+
+
+def card(key, name, chips, decode, peak, prefill, link, label, note):
+    st = {}
+    sp = STATS / f"{key}-stats.json"
+    if sp.exists():
+        st = json.loads(sp.read_text())
+    dec = st.get("decode") or {}
+    pre = st.get("prefill") or {}
+    if decode is None:
+        span = dec.get("deviceSpanMs")
+        decode = f"{1000.0 / span:.1f}" if span else "—"
+    shot = ROOT / "docs" / "images" / "models" / f"{key}-map.png"
+    if shot.exists():
+        # Markdown image syntax inside the markdown-attributed div: mkdocs rewrites
+        # the URL for the page's location (raw HTML srcs are left untouched).
+        visual = (f'<div class="tl-shot" markdown>\n\n'
+                  f'![{name} — where all the kernels go](images/models/{key}-map.png)\n\n'
+                  f'</div>'
+                  f'<div class="tl-shotcap">LIVE CAPTURE · GB10 · Nsight Systems → Kernel Visualizer, model-map tab</div>')
+    else:
+        visual = '<div class="tl-pending">kernel capture in progress…</div>'
+    subs = ""
+    tops = dec.get("topSubsystems") or []
+    if tops:
+        rows = "".join(
+            f'<div class="tl-sub"><span>{s["label"]}</span><span class="tl-bar"><i style="width:{min(100, s["pct"]):.0f}%"></i></span><span>{s["pct"]:.1f}%</span></div>'
+            for s in tops)
+        subs = f'<div class="tl-subs">{rows}</div>'
+    kernel_tile = (f'<div class="tl-stat"><b>{fmt_ms(dec.get("gpuKernelTimeMs"))} ms</b>'
+                   f'<span>GPU KERNELS · {dec.get("launchCount", "—")} launches</span></div>') if dec else \
+                  '<div class="tl-stat"><b>—</b><span>GPU KERNELS</span></div>'
+    prefill_tile = (f'<div class="tl-stat"><b>{prefill}</b><span>PREFILL</span></div>')
+    chips_html = "".join(f'<span class="tl-chip">{c}</span>' for c in chips)
+    return f"""
+<div class="tl-card" markdown>
+<div class="tl-head"><h3 class="tl-name">{name}</h3><div class="tl-rate">{decode} tok/s<small>DECODE ×1</small></div></div>
+<div class="tl-chips"><span class="tl-chip hw">1 DGX Spark</span>{chips_html}</div>
+{visual}
+<div class="tl-stats">
+<div class="tl-stat"><b>{peak}</b><span>PEAK CONCURRENT</span></div>
+{prefill_tile}
+{kernel_tile}
+</div>
+{subs}
+<p class="tl-note">{note}</p>
+<div class="tl-cta"><a href="{link}">{label} →</a> &nbsp;·&nbsp; <a href="viz/{key}.html">Interactive kernel report →</a></div>
+</div>
+"""
+
+
+def main():
+    cards = "\n".join(card(*m) for m in MODELS)
+    n_captured = sum(1 for m in MODELS if (STATS / f"{m[0]}-stats.json").exists())
+    page = f"""---
+description: Every model Tlaloc runs, measured on one NVIDIA DGX Spark — each with its live kernel-map capture from the Kernel Visualizer.
+---
+
+{CSS}
+<div class="tl-showcase" markdown>
+
+<p class="eyebrow">Measured on one NVIDIA DGX Spark · GB10</p>
+<h1 class="tl-title">Every model, <em>run in the open.</em></h1>
+<p class="tl-lede">Tlaloc compiles each checkpoint's decoder into typed StableHLO graphs, fuses the hot
+paths into hand-written CUDA kernels, and serves them through Triton or its own OpenAI-compatible
+endpoint — training and inference in Kotlin. Every number below is measured on this one machine
+against an independent reference (Hugging Face transformers or vLLM), and every card carries a
+<b>live capture</b> of where its kernels go.</p>
+<div class="tl-aggregate">
+<div><b>{len(MODELS)}</b><span>MODELS SERVED</span></div>
+<div><b>1</b><span>GPU · GB10 · 128 GB</span></div>
+<div><b>{n_captured}</b><span>LIVE KERNEL CAPTURES</span></div>
+<div><b>0</b><span>CHERRY-PICKED NUMBERS</span></div>
+</div>
+
+<div class="tl-grid" markdown>
+{cards}
+</div>
+
+<div class="tl-method"><b>How these numbers are taken.</b> One stream on an idle GPU with a short
+context unless stated otherwise; 3-run medians for step times, closed-loop ladders for concurrency
+(<code>:maestro:servedSloBench</code>). Each kernel capture is an Nsight Systems trace of a real
+served session (<code>triton/profile.sh</code>, idle-GPU gated), rendered by
+<code>:maestro:visualizeModel</code>. Quantized formats are gated against an oracle run with the same
+weight round-trip, and every gate has a negative control that must fail. Full tables:
+<a href="README.md">README</a>, <a href="CAPABILITIES.md">CAPABILITIES</a>, and each model's work-log.</div>
+
+</div>
+
+## The Kernel Visualizer — where every millisecond goes
+
+The captures above come from Tlaloc's **multi-accelerator Kernel Visualizer**
+(`:maestro:visualizeModel`): it breaks any serving artifact into its compiled operations and hardware
+kernels, maps **every GPU kernel launch onto the model pipeline**, and compares optimizations side by
+side — offline, in pure Kotlin, as a single self-contained HTML report with zero CDN dependencies.
+CUDA, TPU and Metal profiles render in the same five tabs.
+
+[:material-chart-box: Open the live interactive report](viz/qwen4-v17-kernels.html){{ .md-button .md-button--primary }}
+
+The demo is a **real report**, not a mockup: live Nsight Systems captures of Qwen4-35B-A3B NVFP4 +
+DFlash2 on the GB10 (17 compiled entries, prefill and decode, plus a before/after comparison). Zoom
+the timeline, click any kernel, switch tabs — it is the same artifact the CLI produces.
+
+### What the visualizer measures
+
+| Group | Stats |
+|---|---|
+| **Per layer** | kernel time stacked by subsystem for every layer (`Embed`, `L0..Ln`, `LM Head`, `Draft`); chronological kernel waterfall with launch offsets |
+| **Per kernel** | launch count, total / mean / min / max latency, share of step, grid × block geometry, registers per thread, shared memory (VMEM on TPU, TG mem on Metal), demangled signature, source-file hint, gap before launch, CUDA graph / program ID |
+| **Subsystems** | donut + treemap shares: Gated DeltaNet, attention, MoE, indexer, residual streams, XLA glue, embed/head, draft |
+| **Diagnostics** | `var` badge for high min/max spread (imbalanced routing, growing KV), register-pressure badges (≥ 240 regs/thread caps occupancy) |
+| **Weights & blueprint** | weight memory by subsystem and dtype, compiled entry ladder (buckets, `dot_general` counts, estimated GFLOPs), `@tlaloc_*` custom-call inventory, static StableHLO op inspector |
+| **With XLA dumps** | exact bytes accessed and FLOPs per kernel → GB/s and TFLOPS attribution |
+| **Compare / diff** | ms saved, × speedup, launches eliminated, per-subsystem deltas, per-kernel `ELIMINATED / NEW / FASTER / SLOWER` |
+| **Accelerators** | CUDA (Nsight `.sqlite`), TPU (XProf / Chrome traces: MXU utilization, VMEM, ICI collectives), Metal — same UI, adapted labels |
+
+### The five tabs
+
+=== "1 · Model map"
+
+    Every launch mapped to the pipeline, a stacked time bar per layer, and a Layer Inspector with
+    the chronological kernel waterfall, launch offsets, source-file pointers, grid/block geometry,
+    registers and shared memory.
+
+    ![Model map and per-layer breakdown](images/kernel-visualizer/01-model-map.png)
+
+=== "2 · GPU timeline"
+
+    A 60 FPS zoomable canvas waterfall with a minimap scrubber, layer brackets, search highlighting
+    and lane grouping. Clicking a bar opens the Launch Inspector.
+
+    ![Interactive GPU timeline](images/kernel-visualizer/02-gpu-timeline.png)
+
+=== "3 · Kernels & bottlenecks"
+
+    Subsystem donut, kernel-time treemap, and a sortable table with launch counts, latency spread,
+    share bars and diagnostic badges.
+
+    ![Kernels and bottlenecks](images/kernel-visualizer/03-kernels-bottlenecks.png)
+
+=== "4 · Static blueprint"
+
+    From the artifact alone, no GPU needed: weight memory by subsystem and dtype, the entry ladder
+    with GFLOPs, and the StableHLO op inspector.
+
+    ![Static blueprint and weights](images/kernel-visualizer/04-blueprint-weights.png)
+
+=== "5 · Compare / diff"
+
+    Two profiles unlock the diff: ms saved, × speedup, launches eliminated, and per-kernel
+    `ELIMINATED / NEW / FASTER / SLOWER` attribution (v15b → v17: −203.9 ms, 1.29×, −290 launches).
+
+    ![Before/after comparison](images/kernel-visualizer/05-compare-diff.png)
+
+[:material-book-open: Full visualizer guide](KERNEL_VISUALIZER.md){{ .md-button }}
+
+---
+
+## Serve one yourself
+
+```bash
+git clone https://github.com/pedronahum/tlaloc && cd tlaloc
+./gradlew :examples:triton-llm:run     # export, serve and chat with Qwen3-0.6B
+```
+
+The [serving runbook](SERVING_RUNBOOK.md) covers the bigger models, the
+[getting-started guide](GETTING_STARTED.md) the library, and [examples](examples/index.md) the
+training side.
+"""
+    (ROOT / "docs" / "MODELS.md").write_text(page)
+    print(f"wrote docs/MODELS.md ({n_captured}/{len(MODELS)} captures present)")
+
+
+if __name__ == "__main__":
+    main()

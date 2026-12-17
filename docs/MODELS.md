@@ -1,234 +1,284 @@
 ---
-description: Every model Tlaloc runs, measured on one NVIDIA DGX Spark — and the Kernel Visualizer that shows where every millisecond goes.
+description: Every model Tlaloc runs, measured on one NVIDIA DGX Spark — each with its live kernel-map capture from the Kernel Visualizer.
 ---
 
-# Models
 
-**Every model below runs end to end in Kotlin and XLA on a single NVIDIA DGX Spark
-(GB10, 128 GB unified memory) — trained, served, or both. Every number is measured
-on that machine against an independent reference (Hugging Face transformers or
-vLLM), not claimed.** Tlaloc compiles each checkpoint's decoder into typed
-StableHLO graphs, fuses the hot paths into hand-written CUDA kernels, and serves
-them through Triton or its own OpenAI-compatible endpoint.
+<style>
+.tl-showcase { --bg:#f8f4ef; --bg2:#f1e9df; --surface:#fffdfa; --surface2:#faf6f0;
+  --line:rgba(92,70,42,.12); --line2:rgba(92,70,42,.22); --text:#1d1a17; --muted:#62584e; --dim:#95897c;
+  --gold:#a4804c; --gold-deep:#7a5a2e; --gold-light:#e8d3a6; --live:#2f8a57;
+  --serif:"Instrument Serif","Iowan Old Style","Palatino Linotype",Georgia,serif;
+  --sans:"Geist",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  background:var(--bg); color:var(--text); font-family:var(--sans);
+  margin:-1.2rem -0.8rem 0; padding:2.4rem 1.6rem 2rem; border-radius:12px; }
+.tl-showcase * { box-sizing:border-box; }
+.tl-showcase .eyebrow { display:inline-flex; align-items:center; gap:12px; margin:0 0 10px;
+  font:500 11.5px/1.6 var(--sans); letter-spacing:.3em; text-transform:uppercase; color:var(--gold-deep); }
+.tl-showcase h1.tl-title { font-family:var(--serif); font-weight:400; font-size:clamp(2.4rem,4.6vw,3.6rem);
+  line-height:1.05; margin:.2rem 0 1rem; color:var(--text); }
+.tl-showcase h1.tl-title em { font-style:italic; color:var(--gold-deep); }
+.tl-showcase .tl-lede { max-width:64ch; color:var(--muted); font-size:1.02rem; line-height:1.65; margin:0 0 1.4rem; }
+.tl-showcase .tl-aggregate { display:flex; flex-wrap:wrap; gap:clamp(20px,4vw,48px); padding:18px 0 4px;
+  border-top:1px solid var(--line2); margin-top:18px; }
+.tl-showcase .tl-aggregate div { display:flex; flex-direction:column; gap:2px; }
+.tl-showcase .tl-aggregate b { font-family:var(--serif); font-size:1.9rem; font-weight:400; color:var(--text); }
+.tl-showcase .tl-aggregate span { font:400 12px/1.4 var(--mono); color:var(--dim); }
+.tl-showcase .tl-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(340px,1fr)); gap:22px; margin-top:26px; }
+.tl-showcase .tl-card { position:relative; isolation:isolate; border-radius:18px; padding:20px 20px 18px;
+  background:radial-gradient(60% 70% at 85% 0%, rgba(209,173,110,.07), transparent 60%), linear-gradient(180deg,#fffefb,#fdf9f3);
+  box-shadow:0 10px 30px rgba(92,70,42,.08), inset 0 0 0 1px var(--line);
+  display:flex; flex-direction:column; gap:12px; transition:box-shadow .4s, transform .5s; }
+.tl-showcase .tl-card:hover { box-shadow:0 16px 44px rgba(92,70,42,.14), inset 0 0 0 1px var(--line2); transform:translateY(-2px); }
+.tl-showcase .tl-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
+.tl-showcase .tl-name { font-family:var(--serif); font-size:1.5rem; font-weight:400; margin:0; color:var(--text); }
+.tl-showcase .tl-rate { font:500 1.05rem/1 var(--mono); color:var(--gold-deep); white-space:nowrap; }
+.tl-showcase .tl-rate small { display:block; font-size:10.5px; color:var(--dim); margin-top:3px; letter-spacing:.08em; }
+.tl-showcase .tl-chips { display:flex; flex-wrap:wrap; gap:6px; }
+.tl-showcase .tl-chip { display:inline-flex; align-items:center; padding:4px 10px; border-radius:999px;
+  background:var(--surface2); box-shadow:inset 0 0 0 1px var(--line); font:400 11.5px/1.4 var(--mono); color:var(--muted); white-space:nowrap; }
+.tl-showcase .tl-chip.hw { color:var(--gold-deep); box-shadow:inset 0 0 0 1px rgba(164,128,76,.4); }
+.tl-showcase .tl-shot { border-radius:12px; overflow:hidden; box-shadow:inset 0 0 0 1px var(--line2); background:#0b0e14; }
+.tl-showcase .tl-shot img { display:block; width:100%; height:auto; }
+.tl-showcase .tl-shotcap { font:400 11px/1.5 var(--mono); color:var(--dim); margin-top:-4px; }
+.tl-showcase .tl-stats { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; padding-top:12px; border-top:1px solid var(--line2); }
+.tl-showcase .tl-stat b { display:block; font-family:var(--serif); font-size:1.35rem; font-weight:400; color:var(--text); }
+.tl-showcase .tl-stat span { font:400 10.5px/1.4 var(--mono); color:var(--dim); letter-spacing:.04em; }
+.tl-showcase .tl-subs { display:flex; flex-direction:column; gap:5px; }
+.tl-showcase .tl-sub { display:grid; grid-template-columns:86px 1fr 44px; align-items:center; gap:8px;
+  font:400 11px/1.4 var(--mono); color:var(--muted); }
+.tl-showcase .tl-bar { height:6px; border-radius:3px; background:var(--bg2); overflow:hidden; }
+.tl-showcase .tl-bar i { display:block; height:100%; border-radius:3px; background:linear-gradient(90deg,#b38b4f,#d7b77c); }
+.tl-showcase .tl-note { color:var(--muted); font-size:.86rem; line-height:1.6; margin:0; }
+.tl-showcase .tl-cta { margin-top:auto; padding-top:6px; font:500 13px/1.4 var(--sans); }
+.tl-showcase .tl-cta a { color:var(--gold-deep); text-decoration:none; border-bottom:1px solid rgba(164,128,76,.35); }
+.tl-showcase .tl-cta a:hover { border-bottom-color:var(--gold-deep); }
+.tl-showcase .tl-pending { border-radius:12px; padding:26px 16px; text-align:center; background:var(--surface2);
+  box-shadow:inset 0 0 0 1px var(--line); font:400 12px/1.6 var(--mono); color:var(--dim); }
+.tl-showcase h2.tl-h2 { font-family:var(--serif); font-weight:400; font-size:1.9rem; margin:2.4rem 0 .6rem; color:var(--text); }
+.tl-showcase .tl-method { margin-top:26px; padding:16px 18px; border-radius:14px; background:var(--surface2);
+  box-shadow:inset 0 0 0 1px var(--line); color:var(--muted); font-size:.88rem; line-height:1.65; }
+</style>
 
-[:material-chart-box: Open the live Kernel Visualizer demo](viz/qwen4-v17-kernels.html){ .md-button .md-button--primary }
-[:material-github: pedronahum/tlaloc](https://github.com/pedronahum/tlaloc){ .md-button }
+<div class="tl-showcase" markdown>
 
----
+<p class="eyebrow">Measured on one NVIDIA DGX Spark · GB10</p>
+<h1 class="tl-title">Every model, <em>run in the open.</em></h1>
+<p class="tl-lede">Tlaloc compiles each checkpoint's decoder into typed StableHLO graphs, fuses the hot
+paths into hand-written CUDA kernels, and serves them through Triton or its own OpenAI-compatible
+endpoint — training and inference in Kotlin. Every number below is measured on this one machine
+against an independent reference (Hugging Face transformers or vLLM), and every card carries a
+<b>live capture</b> of where its kernels go.</p>
+<div class="tl-aggregate">
+<div><b>9</b><span>MODELS SERVED</span></div>
+<div><b>1</b><span>GPU · GB10 · 128 GB</span></div>
+<div><b>9</b><span>LIVE KERNEL CAPTURES</span></div>
+<div><b>0</b><span>CHERRY-PICKED NUMBERS</span></div>
+</div>
 
-## Supported models
+<div class="tl-grid" markdown>
 
-<div class="grid cards" markdown>
+<div class="tl-card" markdown>
+<div class="tl-head"><h3 class="tl-name">Qwen4-35B-A3B</h3><div class="tl-rate">84–104 tok/s<small>DECODE ×1</small></div></div>
+<div class="tl-chips"><span class="tl-chip hw">1 DGX Spark</span><span class="tl-chip">NVFP4 MoE</span><span class="tl-chip">DFlash2 draft</span><span class="tl-chip">40 hybrid layers</span><span class="tl-chip">256K context</span></div>
+<div class="tl-shot" markdown>
 
--   :material-flash: **Qwen4-35B-A3B** — NVFP4 MoE · DFlash2 draft
+![Qwen4-35B-A3B — where all the kernels go](images/models/qwen4-map.png)
 
-    ---
+</div><div class="tl-shotcap">LIVE CAPTURE · GB10 · Nsight Systems → Kernel Visualizer, model-map tab</div>
+<div class="tl-stats">
+<div class="tl-stat"><b>347 ×16</b><span>PEAK CONCURRENT</span></div>
+<div class="tl-stat"><b>6,623 @4K</b><span>PREFILL</span></div>
+<div class="tl-stat"><b>28.0 ms</b><span>GPU KERNELS · 2071 launches</span></div>
+</div>
+<div class="tl-subs"><div class="tl-sub"><span>MoE</span><span class="tl-bar"><i style="width:36%"></i></span><span>36.4%</span></div><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:35%"></i></span><span>35.5%</span></div><div class="tl-sub"><span>Draft</span><span class="tl-bar"><i style="width:10%"></i></span><span>10.4%</span></div></div>
+<p class="tl-note">Beats TensorFold's published DGX Spark numbers at every concurrency and context length. GSM8K &amp; MATH-500 10/10, needle-in-haystack 15/15 at 250K.</p>
+<div class="tl-cta"><a href="QWEN4_PERFORMANCE.md">Performance status →</a> &nbsp;·&nbsp; <a href="viz/qwen4.html">Interactive kernel report →</a></div>
+</div>
 
-    The flagship: 40 hybrid layers (Gated DeltaNet + sparse-indexed attention),
-    256 experts, a 256K-context bitpacked indexer, speculative decoding.
 
-    | | |
-    |---|---|
-    | Decode ×1 | **84–104 tok/s** (TTFT 60 ms) |
-    | Peak | **255 tok/s ×8 · 347 tok/s ×16** |
-    | Prefill | **6,623 tok/s @4K → 4,937 @256K** |
-    | Quality | GSM8K & MATH-500 **10/10**, NIAH **15/15 @250K** |
+<div class="tl-card" markdown>
+<div class="tl-head"><h3 class="tl-name">Sabi-Noema-1.5</h3><div class="tl-rate">5.2 tok/s<small>DECODE ×1</small></div></div>
+<div class="tl-chips"><span class="tl-chip hw">1 DGX Spark</span><span class="tl-chip">LoopRes R=2</span><span class="tl-chip">int8 linears</span><span class="tl-chip">27B hybrid</span><span class="tl-chip">32K context</span></div>
+<div class="tl-shot" markdown>
 
-    Beats TensorFold's published DGX Spark numbers at every concurrency and
-    every context length.
+![Sabi-Noema-1.5 — where all the kernels go](images/models/sabi-map.png)
 
-    [:material-arrow-right: Performance status](QWEN4_PERFORMANCE.md)
+</div><div class="tl-shotcap">LIVE CAPTURE · GB10 · Nsight Systems → Kernel Visualizer, model-map tab</div>
+<div class="tl-stats">
+<div class="tl-stat"><b>12.5 ×4</b><span>PEAK CONCURRENT</span></div>
+<div class="tl-stat"><b>995 ms / 64 tok</b><span>PREFILL</span></div>
+<div class="tl-stat"><b>190.4 ms</b><span>GPU KERNELS · 2274 launches</span></div>
+</div>
+<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:95%"></i></span><span>95.4%</span></div><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:3%"></i></span><span>2.7%</span></div><div class="tl-sub"><span>GDN</span><span class="tl-bar"><i style="width:1%"></i></span><span>1.5%</span></div></div>
+<p class="tl-note">Qwen3.8-27B's backbone with a recurrent core: layers 16–47 run twice, an FP32 router mixes the banked hidden states, pass 2 keeps its own KV and state pools. Gate: 47/48 oracle tokens.</p>
+<div class="tl-cta"><a href="https://github.com/pedronahum/tlaloc/blob/main/docs/work-log/sabi-noema-progress.md">Work-log →</a> &nbsp;·&nbsp; <a href="viz/sabi.html">Interactive kernel report →</a></div>
+</div>
 
--   :material-repeat: **Sabi-Noema-1.5** — LoopRes R=2 · 27B hybrid
 
-    ---
+<div class="tl-card" markdown>
+<div class="tl-head"><h3 class="tl-name">Ripple-65B Preview</h3><div class="tl-rate">7.2 tok/s<small>DECODE ×1</small></div></div>
+<div class="tl-chips"><span class="tl-chip hw">1 DGX Spark</span><span class="tl-chip">NVFP4 MLP</span><span class="tl-chip">DFlash2 draft</span><span class="tl-chip">FP8 KV</span><span class="tl-chip">131K context</span></div>
+<div class="tl-shot" markdown>
 
-    Qwen3.8-27B's backbone with a recurrent core: layers 16–47 run **twice**,
-    an FP32 router mixes the banked hidden states, pass 2 keeps its own KV and
-    state pools.
+![Ripple-65B Preview — where all the kernels go](images/models/ripple-map.png)
 
-    | | |
-    |---|---|
-    | Decode ×1 | bf16 **2.9** · int8 **5.2** · FP8 **5.2 tok/s** |
-    | Peak | **12.5 tok/s ×4** (int8) |
-    | Long context | 32K prompt: TTFT 114 s |
-    | Correctness | gate **47/48** oracle tokens, negative control fails |
+</div><div class="tl-shotcap">LIVE CAPTURE · GB10 · Nsight Systems → Kernel Visualizer, model-map tab</div>
+<div class="tl-stats">
+<div class="tl-stat"><b>4 streams</b><span>PEAK CONCURRENT</span></div>
+<div class="tl-stat"><b>131K live</b><span>PREFILL</span></div>
+<div class="tl-stat"><b>42.1 ms</b><span>GPU KERNELS · 231 launches</span></div>
+</div>
+<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:88%"></i></span><span>87.5%</span></div><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:7%"></i></span><span>7.4%</span></div><div class="tl-sub"><span>Head</span><span class="tl-bar"><i style="width:5%"></i></span><span>5.1%</span></div></div>
+<p class="tl-note">Sliding windows, value residual, sandwich norms — and a DFlash2 draft. GSM8K 5-shot 0.923 against vLLM's 0.916; a code word found across 102,530 tokens.</p>
+<div class="tl-cta"><a href="https://github.com/pedronahum/tlaloc/blob/main/docs/work-log/ripple-plan.md">Recipe →</a> &nbsp;·&nbsp; <a href="viz/ripple.html">Interactive kernel report →</a></div>
+</div>
 
-    [:material-arrow-right: Work-log](https://github.com/pedronahum/tlaloc/blob/main/docs/work-log/sabi-noema-progress.md)
 
--   :material-water: **Ripple-65B Preview** — NVFP4 · DFlash2
+<div class="tl-card" markdown>
+<div class="tl-head"><h3 class="tl-name">TwIL-8B</h3><div class="tl-rate">12.2 / 27.8 tok/s<small>DECODE ×1</small></div></div>
+<div class="tl-chips"><span class="tl-chip hw">1 DGX Spark</span><span class="tl-chip">Granite</span><span class="tl-chip">bf16 / NVFP4</span><span class="tl-chip">FP8 attn+KV</span><span class="tl-chip">131K context</span></div>
+<div class="tl-shot" markdown>
 
-    ---
+![TwIL-8B — where all the kernels go](images/models/twil-map.png)
 
-    65B with sliding windows, value residual, sandwich norms — and a DFlash2
-    draft over 131K contexts.
+</div><div class="tl-shotcap">LIVE CAPTURE · GB10 · Nsight Systems → Kernel Visualizer, model-map tab</div>
+<div class="tl-stats">
+<div class="tl-stat"><b>8 streams</b><span>PEAK CONCURRENT</span></div>
+<div class="tl-stat"><b>131K live</b><span>PREFILL</span></div>
+<div class="tl-stat"><b>79.1 ms</b><span>GPU KERNELS · 804 launches</span></div>
+</div>
+<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:94%"></i></span><span>94.1%</span></div><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:5%"></i></span><span>5.1%</span></div><div class="tl-sub"><span>Attn</span><span class="tl-bar"><i style="width:1%"></i></span><span>0.7%</span></div></div>
+<p class="tl-note">webAI's reasoning model, served through the Kotlin endpoint — and fine-tuned by Tlaloc: the Brooklyn-eats agent beats its teacher. MATH-500 0.91 bf16 / 0.90 NVFP4 (vLLM 0.92).</p>
+<div class="tl-cta"><a href="case-studies/brooklyn-eats.md">Case study →</a> &nbsp;·&nbsp; <a href="viz/twil.html">Interactive kernel report →</a></div>
+</div>
 
-    | | |
-    |---|---|
-    | Decode ×1 | **7.2 tok/s** (388 ms/step, AL 2.3) |
-    | Quality | GSM8K 5-shot **0.923** (vLLM 0.916) |
-    | Context | **131,072**, four streams |
-    | Precision | NVFP4 MLP · bf16 attention · FP8 KV |
 
-    [:material-arrow-right: Recipe](https://github.com/pedronahum/tlaloc/blob/main/docs/work-log/ripple-plan.md)
+<div class="tl-card" markdown>
+<div class="tl-head"><h3 class="tl-name">Muse Glimmer 30B</h3><div class="tl-rate">4.1 / 7.1 tok/s<small>DECODE ×1</small></div></div>
+<div class="tl-chips"><span class="tl-chip hw">1 DGX Spark</span><span class="tl-chip">bf16 / int8</span><span class="tl-chip">39 sliding layers</span><span class="tl-chip">windowed KV rings</span><span class="tl-chip">32K context</span></div>
+<div class="tl-shot" markdown>
 
--   :material-school: **TwIL-8B** — Granite · bf16 / NVFP4
+![Muse Glimmer 30B — where all the kernels go](images/models/muse-map.png)
 
-    ---
+</div><div class="tl-shotcap">LIVE CAPTURE · GB10 · Nsight Systems → Kernel Visualizer, model-map tab</div>
+<div class="tl-stats">
+<div class="tl-stat"><b>4 sequences</b><span>PEAK CONCURRENT</span></div>
+<div class="tl-stat"><b>32K live</b><span>PREFILL</span></div>
+<div class="tl-stat"><b>238.2 ms</b><span>GPU KERNELS · 1427 launches</span></div>
+</div>
+<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:98%"></i></span><span>97.9%</span></div><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:2%"></i></span><span>1.5%</span></div><div class="tl-sub"><span>Attn</span><span class="tl-bar"><i style="width:1%"></i></span><span>0.5%</span></div></div>
+<p class="tl-note">Meta's multimodal model, text decoder: soft-capping, layers without RoPE, windowed KV rings cut 4×32K pool memory from 13.3 to 4.1 GiB. 32/32 greedy ids equal transformers.</p>
+<div class="tl-cta"><a href="CAPABILITIES.md">Capabilities →</a> &nbsp;·&nbsp; <a href="viz/muse.html">Interactive kernel report →</a></div>
+</div>
 
-    webAI's reasoning model, served through the Kotlin endpoint; also fine-tuned
-    by Tlaloc (the Brooklyn-eats agent beats its teacher).
 
-    | | |
-    |---|---|
-    | Decode ×1 | bf16 **12.2** · NVFP4 **27.8 tok/s** |
-    | Quality | MATH-500 **0.91 / 0.90** (vLLM 0.92) |
-    | Context | **131,072**, eight streams |
-    | Precision | NVFP4 MLP · FP8 attention + KV |
+<div class="tl-card" markdown>
+<div class="tl-head"><h3 class="tl-name">Qwen3.8-27B</h3><div class="tl-rate">4.3 tok/s<small>DECODE ×1</small></div></div>
+<div class="tl-chips"><span class="tl-chip hw">1 DGX Spark</span><span class="tl-chip">bf16 dense hybrid</span><span class="tl-chip">48 GDN + 16 attn</span><span class="tl-chip">fixed state / seq</span><span class="tl-chip">32K context</span></div>
+<div class="tl-shot" markdown>
 
-    [:material-arrow-right: Case study](case-studies/brooklyn-eats.md)
+![Qwen3.8-27B — where all the kernels go](images/models/qwen38-map.png)
 
--   :material-eye: **Muse Glimmer 30B** — bf16 / int8 · text only
+</div><div class="tl-shotcap">LIVE CAPTURE · GB10 · Nsight Systems → Kernel Visualizer, model-map tab</div>
+<div class="tl-stats">
+<div class="tl-stat"><b>4 × 32K</b><span>PEAK CONCURRENT</span></div>
+<div class="tl-stat"><b>32K live</b><span>PREFILL</span></div>
+<div class="tl-stat"><b>229.3 ms</b><span>GPU KERNELS · 1333 launches</span></div>
+</div>
+<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:98%"></i></span><span>97.8%</span></div><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:1%"></i></span><span>1.3%</span></div><div class="tl-sub"><span>GDN</span><span class="tl-bar"><i style="width:1%"></i></span><span>0.8%</span></div></div>
+<p class="tl-note">The dense qwen3_5 backbone: 155 MB of state per sequence at any context, against 128 KiB per token of KV for its 16 attention layers.</p>
+<div class="tl-cta"><a href="SERVING_ARCHITECTURE.md">Serving architecture →</a> &nbsp;·&nbsp; <a href="viz/qwen38.html">Interactive kernel report →</a></div>
+</div>
 
-    ---
 
-    Meta's multimodal model, text decoder: 39 sliding-window layers in windowed
-    KV rings, soft-capping, layers without RoPE.
+<div class="tl-card" markdown>
+<div class="tl-head"><h3 class="tl-name">Inkling-2-Mini</h3><div class="tl-rate">19.7 tok/s<small>DECODE ×1</small></div></div>
+<div class="tl-chips"><span class="tl-chip hw">1 DGX Spark</span><span class="tl-chip">26.4B MoE</span><span class="tl-chip">layers 6–17 looped 3×</span><span class="tl-chip">NVFP4 / MXFP8</span><span class="tl-chip">no RoPE</span></div>
+<div class="tl-shot" markdown>
 
-    | | |
-    |---|---|
-    | Decode ×1 | bf16 **4.1** · int8 **7.1 tok/s** |
-    | Correctness | **32/32** greedy ids equal transformers |
-    | Context | **32,768**, four sequences |
-    | KV memory | 4.1 GiB vs 13.3 GiB full-history (4×32K) |
+![Inkling-2-Mini — where all the kernels go](images/models/inkling-map.png)
 
-    [:material-arrow-right: Capabilities](CAPABILITIES.md)
+</div><div class="tl-shotcap">LIVE CAPTURE · GB10 · Nsight Systems → Kernel Visualizer, model-map tab</div>
+<div class="tl-stats">
+<div class="tl-stat"><b>4 conversations</b><span>PEAK CONCURRENT</span></div>
+<div class="tl-stat"><b>8K live</b><span>PREFILL</span></div>
+<div class="tl-stat"><b>49.0 ms</b><span>GPU KERNELS · 3132 launches</span></div>
+</div>
+<div class="tl-subs"><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:91%"></i></span><span>91.1%</span></div><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:9%"></i></span><span>8.6%</span></div><div class="tl-sub"><span>Other</span><span class="tl-bar"><i style="width:0%"></i></span><span>0.3%</span></div></div>
+<p class="tl-note">Thinking Machines' model: attention residuals, looped layers, FP8 experts on the device. 24/24 greedy ids equal transformers 5.24; served behind the Kotlin endpoint.</p>
+<div class="tl-cta"><a href="examples/inkling-chat.md">Example →</a> &nbsp;·&nbsp; <a href="viz/inkling.html">Interactive kernel report →</a></div>
+</div>
 
--   :material-chip: **Qwen3.8-27B** — FP8 dense hybrid
 
-    ---
+<div class="tl-card" markdown>
+<div class="tl-head"><h3 class="tl-name">Qwen3-0.6B</h3><div class="tl-rate">93 tok/s<small>DECODE ×1</small></div></div>
+<div class="tl-chips"><span class="tl-chip hw">1 DGX Spark</span><span class="tl-chip">bf16</span><span class="tl-chip">28 layers</span><span class="tl-chip">MTP sibling</span><span class="tl-chip">the fast lane</span></div>
+<div class="tl-shot" markdown>
 
-    The dense qwen3_5 backbone (48 Gated DeltaNet + 16 attention layers),
-    FP8 weights and KV.
+![Qwen3-0.6B — where all the kernels go](images/models/qwen3-map.png)
 
-    | | |
-    |---|---|
-    | Decode ×1 | **15.5 tok/s** (FP8 weights + KV) |
-    | Concurrency | four 32K requests batch at once |
-    | Quality | long-thinking probe 0.80 (vLLM 0.867) |
-    | State | 155 MB per sequence, fixed at any context |
+</div><div class="tl-shotcap">LIVE CAPTURE · GB10 · Nsight Systems → Kernel Visualizer, model-map tab</div>
+<div class="tl-stats">
+<div class="tl-stat"><b>batched</b><span>PEAK CONCURRENT</span></div>
+<div class="tl-stat"><b>25 ms / 128 tok</b><span>PREFILL</span></div>
+<div class="tl-stat"><b>6.7 ms</b><span>GPU KERNELS · 538 launches</span></div>
+</div>
+<div class="tl-subs"><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:74%"></i></span><span>74.3%</span></div><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:20%"></i></span><span>19.7%</span></div><div class="tl-sub"><span>Attn</span><span class="tl-bar"><i style="width:5%"></i></span><span>5.3%</span></div></div>
+<p class="tl-note">The quickstart model: ids equal transformers alone and batched; its Qwen3.5-0.8B sibling runs 3 MTP drafts with chained verify steps.</p>
+<div class="tl-cta"><a href="GETTING_STARTED.md">Getting started →</a> &nbsp;·&nbsp; <a href="viz/qwen3.html">Interactive kernel report →</a></div>
+</div>
 
-    [:material-arrow-right: Serving architecture](SERVING_ARCHITECTURE.md)
 
--   :material-infinity: **Inkling-2-Mini** — 26.4B MoE · looped layers
+<div class="tl-card" markdown>
+<div class="tl-head"><h3 class="tl-name">TinyLlama-1.1B</h3><div class="tl-rate">46 tok/s<small>DECODE ×1</small></div></div>
+<div class="tl-chips"><span class="tl-chip hw">1 DGX Spark</span><span class="tl-chip">bf16</span><span class="tl-chip">22 layers</span><span class="tl-chip">trained on device</span><span class="tl-chip">Zephyr chat</span></div>
+<div class="tl-shot" markdown>
 
-    ---
+![TinyLlama-1.1B — where all the kernels go](images/models/tinyllama-map.png)
 
-    Thinking Machines' model: layers 6–17 looped 3×, attention residuals,
-    no RoPE, NVFP4/MXFP8 experts.
-
-    | | |
-    |---|---|
-    | Decode | **19.7 tok/s** (FP8 experts, 8K context) |
-    | Correctness | **24/24** greedy ids equal transformers 5.24 |
-    | Serving | Triton + endpoint, four conversations |
-    | Memory | 53 GiB at 8,192 context |
-
-    [:material-arrow-right: Example](examples/inkling-chat.md)
-
--   :material-rocket-launch: **Small models** — Qwen3 · TinyLlama · Qwen3.5 MTP
-
-    ---
-
-    The fast lane and the speculative lane.
-
-    | | |
-    |---|---|
-    | Qwen3-0.6B | **93 tok/s** ×1 (10.7 ms/step) |
-    | TinyLlama-1.1B | **46 tok/s** ×1, trained on device |
-    | Qwen3.5-0.8B | 3 MTP drafts, chained verify steps |
-    | Correctness | ids equal transformers, alone and batched |
-
-    [:material-arrow-right: Getting started](GETTING_STARTED.md)
+</div><div class="tl-shotcap">LIVE CAPTURE · GB10 · Nsight Systems → Kernel Visualizer, model-map tab</div>
+<div class="tl-stats">
+<div class="tl-stat"><b>batched</b><span>PEAK CONCURRENT</span></div>
+<div class="tl-stat"><b>21.7 ms / step</b><span>PREFILL</span></div>
+<div class="tl-stat"><b>10.4 ms</b><span>GPU KERNELS · 444 launches</span></div>
+</div>
+<div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:73%"></i></span><span>73.1%</span></div><div class="tl-sub"><span>Glue</span><span class="tl-bar"><i style="width:24%"></i></span><span>24.2%</span></div><div class="tl-sub"><span>Attn</span><span class="tl-bar"><i style="width:2%"></i></span><span>2.3%</span></div></div>
+<p class="tl-note">Trained end to end on the GB10 — a compiled AdamW step at about 0.1 s — and served at 46 tokens/s; 6/6 ids equal transformers driven directly and through vLLM.</p>
+<div class="tl-cta"><a href="examples/gpu-training.md">GPU training →</a> &nbsp;·&nbsp; <a href="viz/tinyllama.html">Interactive kernel report →</a></div>
+</div>
 
 </div>
 
-!!! info "How these numbers are taken"
-    One stream on an idle GPU with a short context unless stated otherwise;
-    3-run medians for the step times, closed-loop ladders for concurrency
-    (`:maestro:servedSloBench`). Quantized formats are gated against an oracle
-    run with the same weight round-trip, and every gate has a negative control
-    that must fail. The full tables live in the [README](README.md),
-    [CAPABILITIES](CAPABILITIES.md) and each model's work-log.
+<div class="tl-method"><b>How these numbers are taken.</b> One stream on an idle GPU with a short
+context unless stated otherwise; 3-run medians for step times, closed-loop ladders for concurrency
+(<code>:maestro:servedSloBench</code>). Each kernel capture is an Nsight Systems trace of a real
+served session (<code>triton/profile.sh</code>, idle-GPU gated), rendered by
+<code>:maestro:visualizeModel</code>. Quantized formats are gated against an oracle run with the same
+weight round-trip, and every gate has a negative control that must fail. Full tables:
+<a href="README.md">README</a>, <a href="CAPABILITIES.md">CAPABILITIES</a>, and each model's work-log.</div>
 
----
+</div>
 
 ## The Kernel Visualizer — where every millisecond goes
 
-Tlaloc ships a **multi-accelerator Kernel Visualizer** (`:maestro:visualizeModel`):
-it breaks any serving artifact down into its compiled operations and hardware
-kernels, maps **every GPU kernel launch onto the model pipeline**, and compares
-optimizations side by side — offline, in pure Kotlin, as a single self-contained
-HTML report with zero CDN dependencies. CUDA, TPU and Metal profiles render in
-the same five tabs.
+The captures above come from Tlaloc's **multi-accelerator Kernel Visualizer**
+(`:maestro:visualizeModel`): it breaks any serving artifact into its compiled operations and hardware
+kernels, maps **every GPU kernel launch onto the model pipeline**, and compares optimizations side by
+side — offline, in pure Kotlin, as a single self-contained HTML report with zero CDN dependencies.
+CUDA, TPU and Metal profiles render in the same five tabs.
 
 [:material-chart-box: Open the live interactive report](viz/qwen4-v17-kernels.html){ .md-button .md-button--primary }
 
-The demo above is a **real report**, not a mockup: live Nsight Systems captures
-of Qwen4-35B-A3B NVFP4 + DFlash2 on the GB10 (17 compiled entries, prefill and
-decode, plus a before/after comparison). Zoom the timeline, click any kernel,
-switch tabs — it is the same artifact the CLI produces.
-
-### 1 · Model map — every kernel, every layer
-
-Every launch mapped to the pipeline (`Embed → Gated Residual → Dense GEMM →
-Gated DeltaNet → Indexer Top-K → Sparse Attention → MoE NVFP4 → XLA Glue / PLE →
-LM Head & Draft`), a stacked time bar per layer, and a Layer Inspector with the
-chronological kernel waterfall, launch offsets, source-file pointers, grid/block
-geometry, registers and shared memory.
-
-![Model map and per-layer breakdown](images/kernel-visualizer/01-model-map.png)
-
-### 2 · GPU timeline — a 60 FPS zoomable waterfall
-
-Perfetto-style canvas with a minimap scrubber, layer brackets, search
-highlighting and lane grouping (stream / subsystem / kernel origin). Clicking a
-bar opens the Launch Inspector: demangled signature, timestamps, gap before
-launch, grid × block, registers/thread, shared memory, program ID.
-
-![Interactive GPU timeline](images/kernel-visualizer/02-gpu-timeline.png)
-
-### 3 · Kernels & bottlenecks
-
-Subsystem donut, kernel-time treemap, and a sortable table with launch counts,
-total/mean/min/max latency, share bars and diagnostic badges (`var` for high
-latency spread, register-pressure flags).
-
-![Kernels and bottlenecks](images/kernel-visualizer/03-kernels-bottlenecks.png)
-
-### 4 · Static blueprint — works without a GPU
-
-From the artifact alone: weight memory by subsystem and dtype, the compiled
-entry ladder with `dot_general` counts and estimated GFLOPs, and the StableHLO
-op inspector tracing every custom call from the MLIR bodies.
-
-![Static blueprint and weights](images/kernel-visualizer/04-blueprint-weights.png)
-
-### 5 · Compare / diff — before vs after
-
-Two profiles unlock the diff tab: milliseconds saved, speedup factor, launches
-eliminated, diverging subsystem waterfalls, and kernel-by-kernel
-`ELIMINATED / NEW / FASTER / SLOWER` attribution. The screenshot compares v15b
-(901.9 ms, 2,339 launches) against v17 (698.0 ms, 2,049): **−203.9 ms, 1.29×
-faster, −290 launches**.
-
-![Before/after comparison](images/kernel-visualizer/05-compare-diff.png)
+The demo is a **real report**, not a mockup: live Nsight Systems captures of Qwen4-35B-A3B NVFP4 +
+DFlash2 on the GB10 (17 compiled entries, prefill and decode, plus a before/after comparison). Zoom
+the timeline, click any kernel, switch tabs — it is the same artifact the CLI produces.
 
 ### What the visualizer measures
 
 | Group | Stats |
 |---|---|
-| **Per layer** | kernel time stacked by subsystem, for every layer (`Embed`, `L0..Ln`, `LM Head`, `Draft`); chronological kernel waterfall with launch offsets |
+| **Per layer** | kernel time stacked by subsystem for every layer (`Embed`, `L0..Ln`, `LM Head`, `Draft`); chronological kernel waterfall with launch offsets |
 | **Per kernel** | launch count, total / mean / min / max latency, share of step, grid × block geometry, registers per thread, shared memory (VMEM on TPU, TG mem on Metal), demangled signature, source-file hint, gap before launch, CUDA graph / program ID |
 | **Subsystems** | donut + treemap shares: Gated DeltaNet, attention, MoE, indexer, residual streams, XLA glue, embed/head, draft |
 | **Diagnostics** | `var` badge for high min/max spread (imbalanced routing, growing KV), register-pressure badges (≥ 240 regs/thread caps occupancy) |
@@ -236,6 +286,44 @@ faster, −290 launches**.
 | **With XLA dumps** | exact bytes accessed and FLOPs per kernel → GB/s and TFLOPS attribution |
 | **Compare / diff** | ms saved, × speedup, launches eliminated, per-subsystem deltas, per-kernel `ELIMINATED / NEW / FASTER / SLOWER` |
 | **Accelerators** | CUDA (Nsight `.sqlite`), TPU (XProf / Chrome traces: MXU utilization, VMEM, ICI collectives), Metal — same UI, adapted labels |
+
+### The five tabs
+
+=== "1 · Model map"
+
+    Every launch mapped to the pipeline, a stacked time bar per layer, and a Layer Inspector with
+    the chronological kernel waterfall, launch offsets, source-file pointers, grid/block geometry,
+    registers and shared memory.
+
+    ![Model map and per-layer breakdown](images/kernel-visualizer/01-model-map.png)
+
+=== "2 · GPU timeline"
+
+    A 60 FPS zoomable canvas waterfall with a minimap scrubber, layer brackets, search highlighting
+    and lane grouping. Clicking a bar opens the Launch Inspector.
+
+    ![Interactive GPU timeline](images/kernel-visualizer/02-gpu-timeline.png)
+
+=== "3 · Kernels & bottlenecks"
+
+    Subsystem donut, kernel-time treemap, and a sortable table with launch counts, latency spread,
+    share bars and diagnostic badges.
+
+    ![Kernels and bottlenecks](images/kernel-visualizer/03-kernels-bottlenecks.png)
+
+=== "4 · Static blueprint"
+
+    From the artifact alone, no GPU needed: weight memory by subsystem and dtype, the entry ladder
+    with GFLOPs, and the StableHLO op inspector.
+
+    ![Static blueprint and weights](images/kernel-visualizer/04-blueprint-weights.png)
+
+=== "5 · Compare / diff"
+
+    Two profiles unlock the diff: ms saved, × speedup, launches eliminated, and per-kernel
+    `ELIMINATED / NEW / FASTER / SLOWER` attribution (v15b → v17: −203.9 ms, 1.29×, −290 launches).
+
+    ![Before/after comparison](images/kernel-visualizer/05-compare-diff.png)
 
 [:material-book-open: Full visualizer guide](KERNEL_VISUALIZER.md){ .md-button }
 
@@ -249,5 +337,5 @@ git clone https://github.com/pedronahum/tlaloc && cd tlaloc
 ```
 
 The [serving runbook](SERVING_RUNBOOK.md) covers the bigger models, the
-[getting-started guide](GETTING_STARTED.md) the library, and
-[examples](examples/index.md) the training side.
+[getting-started guide](GETTING_STARTED.md) the library, and [examples](examples/index.md) the
+training side.
