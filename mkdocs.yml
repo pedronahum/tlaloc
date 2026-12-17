@@ -79,6 +79,7 @@ hooks:
 
 nav:
   - Home: README.md
+  - Models: MODELS.md
   - Get started:
     - Getting started: GETTING_STARTED.md
     - FAQ: FAQ.md

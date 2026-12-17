@@ -244,6 +244,11 @@ saveCheckpoint(path, model, optimizer, state)   // one safetensors file
 
 ## Serving
 
+> **→ [The models page](https://pedronahum.github.io/tlaloc/models/)** — every supported
+> model with its measured numbers, and a live, interactive Kernel Visualizer demo
+> (real GB10 Nsight captures of Qwen4-35B-A3B: where every kernel goes, millisecond by
+> millisecond).
+
 Kotlin reads a Hugging Face checkpoint and writes a serving artifact: StableHLO
 prefill and decode programs, the weights as safetensors, and a manifest. Three
 runtimes load it without a JVM, and one inside the JVM — **for a v1/v2 artifact**.
