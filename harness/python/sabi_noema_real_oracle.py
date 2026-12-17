@@ -94,7 +94,9 @@ def main():
     state = {}
     for shard in shards:
         for k, v in load_file(str(args.checkpoint / shard)).items():
-            if k.startswith("model.visual."):
+            # Vision tower and MTP head are not part of the target-only greedy
+            # reference: verified speculation preserves the target distribution.
+            if k.startswith("model.visual.") or k.startswith("mtp."):
                 continue
             state[k] = v
         print(f"read {shard}: {len(state)} tensors, MemAvailable {mem_available_gib():.1f} GiB", flush=True)
@@ -108,9 +110,19 @@ def main():
     del state
     import gc
     gc.collect()
+    # Non-persistent buffers (the rotary tables) were built on meta and are not
+    # in the state dict; give them real data before the move, then rebuild them
+    # in FP32 on the device (the move narrows them to bf16 with the rest).
+    model.model.language_model.rotary_emb = q35.Qwen3_5TextRotaryEmbedding(config=text_config)
+    model = model.to(dtype=torch.bfloat16, device="cuda").eval()
+    model.model.language_model.rotary_emb = q35.Qwen3_5TextRotaryEmbedding(config=text_config).to("cuda")
+    print(f"loaded {n_tensors} tensors to CUDA bf16", flush=True)
+    # Quantization round-trip on device, after the bf16 move: for nvfp4 the
+    # dequantized weights stay FP32 (the serving kernel dequantizes in fp32
+    # against bf16 activations); a later global cast would re-narrow them.
     if args.weight_quant in ("int8", "fp8", "nvfp4"):
         n_q = 0
-        e2m1 = torch.tensor([0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0])
+        e2m1 = torch.tensor([0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0], device="cuda")
         with torch.no_grad():
             for name, p in model.named_parameters():
                 if ".layers." in name and name.endswith(".weight") and p.dim() == 2:
@@ -128,7 +140,7 @@ def main():
                     else:
                         rows, cols = w.shape
                         amax = w.abs().max()
-                        s2 = (amax / (6.0 * 448.0)) if amax > 0 else torch.tensor(1.0)
+                        s2 = (amax / (6.0 * 448.0)) if amax > 0 else torch.tensor(1.0, device="cuda")
                         g = w.reshape(rows, cols // 16, 16)
                         gmax = g.abs().amax(dim=-1, keepdim=True)
                         sb = (gmax / 6.0 / s2).clamp(max=448.0).to(torch.float8_e4m3fn).float()
@@ -144,16 +156,9 @@ def main():
                             bd = torch.where(upd, d, bd)
                         sign = torch.where(x < 0, -1.0, 1.0)
                         deq = e2m1[best] * sign * step
-                        p.copy_(deq.reshape(rows, cols).to(p.dtype))
+                        p.data = deq.reshape(rows, cols)
                     n_q += 1
         print(f"{args.weight_quant} round-tripped {n_q} layer linears", flush=True)
-    # Non-persistent buffers (the rotary tables) were built on meta and are not
-    # in the state dict; give them real data before the move, then rebuild them
-    # in FP32 on the device (the move narrows them to bf16 with the rest).
-    model.model.language_model.rotary_emb = q35.Qwen3_5TextRotaryEmbedding(config=text_config)
-    model = model.to(dtype=torch.bfloat16, device="cuda").eval()
-    model.model.language_model.rotary_emb = q35.Qwen3_5TextRotaryEmbedding(config=text_config).to("cuda")
-    print(f"loaded {n_tensors} tensors to CUDA bf16", flush=True)
 
     if acfg is not None:
         adapter = load_file(str(args.checkpoint / "loopres_adapter" / "adapter.safetensors"))

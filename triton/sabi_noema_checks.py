@@ -21,6 +21,7 @@ With --perturb the last expected id is wrong, so the run must fail.
 import argparse
 import json
 import sys
+import time
 
 from sequence_client import SequenceClient
 
@@ -38,6 +39,22 @@ def median(xs):
     return xs[len(xs) // 2] if xs else float("nan")
 
 
+def gen_spec(client, corrid, prompt, max_new):
+    """Greedy ids for a speculative model: one generate call (the backend verifies
+    drafts internally; empty-token continuation is not a v5 request). Prefill is
+    timed with a separate one-token sequence; the decode step is the remaining
+    wall time spread over the tokens after the first."""
+    t0 = time.perf_counter()
+    ids = list(client.generate_tokens(corrid, prompt, max_new, start=True, end=True))
+    wall = (time.perf_counter() - t0) * 1e3
+    t1 = time.perf_counter()
+    client.generate_tokens(corrid + 100000, prompt, 1, start=True, end=True)
+    prefill = (time.perf_counter() - t1) * 1e3
+    n_rest = max(1, len(ids) - 1)
+    steps = [max(0.0, wall - prefill) / n_rest] * n_rest
+    return ids, prefill, steps, None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--http", default="localhost:8000")
@@ -48,6 +65,9 @@ def main():
     ap.add_argument("--gap", type=float, default=0.25)
     ap.add_argument("--repeat", type=int, default=3)
     ap.add_argument("--perturb", action="store_true")
+    ap.add_argument("--speculative", action="store_true",
+                    help="the model verifies drafts (v5): no LOGITS output; ids come from "
+                         "NEXT_TOKENS and the near-tie rule uses the oracle's logits only")
     args = ap.parse_args()
 
     with open(args.fixture) as fh:
@@ -61,7 +81,9 @@ def main():
             want = list(p["generatedTokens"])
             if args.perturb:
                 want[-1] += 1
-            ids, _, _, logits = client.generate(corrid, p["promptTokens"], max_new)
+            ids, _, _, logits = (gen_spec(client, corrid, p["promptTokens"], max_new)
+                                 if args.speculative else
+                                 client.generate(corrid, p["promptTokens"], max_new))
             n = next((i for i, (a, b) in enumerate(zip(ids, want)) if a != b), len(want))
             if n == len(want):
                 check(ids == want, f"{proto} {p['kind']} prompt ({len(p['promptTokens'])} tokens): {n} of {max_new} ids equal the oracle's")
@@ -80,8 +102,9 @@ def main():
                 f"(oracle margin {omargin:.4f}, tlaloc's choice {ogap:.4f} below the oracle's top; "
                 f"limits {args.margin}/{args.gap})",
             )
-            worst = max(abs(a - b) for i in range(n) for a, b in zip(logits[i], p["logits"][i]))
-            print(f"     worst |logit difference| over the agreeing prefix: {worst:.4f}")
+            if logits is not None:
+                worst = max(abs(a - b) for i in range(n) for a, b in zip(logits[i], p["logits"][i]))
+                print(f"     worst |logit difference| over the agreeing prefix: {worst:.4f}")
 
     if not args.perturb and args.repeat > 0:
         client = SequenceClient(args.grpc, args.model, "grpc")
@@ -89,7 +112,9 @@ def main():
             prefills, steps = [], []
             for _ in range(args.repeat):
                 corrid += 1
-                _, pre, st, _ = client.generate(corrid, p["promptTokens"], max_new)
+                _, pre, st, _ = (gen_spec(client, corrid, p["promptTokens"], max_new)
+                                 if args.speculative else
+                                 client.generate(corrid, p["promptTokens"], max_new))
                 prefills.append(pre)
                 steps.extend(st)
             step = median(steps)

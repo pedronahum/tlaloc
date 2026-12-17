@@ -116,7 +116,7 @@ against an independent reference (Hugging Face transformers or vLLM), and every 
 <div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">182.6<small>ms</small></span><span class="tl-cap">2274 kernel launches per decode step</span></div>
 </div>
 <div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:62%"></i></span><span>62.4%</span></div><div class="tl-sub"><span>GDN</span><span class="tl-bar"><i style="width:24%"></i></span><span>23.9%</span></div><div class="tl-sub"><span>Attn</span><span class="tl-bar"><i style="width:7%"></i></span><span>7.0%</span></div></div>
-<p class="tl-note">Qwen3.8-27B's backbone with a recurrent core: layers 16–47 run twice, an FP32 router mixes the banked hidden states, pass 2 keeps its own KV and state pools. Gate: 47/48 oracle tokens.</p>
+<p class="tl-note">Qwen3.8-27B's backbone with a recurrent core: layers 16–47 run twice, an FP32 router mixes the banked hidden states, pass 2 keeps its own KV and state pools. NVFP4 linears reach 7.0 tok/s at the bandwidth ceiling; gate 47/48 oracle tokens.</p>
 <div class="tl-cta"><a href="https://github.com/pedronahum/tlaloc/blob/main/docs/work-log/sabi-noema-progress.md">Work-log →</a><span>·</span><a href="viz/sabi.html">Interactive kernel report →</a></div>
 </div>
 
@@ -196,7 +196,7 @@ against an independent reference (Hugging Face transformers or vLLM), and every 
 <div class="tl-stat"><span class="tl-label">GPU kernel time</span><span class="tl-value">228.5<small>ms</small></span><span class="tl-cap">1333 kernel launches per decode step</span></div>
 </div>
 <div class="tl-subs"><div class="tl-sub"><span>GEMM</span><span class="tl-bar"><i style="width:65%"></i></span><span>64.8%</span></div><div class="tl-sub"><span>GDN</span><span class="tl-bar"><i style="width:23%"></i></span><span>23.0%</span></div><div class="tl-sub"><span>Attn</span><span class="tl-bar"><i style="width:7%"></i></span><span>6.9%</span></div></div>
-<p class="tl-note">The dense qwen3_5 backbone: 155 MB of state per sequence at any context, against 128 KiB per token of KV for its 16 attention layers. FP8 weights serve it at 15.5 tok/s.</p>
+<p class="tl-note">The dense qwen3_5 backbone: 155 MB of state per sequence at any context, against 128 KiB per token of KV for its 16 attention layers. NVFP4 + MTP(3 drafts) decodes at 20.4 tok/s, ~2.4 tokens accepted per verify.</p>
 <div class="tl-cta"><a href="SERVING_ARCHITECTURE.md">Serving architecture →</a><span>·</span><a href="viz/qwen38.html">Interactive kernel report →</a></div>
 </div>
 

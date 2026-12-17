@@ -311,7 +311,7 @@ class LoopResSchedule:
         h = self._run_layers(range(0, self.loop_start), embeds, self.cache_base, pe,
                              masks_base, text_pos, cache_position)
         bank = {"pre": h}
-        norm_bank = {"pre": self.router.key_norm(h)}
+        norm_bank = {"pre": self.router.key_norm(h)} if self.router is not None else {}
 
         def run_pass(r, h_in, routed):
             for s in range(self.num_sb):
@@ -322,7 +322,8 @@ class LoopResSchedule:
                                         self.cache_pass[r - 1], pe, masks_pass[r - 1],
                                         text_pos, cache_position)
                 bank[(r, s)] = h_in
-                norm_bank[(r, s)] = self.router.key_norm(h_in)
+                if self.router is not None:
+                    norm_bank[(r, s)] = self.router.key_norm(h_in)
             return h_in
 
         h1 = run_pass(1, h, routed=False)
@@ -337,7 +338,7 @@ class LoopResSchedule:
         h = self.lm.norm(h)
         logits = self.head(h)
         self.offset += T
-        if probe:
+        if probe and self.router is not None:
             last = lambda t: t[0, -1, :8].float().tolist()
             self.probes = {
                 "hPre": last(bank["pre"]),

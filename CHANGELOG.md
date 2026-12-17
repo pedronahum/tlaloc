@@ -13,6 +13,16 @@ and in [`DIFFKTX_SPEC.md`](DIFFKTX_SPEC.md).
 
 ### Added
 
+- **Dense-model performance: NVFP4 + MTP.** Sabi-Noema-1.5 and Qwen3.8-27B were
+  bandwidth-bound dense 27B decodes (2.9 / 4.3 tok/s bf16). NVFP4 linears
+  (`-PweightQuant=nvfp4`, the fused FP4 GEMM path) take Sabi to 141 ms / 7.0 tok/s ×1
+  (~270 GB/s, the GB10 ceiling; gate passed with a documented 1.0-logit 4-bit tie band),
+  and Qwen3.8-27B with NVFP4 + MTP(3 drafts) to 49 ms / 20.4 tok/s ×1 (~2.4 tokens accepted
+  per verify; gate passed, speculative mode, 2.5 band). Oracles mirror `Nvfp4Quantizer`
+  exactly and keep dequantized weights fp32; `sabi_noema_checks.py --speculative` reads
+  NEXT_TOKENS for v5 models; negative controls fail at every band.
+  `docs/work-log/dense-perf-progress.md` has the table and certification notes.
+
 - **Sabi-Noema-1.5 (LoopRes).** The decode graph runs `sabicap/sabi-noema-1.5` — Qwen3.8-27B
   (`qwen3_5`) whose core layers 16..47 run twice, an FP32 router replacing the hidden state
   before each second-pass superblock of 4 layers and at the pass exit with a per-token,
