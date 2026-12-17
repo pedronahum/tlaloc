@@ -39,9 +39,12 @@ description: Every model Tlaloc runs, measured on one NVIDIA DGX Spark — each 
 .tl-showcase .tl-shot img { display:block; width:100%; height:auto; }
 .tl-showcase .tl-shotcap { font:400 clamp(9.5px,1.4vw,11px)/1.5 var(--mono); color:var(--dim); margin-top:-4px; }
 .tl-showcase .tl-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:14px 12px; padding-top:14px; border-top:1px solid var(--line2); }
-.tl-showcase .tl-stat { display:flex; flex-direction:column; gap:3px; }
+.tl-showcase .tl-stat { display:flex; flex-direction:column; gap:3px; container-type:inline-size; }
 .tl-showcase .tl-stat .tl-label { font:500 clamp(9px,1.3vw,10.5px)/1.3 var(--mono); letter-spacing:.12em; text-transform:uppercase; color:var(--gold-deep); }
-.tl-showcase .tl-stat .tl-value { font-family:var(--serif); font-size:clamp(1.25rem,3.2vw,1.8rem); font-weight:400; color:var(--text); line-height:1.1; white-space:nowrap; }
+.tl-showcase .tl-stat .tl-value { font-family:var(--serif); font-size:clamp(1.15rem,3.2vw,1.8rem); font-weight:400; color:var(--text); line-height:1.1; white-space:nowrap; }
+/* Size the value against its own tile, not the viewport: a nowrap value+unit
+   must never spill into the neighbouring tile at mid widths. */
+@supports (font-size: 1cqw) { .tl-showcase .tl-stat .tl-value { font-size:clamp(1.05rem,11cqw,1.8rem); } }
 .tl-showcase .tl-stat .tl-value small { font-family:var(--mono); font-size:.55em; color:var(--muted); margin-left:4px; }
 .tl-showcase .tl-stat .tl-cap { font:400 clamp(10px,1.5vw,11.5px)/1.45 var(--sans); color:var(--dim); }
 .tl-showcase .tl-subs { display:flex; flex-direction:column; gap:5px; }
