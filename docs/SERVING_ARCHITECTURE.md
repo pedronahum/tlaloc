@@ -34,8 +34,9 @@ DXIR is Tlaloc's graph IR: typed tensors, one `OpKind` per node. Two routes
 lead into it.
 
 **A HuggingFace checkpoint.** `HfDecoderGraph` (in `:ir`) reads the
-checkpoint's `config.json` through an `HfModelFamily` (Llama, Qwen3, Muse
-Glimmer, Qwen3.5) and builds the decoder directly with `DxirBuilder`, one graph per
+checkpoint's `config.json` through an `HfModelFamily` (Llama, Qwen3, Granite,
+Muse Glimmer, Ripple, Qwen3.5 — dense and MoE, including the LoopRes derivative
+Sabi-Noema-1.5 — Xing4.0, Qwen4-Exp) and builds the decoder directly with `DxirBuilder`, one graph per
 compiled entry:
 
 ```
