@@ -2479,8 +2479,14 @@ object HfDecoderGraph {
                     val final = reshape(rmsNorm(q, weight(DecoderWeightRole.Draft(DraftPart.NORM)), listOf(n, d), plusOne = draftPlusOne), b, t2, d)
                     val hidden = reshape(slice(final, listOf(0, 1, 0), listOf(b, t2, d)), rowsK, d)
                     val logits = draftHead(hidden)
-                    val candidates = op(OpKind.TOP_K, listOf(logits), iT(rowsK, top), attrs = mapOf("k" to top))
-                    val unary = op(OpKind.TAKE_ALONG, listOf(logits, candidates), DxirType(F32, listOf(rowsK, top)))
+                    // XLA's buffer assignment refuses a slice feeding the TopK custom-call once the
+                    // draft head fuses into it ("BufferAllocation::Slice not assigned for instruction
+                    // slice.N at index {}") — the LoopRes prefill graph fuses that way, the decode one
+                    // does not. A barrier materializes the logits (already read by TAKE_ALONG below)
+                    // so the selector's top-k reads an assigned buffer instead of a fused slice.
+                    val logitsRow = op(OpKind.OPTIMIZATION_BARRIER, listOf(logits), logits.type)
+                    val candidates = op(OpKind.TOP_K, listOf(logitsRow), iT(rowsK, top), attrs = mapOf("k" to top))
+                    val unary = op(OpKind.TAKE_ALONG, listOf(logitsRow, candidates), DxirType(F32, listOf(rowsK, top)))
                     // Map restricted draft-head tail rows back to their true vocabulary ids for the selector codebooks and output.
                     val vocabCandidates = if (config.mtpDraftVocabTail == 0) {
                         candidates
