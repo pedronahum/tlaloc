@@ -1857,7 +1857,12 @@ object HfDecoderGraph {
                     net.records?.let { extraOut["recurrentRecords$l$recSuffix"] = it }
                     net.convRecords?.let { extraOut["convRecords$l$recSuffix"] = it }
                     val hOut = mlp(op(OpKind.ADD, listOf(hIn, net.out), hIn.type), l, layerSpec)
-                    if (dflash != null && l in dflash.targetLayers) draftTaps += hOut
+                    // Under LoopRes a core layer runs once per pass; the draft reads the FINAL
+                // pass's hidden state, so tap only that execution (or the single one
+                // outside the core).
+                if (dflash != null && l in dflash.targetLayers &&
+                    (recSuffix.isNotEmpty() || m.loopRes == null || l < m.loopRes.loopStart || l >= m.loopRes.loopEnd)
+                ) draftTaps += hOut
                     return hOut
                 }
                 val windowed = spec.isWindowed(l)
@@ -1870,7 +1875,12 @@ object HfDecoderGraph {
                 )
                 emit(kc, vc)
                 val hOut = mlp(hAttn, l, layerSpec)
-                if (dflash != null && l in dflash.targetLayers) draftTaps += hOut
+                // Under LoopRes a core layer runs once per pass; the draft reads the FINAL
+                // pass's hidden state, so tap only that execution (or the single one
+                // outside the core).
+                if (dflash != null && l in dflash.targetLayers &&
+                    (recSuffix.isNotEmpty() || m.loopRes == null || l < m.loopRes.loopStart || l >= m.loopRes.loopEnd)
+                ) draftTaps += hOut
                 return hOut
             }
 

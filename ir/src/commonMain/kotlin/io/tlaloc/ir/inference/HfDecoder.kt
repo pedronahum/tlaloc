@@ -3068,7 +3068,10 @@ data class DFlash2Config(
             val causal = (root["is_causal"] as? JsonBool)?.value ?: refuse("no is_causal")
             val useGemmaNorm = (root["use_gemma_norm"] as? JsonBool)?.value ?: false
             if ((root["attention_bias"] as? JsonBool)?.value == true) refuse("attention_bias = true")
-            val theta = (root["rope_theta"] as? JsonNumber)?.value ?: refuse("no rope_theta")
+            // The stock Qwen3.8 drafter spells rope_theta under rope_parameters (HF 5.x).
+            val theta = (root["rope_theta"] as? JsonNumber)?.value
+                ?: ((root["rope_parameters"] as? JsonObject)?.get("rope_theta") as? JsonNumber)?.value
+                ?: target.ropeTheta
             if (theta != target.ropeTheta) refuse("rope_theta = $theta, the target's is ${target.ropeTheta}")
             val hiddenAct = (root["hidden_act"] as? JsonString)?.value
             if (hiddenAct != "silu") refuse("hidden_act = '$hiddenAct'")
