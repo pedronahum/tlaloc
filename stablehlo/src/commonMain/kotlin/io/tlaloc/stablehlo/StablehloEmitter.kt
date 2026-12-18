@@ -6157,6 +6157,18 @@ internal class StablehloEmitter(
             val den = v("stablehlo.add $tsum, ${bc(fc("1.0E-20"), ty(), emptyList(), tR)} : ${tR.toMlir()}")
             val norm = v("stablehlo.divide $topv, ${bc(den, tR, listOf(0), tRK)} : ${tRK.toMlir()}")
             wts = v("stablehlo.multiply $norm, ${bc(fc(p.routedScale.toFloat().toString()), ty(), emptyList(), tRK)} : ${tRK.toMlir()}")
+        } else if (p.logitBias) {
+            // NemoChonk route_logit_space: select by logits + bias (logit space), weigh by the
+            // UNBIASED sigmoid(logits) at the chosen ids, normalized (+ 1e-20) and scaled.
+            val biasOp = ops[biasAt]
+            val sel = v("stablehlo.add ${ops[1]}, ${bc(biasOp, ty(eR), listOf(1), tRE)} : ${tRE.toMlir()}")
+            val probs = v("stablehlo.logistic ${ops[1]} : ${tRE.toMlir()}")
+            val (ti, topv) = topKRows(sel, probs)
+            topi = ti
+            val tsum = v("stablehlo.reduce($topv init: ${fc("0.0")}) applies stablehlo.add across dimensions = [1] : (${tRK.toMlir()}, $fS) -> ${tR.toMlir()}")
+            val den = v("stablehlo.add $tsum, ${bc(fc("1.0E-20"), ty(), emptyList(), tR)} : ${tR.toMlir()}")
+            val norm = v("stablehlo.divide $topv, ${bc(den, tR, listOf(0), tRK)} : ${tRK.toMlir()}")
+            wts = v("stablehlo.multiply $norm, ${bc(fc(p.routedScale.toFloat().toString()), ty(), emptyList(), tRK)} : ${tRK.toMlir()}")
         } else {
             val lmax = v("stablehlo.reduce(${ops[1]} init: ${fc(negInfLiteral(f32))}) applies stablehlo.maximum across dimensions = [1] : (${tRE.toMlir()}, $fS) -> ${tR.toMlir()}")
             val shifted = v("stablehlo.subtract ${ops[1]}, ${bc(lmax, tR, listOf(0), tRE)} : ${tRE.toMlir()}")
@@ -6180,10 +6192,21 @@ internal class StablehloEmitter(
             topi = v("stablehlo.select $held, $local, ${bc(ic(0), ty(d = i32), emptyList(), tRKi)} : $pK, ${tRKi.toMlir()}")
             wts = v("stablehlo.select $held, $wts, ${bc(fc("0.0"), ty(), emptyList(), tRK)} : $pK, ${tRK.toMlir()}")
         }
-        // The expert operands, without a sigmoid routing's bias or an expert-parallel offset.
-        val tail = (if (p.sigmoidBias) 1 else 0) + (if (p.expertParallel) 1 else 0)
+        // The expert operands, without a sigmoid/logit-bias routing's bias or an expert-parallel offset.
+        val tail = (if (p.sigmoidBias || p.logitBias) 1 else 0) + (if (p.expertParallel) 1 else 0)
         val expertOps = ops.dropLast(tail)
         val expertNodes = node.operands.dropLast(tail)
+
+        // NemoChonk's squared-ReLU experts lower only via the gathered form so far; the
+        // while-loop / ragged-dot / NVFP4-kernel paths still compute silu(g)*u. Refuse rather
+        // than emit the wrong activation (the prefill lowering is the next step).
+        if (p.squaredReluClamp != null && (p.nvfp4 || p.raggedDot || pairs > MOE_GATHER_PAIRS)) {
+            throw IllegalArgumentException(
+                "MOE_EXPERTS activation=squared_relu_clamped lowers only via the gathered form " +
+                    "(pairs <= $MOE_GATHER_PAIRS, not ragged_dot or NVFP4); got pairs=$pairs, " +
+                    "ragged=${p.raggedDot}, nvfp4=${p.nvfp4}. The prefill while-loop/ragged lowering is pending.",
+            )
+        }
 
         if (p.nvfp4) {
             // The CUDA kernel tlaloc_moe_fp4 (triton/kernels/moe_fp4.cu): each expert used read once per 8 of its rows.
@@ -6580,11 +6603,28 @@ internal class StablehloEmitter(
             }
             return y
         }
-        val gu = project(ops[2], guT, if (q) ops[3] else null, if (q) node.operands[3].type else null, xp, 2 * inter, h)
         val tPI = ty(pairs, inter)
-        val g = v("stablehlo.slice $gu [0:$pairs, 0:$inter] : (${ty(pairs, 2 * inter).toMlir()}) -> ${tPI.toMlir()}")
-        val u = v("stablehlo.slice $gu [0:$pairs, $inter:${2 * inter}] : (${ty(pairs, 2 * inter).toMlir()}) -> ${tPI.toMlir()}")
-        var act = v("stablehlo.multiply ${v("stablehlo.multiply $g, ${v("stablehlo.logistic $g : ${tPI.toMlir()}")} : ${tPI.toMlir()}")}, $u : ${tPI.toMlir()}")
+        var act: String
+        if (p.squaredReluClamp != null) {
+            // NemoChonk: up-only gateUp [E, I, H]; activation relu(clamp·tanh(x/clamp))².
+            val clampVal = p.squaredReluClamp!!
+            val up = project(ops[2], guT, if (q) ops[3] else null, if (q) node.operands[3].type else null, xp, inter, h)
+            fun splat(c: String): String {
+                val s = v("stablehlo.constant dense<$c> : $fS")
+                return v("stablehlo.broadcast_in_dim $s, dims = [] : ($fS) -> ${tPI.toMlir()}")
+            }
+            val cB = splat(clampVal.toFloat().toString())
+            val scaled = v("stablehlo.divide $up, $cB : ${tPI.toMlir()}")
+            val th = v("stablehlo.tanh $scaled : ${tPI.toMlir()}")
+            val clamped = v("stablehlo.multiply $cB, $th : ${tPI.toMlir()}")
+            val relu = v("stablehlo.maximum $clamped, ${splat("0.0")} : ${tPI.toMlir()}")
+            act = v("stablehlo.multiply $relu, $relu : ${tPI.toMlir()}")
+        } else {
+            val gu = project(ops[2], guT, if (q) ops[3] else null, if (q) node.operands[3].type else null, xp, 2 * inter, h)
+            val g = v("stablehlo.slice $gu [0:$pairs, 0:$inter] : (${ty(pairs, 2 * inter).toMlir()}) -> ${tPI.toMlir()}")
+            val u = v("stablehlo.slice $gu [0:$pairs, $inter:${2 * inter}] : (${ty(pairs, 2 * inter).toMlir()}) -> ${tPI.toMlir()}")
+            act = v("stablehlo.multiply ${v("stablehlo.multiply $g, ${v("stablehlo.logistic $g : ${tPI.toMlir()}")} : ${tPI.toMlir()}")}, $u : ${tPI.toMlir()}")
+        }
         if (wdt != f32) {
             // The down projection reads the activation in the compute dtype, as the loop form's dot does.
             val nar = v("stablehlo.convert $act : (${tPI.toMlir()}) -> ${ty(pairs, inter, d = wdt).toMlir()}")

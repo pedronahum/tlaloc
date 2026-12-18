@@ -205,7 +205,14 @@ proven crux) → GPU lowering → MXFP4/MTP → oracle + gate + certs.
   `consolidated.safetensors.index.json`; the head sanity check uses the Megatron
   `output.weight` for NemoChonk. `NemoChonkIngestionTest` green (tiny params.json +
   consolidated-shard fixture → NemoChonk config).
+- **GPU lowering started (squared-ReLU experts, decode path):** `StablehloEmitter.emitMoeExperts`
+  gains a `LOGIT_BIAS` routing branch (select by logits+bias, weight unbiased sigmoid) and a
+  squared-ReLU activation branch in the gathered form (up-only `[E,I,H]`,
+  `relu(clamp·tanh(x/clamp))²` via tanh/maximum/multiply). A guard refuses squared-ReLU in the
+  while-loop/ragged/NVFP4 paths (still SwiGLU) rather than emit the wrong activation.
+  **`PjrtNemoChonkMoeTest` green on the GB10** (device parity vs the interpreter, decode-sized).
 - **Next:** `NemoChonkNames`→`DecoderWeightRole` roles (new parts for GDP conv/decay/beta/
   gate, DSA indexer, latent down/up/norm, wide-residual read/write/retention); the graph
   emission for the heterogeneous layers (GDP mixer + conv/gate, latent MoE assembly, DSA,
-  wide-residual retention); GPU lowering; MXFP4/MTP; oracle + gate + certs.
+  wide-residual retention); squared-ReLU prefill lowering (while-loop/ragged) + DSA GPU
+  lowering; MXFP4/MTP; oracle + gate + certs.
