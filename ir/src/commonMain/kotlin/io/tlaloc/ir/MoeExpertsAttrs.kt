@@ -76,6 +76,14 @@ object MoeExpertsAttrs {
         val routed: Int = 0,
         /** The ragged-dot form moves rows into expert order and back by one-hot matmuls ([PERMUTE]). */
         val oneHotPermute: Boolean = false,
+        /**
+         * NemoChonk squared-ReLU no-gate experts ([ACTIVATION] = [SQUARED_RELU_CLAMPED]): gateUp
+         * is up-only `[E, I, H]` and the activation is `relu(clamp·tanh(x/clamp))²` with this
+         * clamp (null = the default SwiGLU `silu(g)*u` over `[E, 2I, H]`).
+         */
+        val squaredReluClamp: Double? = null,
+        /** NemoChonk routing ([ROUTING] = [LOGIT_BIAS]): select by logits+bias, weight unbiased sigmoid. */
+        val logitBias: Boolean = false,
     ) {
         /** The router's width: every expert, wherever it lives. */
         val routedExperts: Int get() = if (routed > 0) routed else experts
@@ -126,6 +134,16 @@ object MoeExpertsAttrs {
     /** The `routing` attribute's value for sigmoid routing with a selection bias. */
     const val SIGMOID_BIAS = "sigmoid_bias"
 
+    /** The `routing` attribute's value for NemoChonk logit-space bias routing. */
+    const val LOGIT_BIAS = "logit_bias"
+
+    /** The `activation` attribute and its NemoChonk value (squared-ReLU, no gate). */
+    const val ACTIVATION = "activation"
+    const val SQUARED_RELU_CLAMPED = "squared_relu_clamped"
+    /** The `clamp` attribute: the squared-ReLU soft-clamp scale (default 16). */
+    const val CLAMP = "clamp"
+    const val DEFAULT_CLAMP = 16.0
+
     /** The operand index of gateUp, down and their scales (-1 unquantized). */
     fun gateUpScaleIndex(p: Parsed) = if (p.quantized) 3 else -1
     fun downIndex(p: Parsed) = if (p.quantized) 4 else 3
@@ -175,13 +193,16 @@ object MoeExpertsAttrs {
         require(op.op == OpKind.MOE_EXPERTS) { "$layer: MoeExpertsAttrs.parse called on ${op.op}" }
         val routing = op.attrs["routing"] as? String
         if (routing != null) {
-            require(routing == SIGMOID_BIAS) { "$layer: MOE_EXPERTS routing is '$SIGMOID_BIAS' or absent (softmax), got '$routing'" }
+            require(routing == SIGMOID_BIAS || routing == LOGIT_BIAS) {
+                "$layer: MOE_EXPERTS routing is '$SIGMOID_BIAS', '$LOGIT_BIAS' or absent (softmax), got '$routing'"
+            }
             val bias = op.operands.last().type
             val withoutBias = DxirOp(op.id, op.op, op.operands.dropLast(1), op.attrs - "routing" - "routed_scale", op.types, op.sharding, op.regions)
             val p = parseShapes(withoutBias, layer, ep)
             require(bias == io.tlaloc.ir.DxirType(F32, listOf(p.routedExperts))) { "$layer: MOE_EXPERTS router bias must be f32 [${p.routedExperts}], got $bias" }
             val scale = (op.attrs["routed_scale"] as? Number)?.toDouble() ?: 1.0
-            return p.copy(sigmoidBias = true, routedScale = scale)
+            return if (routing == LOGIT_BIAS) p.copy(logitBias = true, routedScale = scale)
+            else p.copy(sigmoidBias = true, routedScale = scale)
         }
         if (op.operands.size == 8 || op.operands.size == 15) return parseNvfp4(op, layer)
         require(op.operands.size == 4 || op.operands.size == 6) {
@@ -202,10 +223,17 @@ object MoeExpertsAttrs {
         val eRouted = logits.dims[1]
         // Expert parallel: the weights hold a slice of the router's experts.
         val e = if (ep) gu.dims[0] else eRouted
-        require(gu.rank == 3 && gu.dims[0] == e && e in 1..eRouted && gu.dims[2] == h && gu.dims[1] % 2 == 0) {
-            "$layer: MOE_EXPERTS gateUp must be [$e, 2I, $h], got ${gu.dims}"
+        val activation = op.attrs[ACTIVATION] as? String
+        require(activation == null || activation == SQUARED_RELU_CLAMPED) {
+            "$layer: MOE_EXPERTS $ACTIVATION is '$SQUARED_RELU_CLAMPED' or absent (SwiGLU), got '$activation'"
         }
-        val i = gu.dims[1] / 2
+        val squaredRelu = activation == SQUARED_RELU_CLAMPED
+        val clamp = if (squaredRelu) (op.attrs[CLAMP] as? Number)?.toDouble() ?: DEFAULT_CLAMP else null
+        require(gu.rank == 3 && gu.dims[0] == e && e in 1..eRouted && gu.dims[2] == h &&
+            (if (squaredRelu) gu.dims[1] >= 1 else gu.dims[1] % 2 == 0)) {
+            "$layer: MOE_EXPERTS gateUp must be [$e, ${if (squaredRelu) "I" else "2I"}, $h], got ${gu.dims}"
+        }
+        val i = if (squaredRelu) gu.dims[1] else gu.dims[1] / 2
         require(down.dims == listOf(e, h, i)) { "$layer: MOE_EXPERTS down must be [$e, $h, $i], got ${down.dims}" }
         require(x.dtype == F32 || x.dtype == BF16) { "$layer: MOE_EXPERTS x is f32 or bf16, got ${x.dtype}" }
         if (quantized) {
@@ -223,11 +251,13 @@ object MoeExpertsAttrs {
         val k = (op.attrs["top_k"] as? Number)?.toInt()
             ?: throw IllegalArgumentException("$layer: MOE_EXPERTS needs an integer top_k attribute")
         require(k in 1..eRouted) { "$layer: MOE_EXPERTS top_k $k must be in 1..$eRouted" }
-        require(op.attrs.keys - LOWERING_ATTRS == setOf("top_k")) { "$layer: MOE_EXPERTS takes only top_k, got ${op.attrs.keys}" }
+        require(op.attrs.keys - LOWERING_ATTRS - ACTIVATION - CLAMP == setOf("top_k")) {
+            "$layer: MOE_EXPERTS takes only top_k (and activation/clamp), got ${op.attrs.keys}"
+        }
         require(op.types.size == 1 && op.type == io.tlaloc.ir.DxirType(F32, listOf(r, h))) {
             "$layer: MOE_EXPERTS returns f32 [$r, $h], got ${op.types}"
         }
-        return Parsed(r, h, e, i, k, quantized, routed = if (ep) eRouted else 0)
+        return Parsed(r, h, e, i, k, quantized, routed = if (ep) eRouted else 0, squaredReluClamp = clamp)
     }
 
     private fun parseNvfp4(op: DxirOp, layer: String): Parsed {

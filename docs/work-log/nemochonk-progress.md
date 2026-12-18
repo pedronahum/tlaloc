@@ -129,8 +129,12 @@ the family (the graph builder is deeply nested; components first keeps each step
 
 ## Phase 2 remaining (prioritized)
 
-1. **Latent MoE experts** — squared-ReLU no-gate expert op/kernel + latent down/up/norm
-   assembly + shared expert + shortcut (router done).
+1. **Latent MoE experts** — squared-ReLU no-gate expert **op DONE** (host): `MOE_EXPERTS`
+   gains `activation=squared_relu_clamped` (+`clamp`, up-only `[E,I,H]` gateUp) and
+   `routing=logit_bias`; `MoeWalk.experts` + `DxirInterpreter` handle them (defaults keep
+   SwiGLU paths). `NemoChonkMoeWalkTest` green (walk + op vs manual ref); existing MoE tests
+   green. **Pending:** GPU StableHLO lowering + CUDA kernel for squared-ReLU; the latent
+   down/up/norm assembly + shared expert + shortcut in the family emission.
 2. **DSA indexer** — DeepSeek-V3.2-style (the fork reuses `deepseek_v2.Indexer`), NOT
    tlaloc's chunk-based Qwen4 indexer. From `Indexer.forward`: `q=wq_b(q_input_norm(x))`
    `[tokens,n_head=4,head_dim=128]`; fused `wk_weights_proj(x)` splits into `k[128]` +

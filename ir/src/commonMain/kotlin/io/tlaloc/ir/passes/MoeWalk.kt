@@ -37,18 +37,39 @@ internal object MoeWalk {
         sharedWeight: DoubleArray? = null,
         // Expert parallel: this op holds experts [expertOffset, expertOffset + e) of the router's eR.
         expertOffset: Int = 0,
+        // NemoChonk: squared-ReLU no-gate experts. When set, gateUp is up-only [E, I, H]
+        // (inter = I) and the activation is relu(clamp·tanh(x/clamp))² instead of silu(g)*u.
+        squaredReluClamp: Double? = null,
+        // NemoChonk routing: select top-k by logits+bias (logit space), weight by the
+        // UNBIASED sigmoid(logits), normalized and scaled. (sigmoidBias selects by sigmoid+bias.)
+        logitBias: Boolean = false,
     ): DoubleArray {
         val (r, h, e, inter, k) = p
         val eR = p.routedExperts
+        val guWidth = if (squaredReluClamp != null) inter else 2 * inter
         val y = DoubleArray(r * h)
         val probs = DoubleArray(eR)
-        val gu = DoubleArray(2 * inter)
+        val gu = DoubleArray(guWidth)
         val act = DoubleArray(inter)
         val acc = DoubleArray(h)
+        fun softClampSquare(v: Double): Double {
+            val c = squaredReluClamp!!
+            val clamped = c * kotlin.math.tanh(v / c)
+            val relu = if (clamped > 0.0) clamped else 0.0
+            return relu * relu
+        }
         for (row in 0 until r) {
             val top: List<Int>
             val weight: (Int) -> Double
-            if (p.sigmoidBias) {
+            if (logitBias) {
+                // NemoChonk route_logit_space: select by logits+bias, weigh by unbiased sigmoid.
+                val bias = routerBias ?: error("MoeWalk: logit-bias routing needs the router bias")
+                top = (0 until eR).sortedWith(compareByDescending<Int> { logits[row * eR + it] + bias[it] }.thenBy { it }).take(k)
+                for (j in 0 until eR) probs[j] = round(1.0 / (1.0 + exp(-logits[row * eR + j])))
+                var topSum = 0.0
+                for (j in top) topSum += probs[j]
+                weight = { ex -> round(round(probs[ex] / (topSum + 1e-20)) * p.routedScale) }
+            } else if (p.sigmoidBias) {
                 // DeepSeek's noaux_tc: choose by sigmoid + bias, weigh by the sigmoid, normalized and scaled.
                 for (j in 0 until eR) probs[j] = round(1.0 / (1.0 + exp(-logits[row * eR + j])))
                 val bias = routerBias ?: error("MoeWalk: sigmoid routing needs the router bias")
@@ -91,16 +112,18 @@ internal object MoeWalk {
                 val gu0 = if (ex < 0) sharedGateUp!! else gateUp
                 val dn0 = if (ex < 0) sharedDown!! else down
                 val exi = if (ex < 0) 0 else ex
-                for (o in 0 until 2 * inter) {
+                for (o in 0 until guWidth) {
                     var s = 0.0
-                    val base = (exi * 2 * inter + o) * h
+                    val base = (exi * guWidth + o) * h
                     for (c in 0 until h) s += gu0[base + c] * xRow[xBase + c]
-                    gu[o] = round(if (gateUpScale == null) s * gx else round(s) * gateUpScale[exi * 2 * inter + o])
+                    gu[o] = round(if (gateUpScale == null) s * gx else round(s) * gateUpScale[exi * guWidth + o])
                 }
                 var gh = 1.0
                 if (p.actFp4) {
                     val hf = FloatArray(inter) { o -> roundWeights(round(gu[o] / (1.0 + exp(-gu[o])) * gu[inter + o])).toFloat() }
                     gh = io.tlaloc.ir.Nvfp4MatmulAttrs.quantizeActivations(hf, 0, inter, act, 0).toDouble()
+                } else if (squaredReluClamp != null) {
+                    for (o in 0 until inter) act[o] = roundWeights(round(softClampSquare(gu[o])))
                 } else {
                     for (o in 0 until inter) {
                         val g = gu[o]
