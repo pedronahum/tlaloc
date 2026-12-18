@@ -74,4 +74,40 @@ class NemoChonkConfigTest {
             layers.take(6),
         )
     }
+
+    @Test
+    fun convertsToHfDecoderConfig() {
+        val cfg = load().toHfDecoderConfig()
+        assertEquals(HfModelFamily.NemoChonk, cfg.family)
+        assertEquals("NemoChonkForCausalLM", cfg.architecture)
+        assertEquals(3072, cfg.hiddenSize)
+        assertEquals(44, cfg.numLayers)
+        assertEquals(262144, cfg.vocabSize)
+        assertEquals("squared_relu", cfg.hiddenAct)
+        // GDP mixer with the Householder expansion.
+        assertEquals(3, cfg.linearAttention!!.numHouseholder)
+        assertEquals(128, cfg.linearAttention!!.keyHeadDim)
+        assertEquals(64, cfg.linearAttention!!.valueHeadDim)
+        // Latent squared-ReLU MoE with logit-bias routing.
+        assertEquals(768, cfg.moe!!.expertLatentDim)
+        assertEquals(MoeActivation.SQUARED_RELU_CLAMPED, cfg.moe!!.activation)
+        assertEquals(MoeRouting.LOGIT_BIAS, cfg.moe!!.routing)
+        assertEquals(3.16, cfg.moe!!.routedScale)
+        assertTrue(cfg.moe!!.shortcutMoe)
+        // DSA: top-2048, no RoPE.
+        assertEquals(2048, cfg.dsa!!.topk)
+        assertEquals(0, cfg.dsa!!.ropeDim)
+        // Wide residual with retention.
+        assertEquals(3, cfg.gatedResidual!!.streams)
+        assertTrue(cfg.gatedResidual!!.hasRetention)
+        assertEquals(0.999, cfg.gatedResidual!!.retentionInit)
+        // Heterogeneous layer specs.
+        val specs = cfg.layers!!
+        assertEquals(44, specs.size)
+        assertEquals(12, specs.count { it.mixer == TokenMixer.GATED_DELTA_NET && it.mlp == MlpKind.NONE })
+        assertEquals(20, specs.count { it.mixer == TokenMixer.GATED_DELTA_NET && it.mlp == MlpKind.MOE })
+        assertEquals(8, specs.count { it.mixer == TokenMixer.DSA && it.mlp == MlpKind.MOE })
+        assertEquals(4, specs.count { it.mixer == TokenMixer.NONE && it.mlp == MlpKind.DENSE })
+        assertTrue(specs.all { it.gatedResidual })
+    }
 }

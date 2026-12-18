@@ -2108,6 +2108,15 @@ public final class io/tlaloc/ir/inference/HfModelFamily$MuseGlimmer : io/tlaloc/
 	public fun refine (Lio/tlaloc/core/io/JsonObject;Lio/tlaloc/core/io/JsonObject;Lio/tlaloc/ir/inference/HfDecoderConfig;)Lio/tlaloc/ir/inference/HfDecoderConfig;
 }
 
+public final class io/tlaloc/ir/inference/HfModelFamily$NemoChonk : io/tlaloc/ir/inference/HfModelFamily {
+	public static final field INSTANCE Lio/tlaloc/ir/inference/HfModelFamily$NemoChonk;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDefaultLayer ()Lio/tlaloc/ir/inference/DecoderLayerSpec;
+	public fun getDefaultWeightDType ()Lio/tlaloc/core/DType;
+	public fun getExtraKeys ()Ljava/util/Set;
+	public fun hashCode ()I
+}
+
 public final class io/tlaloc/ir/inference/HfModelFamily$Qwen3 : io/tlaloc/ir/inference/HfModelFamily {
 	public static final field INSTANCE Lio/tlaloc/ir/inference/HfModelFamily$Qwen3;
 	public fun equals (Ljava/lang/Object;)Z
@@ -2428,6 +2437,7 @@ public final class io/tlaloc/ir/inference/MlaConfig {
 public final class io/tlaloc/ir/inference/MlpKind : java/lang/Enum {
 	public static final field DENSE Lio/tlaloc/ir/inference/MlpKind;
 	public static final field MOE Lio/tlaloc/ir/inference/MlpKind;
+	public static final field NONE Lio/tlaloc/ir/inference/MlpKind;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/tlaloc/ir/inference/MlpKind;
 	public static fun values ()[Lio/tlaloc/ir/inference/MlpKind;
@@ -2549,6 +2559,7 @@ public final class io/tlaloc/ir/inference/NemoChonkConfig {
 	public final fun getWideResidual ()Lio/tlaloc/ir/inference/NemoChonkConfig$WideResidual;
 	public fun hashCode ()I
 	public final fun layers ()Ljava/util/List;
+	public final fun toHfDecoderConfig ()Lio/tlaloc/ir/inference/HfDecoderConfig;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -2887,6 +2898,7 @@ public final class io/tlaloc/ir/inference/TokenMixer : java/lang/Enum {
 	public static final field DSA Lio/tlaloc/ir/inference/TokenMixer;
 	public static final field GATED_DELTA_NET Lio/tlaloc/ir/inference/TokenMixer;
 	public static final field MLA Lio/tlaloc/ir/inference/TokenMixer;
+	public static final field NONE Lio/tlaloc/ir/inference/TokenMixer;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/tlaloc/ir/inference/TokenMixer;
 	public static fun values ()[Lio/tlaloc/ir/inference/TokenMixer;

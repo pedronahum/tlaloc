@@ -131,6 +131,81 @@ data class NemoChonkConfig(
         return out
     }
 
+    /**
+     * Convert to an [HfDecoderConfig] for the decode graph: the trunk dims, the GDP / latent
+     * MoE / DSA / wide-residual sub-configs, and one [DecoderLayerSpec] per physical layer
+     * from [layers] (heterogeneous: mixer-only, mlp-only, or both). The graph emission for
+     * these layer kinds and the Megatron weight roles ([NemoChonkNames]) bind separately.
+     *
+     * The shared expert's intermediate is taken as [hiddenDim] (the dense-FFN width); verify
+     * against the checkpoint's `shared_experts` shapes when wiring the emission.
+     */
+    fun toHfDecoderConfig(): HfDecoderConfig {
+        val specs = layers().map { kind ->
+            when (kind) {
+                LayerKind.GDP_ONLY -> DecoderLayerSpec(mixer = TokenMixer.GATED_DELTA_NET, mlp = MlpKind.NONE, gatedResidual = true)
+                LayerKind.GDP_MOE -> DecoderLayerSpec(mixer = TokenMixer.GATED_DELTA_NET, mlp = MlpKind.MOE, gatedResidual = true)
+                LayerKind.DSA_MOE -> DecoderLayerSpec(mixer = TokenMixer.DSA, mlp = MlpKind.MOE, gatedResidual = true)
+                LayerKind.DENSE -> DecoderLayerSpec(mixer = TokenMixer.NONE, mlp = MlpKind.DENSE, gatedResidual = true)
+            }
+        }
+        return HfDecoderConfig(
+            architecture = "NemoChonkForCausalLM",
+            modelType = "nemochonk",
+            hiddenSize = dim,
+            intermediateSize = hiddenDim,
+            numLayers = specs.size,
+            numHeads = nHeads,
+            numKvHeads = nKvHeads,
+            headDim = headDim,
+            vocabSize = vocabSize,
+            rmsNormEps = normEps,
+            ropeTheta = ropeTheta,
+            maxPositionEmbeddings = maxPositionEmbeddings,
+            tieWordEmbeddings = tiedEmbeddings,
+            attentionBias = false,
+            torchDtype = "bfloat16",
+            ropeScalingType = null,
+            family = HfModelFamily.NemoChonk,
+            hiddenAct = ffnType,
+            layers = specs,
+            weightDType = io.tlaloc.core.BF16,
+            linearAttention = LinearAttentionConfig(
+                numKeyHeads = gdp.nQkHeads,
+                numValueHeads = gdp.nVHeads,
+                keyHeadDim = gdp.qkHeadDim,
+                valueHeadDim = gdp.vHeadDim,
+                convKernel = gdp.convKernelSize,
+                numHouseholder = gdp.numHouseholder,
+            ),
+            moe = MoeConfig(
+                numExperts = moe.numExperts,
+                topK = moe.numExpertsPerTok,
+                expertIntermediate = moe.expertHiddenDim,
+                sharedIntermediate = hiddenDim,
+                routing = MoeRouting.LOGIT_BIAS,
+                routedScale = moe.routedScale,
+                expertLatentDim = moe.expertLatentDim,
+                activation = MoeActivation.SQUARED_RELU_CLAMPED,
+                clamp = squaredReluTanhClampScale,
+                shortcutMoe = moe.shortcutMoePos1,
+            ),
+            dsa = DsaConfig(
+                heads = dsa.nHeads,
+                headDim = dsa.headDim,
+                topk = dsa.topk,
+                ropeDim = dsa.ropeHeadDim,
+                normEps = dsa.normEps,
+            ),
+            gatedResidual = GatedResidualConfig(
+                streams = wideResidual.numResiduals,
+                lowRank = 0,
+                retentionInit = wideResidual.retentionInit,
+                retentionMaxForget = wideResidual.retentionMaxForget,
+            ),
+        )
+    }
+
     companion object {
         fun parse(json: String): NemoChonkConfig =
             parse(parseJson(json) as? JsonObject ?: throw JsonException("NemoChonk: params.json is not an object"))

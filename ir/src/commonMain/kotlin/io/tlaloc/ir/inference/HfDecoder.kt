@@ -468,6 +468,9 @@ enum class MlpKind {
 
     /** Routed SwiGLU experts plus a gated shared expert ([MoeConfig]). */
     MOE,
+
+    /** No MLP: a mixer-only sublayer (NemoChonk's GDP-only layers). */
+    NONE,
 }
 
 /** What mixes a layer's tokens. */
@@ -486,6 +489,9 @@ enum class TokenMixer {
      * key, the top-[DsaConfig.topk] are selected, and MQA attention runs over just those.
      */
     DSA,
+
+    /** No token mixer: an MLP-only sublayer (NemoChonk's dense-FFN layers). */
+    NONE,
 }
 
 /** How a layer's attention sees the context. */
@@ -574,7 +580,7 @@ data class DecoderLayerSpec(
             "DecoderLayerSpec: an attention output gate comes from q_proj or from its own projection, not both"
         }
         require(
-            mixer == TokenMixer.ATTENTION || (
+            mixer == TokenMixer.ATTENTION || mixer == TokenMixer.DSA || (
                 attention == AttentionKind.FULL && !qkNorm && !queryGate && !attentionOutputGate &&
                     !postAttentionOutputNorm && !indexer && !valueResidual
                 ),
@@ -712,6 +718,7 @@ data class DecoderLayerSpec(
                 DecoderLayerPart.SHARED_EXPERT_GATE.takeIf { sharedExpertGate }, DecoderLayerPart.SHARED_DOWN_PROJ,
                 DecoderLayerPart.EXPERTS_GATE_UP, DecoderLayerPart.EXPERTS_DOWN,
             )
+            MlpKind.NONE -> emptyList()
         }
 
     /**
@@ -1460,6 +1467,28 @@ sealed class HfModelFamily(
         }
     }
 
+    /**
+     * `NemoChonkForCausalLM` (Mistral 5 Nano, `mistralai/NemoChonk-Nano-95B-A7B-Preview`):
+     * a hybrid of Gated DeltaProduct (GDP) mixers, DeepSeek-style sparse attention (DSA),
+     * latent squared-ReLU MoE and dense squared-ReLU FFN sublayers, over wide residual
+     * streams with retention. The checkpoint ships Mistral `params.json` (not HF
+     * `config.json`); [io.tlaloc.ir.inference.NemoChonkConfig.toHfDecoderConfig] converts it.
+     * Layers are heterogeneous (mixer-only / mlp-only / both), so [defaultLayer] is the
+     * common GDP+MoE form and the converter sets each layer's spec from the pattern.
+     */
+    data object NemoChonk : HfModelFamily("nemochonk", setOf("NemoChonkForCausalLM"), setOf("nemochonk")) {
+        override val defaultWeightDType: DType = BF16
+        override val defaultLayer: DecoderLayerSpec =
+            DecoderLayerSpec(mixer = TokenMixer.GATED_DELTA_NET, mlp = MlpKind.MOE, gatedResidual = true)
+        override val extraKeys: Set<String> = setOf(
+            "dim", "n_layers", "head_dim", "hidden_dim", "n_heads", "n_kv_heads", "rope_theta",
+            "norm_eps", "vocab_size", "tied_embeddings", "max_position_embeddings", "ffn_type",
+            "squared_relu_tanh_clamp_scale", "hybrid_layer_pattern", "layer_naming_convention",
+            "gdp", "dsa", "moe", "residual", "mtp", "quantization", "vision_encoder",
+            "unemb_logits_in_fp32", "converted",
+        )
+    }
+
     /** The intermediate size when the config states no `intermediate_size`, or null to refuse. */
     open fun intermediateSize(root: JsonObject): Int? = null
 
@@ -1568,7 +1597,7 @@ sealed class HfModelFamily(
         }
 
         /** Every family this repo reads. */
-        val ALL: List<HfModelFamily> get() = listOf(Llama, Qwen3, Granite, MuseGlimmer, Ricursive, Qwen3_5, Qwen3_5Moe, Xing4_0, Qwen4Exp)
+        val ALL: List<HfModelFamily> get() = listOf(Llama, Qwen3, Granite, MuseGlimmer, Ricursive, Qwen3_5, Qwen3_5Moe, Xing4_0, Qwen4Exp, NemoChonk)
 
         /** The family whose [architectures] contain [architecture], or null. */
         fun forArchitecture(architecture: String): HfModelFamily? =

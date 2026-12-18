@@ -186,3 +186,20 @@ The standard `HfDecoderConfig.parse` reads HF `config.json` keys; NemoChonk ship
 
 Order: config extensions → converter + name-map roles → graph emission (GDP first, the
 proven crux) → GPU lowering → MXFP4/MTP → oracle + gate + certs.
+
+### Done 2026-12-18 (converter + config extensions)
+- Config extensions (9b9cad34): `MoeConfig` latent/activation/clamp/shortcut,
+  `MoeRouting.LOGIT_BIAS`, `MoeActivation`, `GatedResidualConfig` retention (lowRank 0 for
+  the direct reader/writer), `TokenMixer.DSA` + `DsaConfig` + `HfDecoderConfig.dsa`.
+- **Heterogeneous layers**: NemoChonk's 44 physical layers are mixer-only (12 GDP),
+  mlp-only (4 dense), or both (20 GDP+MoE, 8 DSA+MoE) — added `MlpKind.NONE` +
+  `TokenMixer.NONE` (+ `mlpParts` NONE branch, init allows DSA).
+- **`HfModelFamily.NemoChonk`** (+ in `ALL`): BF16, default GDP+MoE gated-residual layer,
+  the Mistral params.json extraKeys.
+- **`NemoChonkConfig.toHfDecoderConfig()`** converter: trunk dims + GDP/latent-MoE/DSA/
+  wide-residual sub-configs + one `DecoderLayerSpec` per physical layer from the pattern.
+  `NemoChonkConfigTest.convertsToHfDecoderConfig` green (3 tests). Shared-expert intermediate
+  taken as hiddenDim (verify vs checkpoint `shared_experts` shapes when wiring emission).
+- **Next:** `HfCheckpoint.open` params.json detection + `NemoChonkNames`→`DecoderWeightRole`
+  roles; the graph emission for the heterogeneous layers (GDP mixer + conv/gate, latent MoE
+  assembly, DSA, wide-residual retention); GPU lowering; MXFP4/MTP; oracle + gate + certs.
