@@ -217,6 +217,17 @@ proven crux) → GPU lowering → MXFP4/MTP → oracle + gate + certs.
   read/write/retention), their `partSlotName`s, the base `leaf` else-refusal, and
   `HfModelFamily.NemoChonk.leaf` Megatron spellings. Compiles clean; ABI re-dumped.
 
+### Roles generation DONE
+`DecoderLayerSpec.wideResidual` flag (set by the converter) routes the `parts` getter to a
+`nemoChonkParts` builder emitting the heterogeneous parts per layer kind (GDP mixer +
+wide-residual attn; DSA indexer + sparse-MQA; latent MoE + shortcut + wide-residual ffn;
+dense squared-ReLU up/down; mixer-only / mlp-only skip the absent sublayer). `nemoChonkDims`
+gives the weight shapes (GDP from the linear-attention config, latent MoE, DSA, wide-residual
+per-stream logits). `NemoChonkConfigTest.generatesHeterogeneousWeightRolesAndDims` green
+(4 tests): parts per layer kind, `HfDecoderNames.roles` carries them + trunk tensors,
+`expectedDims` correct. GDP projection/conv shapes to verify vs the checkpoint when wiring
+the emission.
+
 ### Graph emission design (the next build)
 The graph reads weights via `weightSlotSources(config)` → `DecoderWeightRole.Layer(l, part)`
 → `family.leaf(part)`. For NemoChonk:

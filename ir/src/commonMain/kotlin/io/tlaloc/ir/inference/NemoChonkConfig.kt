@@ -143,10 +143,10 @@ data class NemoChonkConfig(
     fun toHfDecoderConfig(): HfDecoderConfig {
         val specs = layers().map { kind ->
             when (kind) {
-                LayerKind.GDP_ONLY -> DecoderLayerSpec(mixer = TokenMixer.GATED_DELTA_NET, mlp = MlpKind.NONE, gatedResidual = true)
-                LayerKind.GDP_MOE -> DecoderLayerSpec(mixer = TokenMixer.GATED_DELTA_NET, mlp = MlpKind.MOE, gatedResidual = true)
-                LayerKind.DSA_MOE -> DecoderLayerSpec(mixer = TokenMixer.DSA, mlp = MlpKind.MOE, gatedResidual = true)
-                LayerKind.DENSE -> DecoderLayerSpec(mixer = TokenMixer.NONE, mlp = MlpKind.DENSE, gatedResidual = true)
+                LayerKind.GDP_ONLY -> DecoderLayerSpec(mixer = TokenMixer.GATED_DELTA_NET, mlp = MlpKind.NONE, gatedResidual = true, wideResidual = true)
+                LayerKind.GDP_MOE -> DecoderLayerSpec(mixer = TokenMixer.GATED_DELTA_NET, mlp = MlpKind.MOE, gatedResidual = true, wideResidual = true)
+                LayerKind.DSA_MOE -> DecoderLayerSpec(mixer = TokenMixer.DSA, mlp = MlpKind.MOE, gatedResidual = true, wideResidual = true)
+                LayerKind.DENSE -> DecoderLayerSpec(mixer = TokenMixer.NONE, mlp = MlpKind.DENSE, gatedResidual = true, wideResidual = true)
             }
         }
         return HfDecoderConfig(

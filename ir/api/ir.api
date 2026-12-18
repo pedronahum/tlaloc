@@ -1587,8 +1587,8 @@ public final class io/tlaloc/ir/inference/DecoderLayerPart : java/lang/Enum {
 
 public final class io/tlaloc/ir/inference/DecoderLayerSpec {
 	public fun <init> ()V
-	public fun <init> (Lio/tlaloc/ir/inference/TokenMixer;Lio/tlaloc/ir/inference/MlpKind;Lio/tlaloc/ir/inference/AttentionKind;Ljava/lang/Integer;ZZZZZZZZZZZZZZZ)V
-	public synthetic fun <init> (Lio/tlaloc/ir/inference/TokenMixer;Lio/tlaloc/ir/inference/MlpKind;Lio/tlaloc/ir/inference/AttentionKind;Ljava/lang/Integer;ZZZZZZZZZZZZZZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lio/tlaloc/ir/inference/TokenMixer;Lio/tlaloc/ir/inference/MlpKind;Lio/tlaloc/ir/inference/AttentionKind;Ljava/lang/Integer;ZZZZZZZZZZZZZZZZ)V
+	public synthetic fun <init> (Lio/tlaloc/ir/inference/TokenMixer;Lio/tlaloc/ir/inference/MlpKind;Lio/tlaloc/ir/inference/AttentionKind;Ljava/lang/Integer;ZZZZZZZZZZZZZZZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lio/tlaloc/ir/inference/TokenMixer;
 	public final fun component10 ()Z
 	public final fun component11 ()Z
@@ -1601,6 +1601,7 @@ public final class io/tlaloc/ir/inference/DecoderLayerSpec {
 	public final fun component18 ()Z
 	public final fun component19 ()Z
 	public final fun component2 ()Lio/tlaloc/ir/inference/MlpKind;
+	public final fun component20 ()Z
 	public final fun component3 ()Lio/tlaloc/ir/inference/AttentionKind;
 	public final fun component4 ()Ljava/lang/Integer;
 	public final fun component5 ()Z
@@ -1608,8 +1609,8 @@ public final class io/tlaloc/ir/inference/DecoderLayerSpec {
 	public final fun component7 ()Z
 	public final fun component8 ()Z
 	public final fun component9 ()Z
-	public final fun copy (Lio/tlaloc/ir/inference/TokenMixer;Lio/tlaloc/ir/inference/MlpKind;Lio/tlaloc/ir/inference/AttentionKind;Ljava/lang/Integer;ZZZZZZZZZZZZZZZ)Lio/tlaloc/ir/inference/DecoderLayerSpec;
-	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/DecoderLayerSpec;Lio/tlaloc/ir/inference/TokenMixer;Lio/tlaloc/ir/inference/MlpKind;Lio/tlaloc/ir/inference/AttentionKind;Ljava/lang/Integer;ZZZZZZZZZZZZZZZILjava/lang/Object;)Lio/tlaloc/ir/inference/DecoderLayerSpec;
+	public final fun copy (Lio/tlaloc/ir/inference/TokenMixer;Lio/tlaloc/ir/inference/MlpKind;Lio/tlaloc/ir/inference/AttentionKind;Ljava/lang/Integer;ZZZZZZZZZZZZZZZZ)Lio/tlaloc/ir/inference/DecoderLayerSpec;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/DecoderLayerSpec;Lio/tlaloc/ir/inference/TokenMixer;Lio/tlaloc/ir/inference/MlpKind;Lio/tlaloc/ir/inference/AttentionKind;Ljava/lang/Integer;ZZZZZZZZZZZZZZZZILjava/lang/Object;)Lio/tlaloc/ir/inference/DecoderLayerSpec;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAttention ()Lio/tlaloc/ir/inference/AttentionKind;
 	public final fun getAttentionOutputGate ()Z
@@ -1631,6 +1632,7 @@ public final class io/tlaloc/ir/inference/DecoderLayerSpec {
 	public final fun getSharedExpertGate ()Z
 	public final fun getSlidingWindow ()Ljava/lang/Integer;
 	public final fun getValueResidual ()Z
+	public final fun getWideResidual ()Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 	public final fun unsupported ()Ljava/util/List;

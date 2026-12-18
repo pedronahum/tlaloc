@@ -581,6 +581,12 @@ data class DecoderLayerSpec(
      * to every stream with weights of their own.
      */
     val gatedResidual: Boolean = false,
+    /**
+     * NemoChonk's wide residual: direct per-stream reader/writer/retention logits
+     * ([GatedResidualConfig.hasRetention]), not Qwen4's low-rank down/up/inject. The layer
+     * may be mixer-only ([MlpKind.NONE]) or mlp-only ([TokenMixer.NONE]).
+     */
+    val wideResidual: Boolean = false,
     /** The n-gram memory ([PleConfig]) is added to the streams before the token mixer. */
     val ple: Boolean = false,
     /** The attention keeps only the chunks its indexer selects ([IndexerConfig]). */
@@ -630,6 +636,10 @@ data class DecoderLayerSpec(
      */
     val parts: List<DecoderLayerPart>
         get() = buildList {
+            if (wideResidual) {
+                addAll(nemoChonkParts)
+                return@buildList
+            }
             if (gatedResidual) {
                 addAll(gatedResidualParts)
                 return@buildList
@@ -744,6 +754,67 @@ data class DecoderLayerSpec(
                 DecoderLayerPart.EXPERTS_GATE_UP, DecoderLayerPart.EXPERTS_DOWN,
             )
             MlpKind.NONE -> emptyList()
+        }
+
+    /**
+     * NemoChonk's heterogeneous wide-residual layer parts: a token-mixer sublayer
+     * (GDP or DSA, with its reader/writer/retention) and/or an MLP sublayer (latent
+     * squared-ReLU MoE or dense squared-ReLU FFN, with its own). Mixer-only layers
+     * ([MlpKind.NONE]) skip the MLP; mlp-only layers ([TokenMixer.NONE]) skip the mixer.
+     */
+    private val nemoChonkParts: List<DecoderLayerPart>
+        get() = buildList {
+            if (mixer != TokenMixer.NONE) {
+                addAll(
+                    listOf(
+                        DecoderLayerPart.WIDE_RES_ATTN_READ, DecoderLayerPart.WIDE_RES_ATTN_WRITE,
+                        DecoderLayerPart.WIDE_RES_ATTN_RETENTION, DecoderLayerPart.INPUT_LAYERNORM,
+                    ),
+                )
+                when (mixer) {
+                    TokenMixer.GATED_DELTA_NET -> addAll(
+                        listOf(
+                            DecoderLayerPart.GDP_Q_PROJ, DecoderLayerPart.GDP_K_PROJ, DecoderLayerPart.GDP_V_PROJ,
+                            DecoderLayerPart.GDP_Q_CONV1D, DecoderLayerPart.GDP_K_CONV1D, DecoderLayerPart.GDP_V_CONV1D,
+                            DecoderLayerPart.GDP_W_BETA, DecoderLayerPart.GDP_W_DECAY, DecoderLayerPart.GDP_WO_GATE,
+                            DecoderLayerPart.GDP_O_NORM, DecoderLayerPart.GDP_A_LOG, DecoderLayerPart.GDP_DT_BIAS,
+                            DecoderLayerPart.GDP_OUT_PROJ,
+                        ),
+                    )
+                    TokenMixer.DSA -> addAll(
+                        listOf(
+                            DecoderLayerPart.DSA_Q_INPUT_NORM, DecoderLayerPart.DSA_WQ_B, DecoderLayerPart.DSA_WK,
+                            DecoderLayerPart.DSA_WEIGHTS_PROJ, DecoderLayerPart.DSA_K_NORM,
+                            DecoderLayerPart.DSA_Q_PROJ, DecoderLayerPart.DSA_K_PROJ, DecoderLayerPart.DSA_V_PROJ,
+                            DecoderLayerPart.DSA_O_PROJ,
+                        ),
+                    )
+                    else -> {}
+                }
+            }
+            if (mlp != MlpKind.NONE) {
+                addAll(
+                    listOf(
+                        DecoderLayerPart.WIDE_RES_FFN_READ, DecoderLayerPart.WIDE_RES_FFN_WRITE,
+                        DecoderLayerPart.WIDE_RES_FFN_RETENTION, DecoderLayerPart.POST_ATTENTION_LAYERNORM,
+                    ),
+                )
+                when (mlp) {
+                    MlpKind.MOE -> addAll(
+                        listOf(
+                            DecoderLayerPart.ROUTER, DecoderLayerPart.ROUTER_BIAS,
+                            DecoderLayerPart.ROUTED_EXPERT_DOWN_PROJ, DecoderLayerPart.ROUTED_EXPERT_UP_PROJ,
+                            DecoderLayerPart.ROUTED_EXPERT_NORM,
+                            DecoderLayerPart.EXPERTS_GATE_UP, DecoderLayerPart.EXPERTS_DOWN,
+                            DecoderLayerPart.SHARED_UP_PROJ, DecoderLayerPart.SHARED_DOWN_PROJ,
+                            DecoderLayerPart.SHORTCUT_MOE_PRE_NORM, DecoderLayerPart.SHORTCUT_MOE_READ,
+                        ),
+                    )
+                    // Squared-ReLU dense FFN: up + down, no gate.
+                    MlpKind.DENSE -> addAll(listOf(DecoderLayerPart.UP_PROJ, DecoderLayerPart.DOWN_PROJ))
+                    else -> {}
+                }
+            }
         }
 
     /**
@@ -2675,6 +2746,7 @@ object HfDecoderNames {
 
     private fun layerDims(part: DecoderLayerPart, spec: DecoderLayerSpec, config: HfDecoderConfig): IntArray {
         if (spec.mixer == TokenMixer.MLA || spec.hyperConnections) mlaDims(part, spec, config)?.let { return it }
+        if (spec.wideResidual) nemoChonkDims(part, spec, config)?.let { return it }
         if (spec.gatedResidual) gatedResidualDims(part, config)?.let { return it }
         return when (part) {
             DecoderLayerPart.Q_PROJ -> intArrayOf(
@@ -2753,6 +2825,57 @@ object HfDecoderNames {
             DecoderLayerPart.PLE_CONV1D -> intArrayOf(w, 1, config.ple!!.convKernel)
             DecoderLayerPart.INDEXER_QK_PROJ -> config.indexer!!.let { intArrayOf((it.heads + 1) * it.headDim, h) }
             DecoderLayerPart.INDEXER_Q_NORM, DecoderLayerPart.INDEXER_K_NORM -> intArrayOf(config.indexer!!.headDim)
+            else -> null
+        }
+    }
+
+    /**
+     * The dims of NemoChonk's wide-residual / GDP / DSA / latent-MoE parts, else null.
+     * The GDP projection/conv shapes follow the linear-attention config; verify against the
+     * checkpoint's tensor shapes when wiring the emission (the Megatron layout).
+     */
+    private fun nemoChonkDims(part: DecoderLayerPart, spec: DecoderLayerSpec, config: HfDecoderConfig): IntArray? {
+        val h = config.hiddenSize
+        val streams = config.gatedResidual?.streams ?: 1
+        val la = config.linearAttention
+        val moe = config.moe
+        val dsa = config.dsa
+        return when (part) {
+            DecoderLayerPart.WIDE_RES_ATTN_READ, DecoderLayerPart.WIDE_RES_ATTN_WRITE, DecoderLayerPart.WIDE_RES_ATTN_RETENTION,
+            DecoderLayerPart.WIDE_RES_FFN_READ, DecoderLayerPart.WIDE_RES_FFN_WRITE, DecoderLayerPart.WIDE_RES_FFN_RETENTION,
+            DecoderLayerPart.SHORTCUT_MOE_READ,
+            -> intArrayOf(streams)
+            DecoderLayerPart.INPUT_LAYERNORM, DecoderLayerPart.POST_ATTENTION_LAYERNORM,
+            DecoderLayerPart.SHORTCUT_MOE_PRE_NORM,
+            -> intArrayOf(h)
+            DecoderLayerPart.GDP_Q_PROJ, DecoderLayerPart.GDP_K_PROJ -> intArrayOf(la!!.numKeyHeads * la!!.keyHeadDim, h)
+            DecoderLayerPart.GDP_V_PROJ -> intArrayOf(la!!.numValueHeads * la!!.valueHeadDim, h)
+            DecoderLayerPart.GDP_Q_CONV1D, DecoderLayerPart.GDP_K_CONV1D -> intArrayOf(la!!.numKeyHeads * la!!.keyHeadDim, 1, la!!.convKernel)
+            DecoderLayerPart.GDP_V_CONV1D -> intArrayOf(la!!.numValueHeads * la!!.valueHeadDim, 1, la!!.convKernel)
+            DecoderLayerPart.GDP_W_BETA, DecoderLayerPart.GDP_W_DECAY -> intArrayOf(la!!.numValueHeads, h)
+            DecoderLayerPart.GDP_WO_GATE -> intArrayOf(la!!.numValueHeads * la!!.valueHeadDim, h)
+            DecoderLayerPart.GDP_O_NORM -> intArrayOf(la!!.valueHeadDim)
+            DecoderLayerPart.GDP_A_LOG, DecoderLayerPart.GDP_DT_BIAS -> intArrayOf(la!!.numValueHeads)
+            DecoderLayerPart.GDP_OUT_PROJ -> intArrayOf(h, la!!.numValueHeads * la!!.valueHeadDim)
+            DecoderLayerPart.DSA_Q_INPUT_NORM -> intArrayOf(h)
+            DecoderLayerPart.DSA_WQ_B -> intArrayOf(dsa!!.heads * dsa!!.headDim, h)
+            DecoderLayerPart.DSA_WK -> intArrayOf(dsa!!.headDim, h)
+            DecoderLayerPart.DSA_WEIGHTS_PROJ -> intArrayOf(dsa!!.heads, h)
+            DecoderLayerPart.DSA_K_NORM -> intArrayOf(dsa!!.headDim)
+            DecoderLayerPart.DSA_Q_PROJ -> intArrayOf(config.numHeads * config.headDim, h)
+            DecoderLayerPart.DSA_K_PROJ, DecoderLayerPart.DSA_V_PROJ -> intArrayOf(config.numKvHeads * config.headDim, h)
+            DecoderLayerPart.DSA_O_PROJ -> intArrayOf(h, config.numHeads * config.headDim)
+            DecoderLayerPart.ROUTER -> intArrayOf(moe!!.numExperts, h)
+            DecoderLayerPart.ROUTER_BIAS -> intArrayOf(moe!!.numExperts)
+            DecoderLayerPart.ROUTED_EXPERT_DOWN_PROJ -> intArrayOf(moe!!.expertLatentDim!!, h)
+            DecoderLayerPart.ROUTED_EXPERT_UP_PROJ -> intArrayOf(h, moe!!.expertLatentDim!!)
+            DecoderLayerPart.ROUTED_EXPERT_NORM -> intArrayOf(moe!!.expertLatentDim!!)
+            DecoderLayerPart.EXPERTS_GATE_UP -> intArrayOf(moe!!.numExperts, moe!!.expertIntermediate, moe!!.expertLatentDim!!)
+            DecoderLayerPart.EXPERTS_DOWN -> intArrayOf(moe!!.numExperts, moe!!.expertLatentDim!!, moe!!.expertIntermediate)
+            DecoderLayerPart.SHARED_UP_PROJ -> intArrayOf(moe!!.sharedIntermediate, h)
+            DecoderLayerPart.SHARED_DOWN_PROJ -> intArrayOf(h, moe!!.sharedIntermediate)
+            DecoderLayerPart.UP_PROJ -> intArrayOf(config.intermediateSize, h)
+            DecoderLayerPart.DOWN_PROJ -> intArrayOf(h, config.intermediateSize)
             else -> null
         }
     }

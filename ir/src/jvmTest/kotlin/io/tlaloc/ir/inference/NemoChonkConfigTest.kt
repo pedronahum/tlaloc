@@ -1,6 +1,7 @@
 package io.tlaloc.ir.inference
 
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -109,5 +110,34 @@ class NemoChonkConfigTest {
         assertEquals(8, specs.count { it.mixer == TokenMixer.DSA && it.mlp == MlpKind.MOE })
         assertEquals(4, specs.count { it.mixer == TokenMixer.NONE && it.mlp == MlpKind.DENSE })
         assertTrue(specs.all { it.gatedResidual })
+        assertTrue(specs.all { it.wideResidual })
+    }
+
+    @Test
+    fun generatesHeterogeneousWeightRolesAndDims() {
+        val cfg = load().toHfDecoderConfig()
+        // Layer 0 is GDP-only: GDP mixer parts + wide-residual attn, no MLP parts.
+        val p0 = cfg.layer(0).parts
+        assertTrue(DecoderLayerPart.GDP_Q_PROJ in p0 && DecoderLayerPart.GDP_OUT_PROJ in p0)
+        assertTrue(DecoderLayerPart.WIDE_RES_ATTN_READ in p0 && DecoderLayerPart.WIDE_RES_ATTN_RETENTION in p0)
+        assertTrue(DecoderLayerPart.ROUTER !in p0 && DecoderLayerPart.UP_PROJ !in p0)
+        // Layer 5 is DSA+MoE: DSA indexer + MoE + wide-residual ffn.
+        val p5 = cfg.layer(5).parts
+        assertTrue(DecoderLayerPart.DSA_WQ_B in p5 && DecoderLayerPart.DSA_WEIGHTS_PROJ in p5)
+        assertTrue(DecoderLayerPart.ROUTER in p5 && DecoderLayerPart.ROUTED_EXPERT_DOWN_PROJ in p5)
+        assertTrue(DecoderLayerPart.WIDE_RES_FFN_WRITE in p5)
+        // A dense layer is mlp-only: up/down, no mixer parts.
+        val pDense = cfg.layers!!.withIndex().first { it.value.mixer == TokenMixer.NONE }.value.parts
+        assertTrue(DecoderLayerPart.UP_PROJ in pDense && DecoderLayerPart.DOWN_PROJ in pDense)
+        assertTrue(DecoderLayerPart.GDP_Q_PROJ !in pDense && DecoderLayerPart.DSA_WQ_B !in pDense)
+        // The roles list carries the parts plus the trunk tensors.
+        val roles = HfDecoderNames.roles(cfg)
+        assertTrue(DecoderWeightRole.EmbedTokens in roles && DecoderWeightRole.LmHead in roles)
+        assertTrue(DecoderWeightRole.Layer(0, DecoderLayerPart.GDP_Q_PROJ) in roles)
+        assertTrue(DecoderWeightRole.Layer(5, DecoderLayerPart.DSA_WQ_B) in roles)
+        // Dims: GDP q projection [keyHeads*keyHeadDim, hidden]; wide-residual read [streams].
+        assertContentEquals(intArrayOf(24 * 128, 3072), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.GDP_Q_PROJ), cfg))
+        assertContentEquals(intArrayOf(3), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.WIDE_RES_ATTN_READ), cfg))
+        assertContentEquals(intArrayOf(768, 3072), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(5, DecoderLayerPart.ROUTED_EXPERT_DOWN_PROJ), cfg))
     }
 }
