@@ -811,7 +811,8 @@ internal class StablehloEmitter(
         for (i in 0 until operandType.rank) {
             require(operandType.dims[i] == resultType.dims[offset + i] || operandType.dims[i] == 1) {
                 "broadcastIfNeeded: dim $i operand=${operandType.dims[i]} vs result=${resultType.dims[offset + i]} " +
-                    "is not broadcast-compatible (operand must match or be 1)"
+                    "is not broadcast-compatible (operand must match or be 1); " +
+                    "operand ${operandType.dims} result ${resultType.dims}"
             }
         }
         val bcast = synth()

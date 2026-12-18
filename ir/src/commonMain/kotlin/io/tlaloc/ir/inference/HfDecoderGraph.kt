@@ -849,10 +849,14 @@ object HfDecoderGraph {
                 rdO: Int? = null,
                 cos: DxirNode = cosT,
                 sin: DxirNode = sinT,
+                headsO: Int? = null,
+                kvHeadsO: Int? = null,
             ): Pair<Pair<DxirNode, DxirNode>, Pair<DxirNode, DxirNode>> {
                 val (c, sn) = ropeRows(pos, rdO, cos, sin)
-                return (bcastToHeads(c, config.numHeads, rdO) to bcastToHeads(sn, config.numHeads, rdO)) to
-                    (bcastToHeads(c, config.numKvHeads, rdO) to bcastToHeads(sn, config.numKvHeads, rdO))
+                val nh = headsO ?: config.numHeads
+                val nkv = kvHeadsO ?: config.numKvHeads
+                return (bcastToHeads(c, nh, rdO) to bcastToHeads(sn, nh, rdO)) to
+                    (bcastToHeads(c, nkv, rdO) to bcastToHeads(sn, nkv, rdO))
             }
             val ropeQK = if (anyRope) ropeAt(posFlat) else null
             val ropeQ = ropeQK?.first
@@ -2358,7 +2362,7 @@ object HfDecoderGraph {
                     val dSinT by lazy { const(dRope.second, DxirType(F32, listOf(ropePositions, drd))) }
                     val dCos: DxirNode = if (drd == rd) cosT else dCosT
                     val dSin: DxirNode = if (drd == rd) sinT else dSinT
-                    val (_, contextRope) = ropeAt(posFlat, drd, dCos, dSin)
+                    val (_, contextRope) = ropeAt(posFlat, drd, dCos, dSin, kvHeadsO = dnkv)
                     val tContext = DxirType(F32, listOf(r, dnkv, dhd))
                     val draftPools = ArrayList<DxirNode>(mtpPools)
                     // A draft layer with a ring (DecodeModelShape.draftWindowedKv) writes and reads
@@ -2416,7 +2420,7 @@ object HfDecoderGraph {
                     val endB = endQ
                     val lensQ = reshape(where(cmp(endB, const(lastCap + 1, iT(b, t2)), "GT"), const(lastCap + 1, iT(b, t2)), endB), n)
                     val tokensQ = concat(listOf(anchor, const(dflash.maskTokenId, iT(b, k))), 1)
-                    val (rq, rk) = ropeAt(posQFlat, drd, dCos, dSin)
+                    val (rq, rk) = ropeAt(posQFlat, drd, dCos, dSin, headsO = dnh, kvHeadsO = dnkv)
 
                     // 5. The layers, each sublayer inside its dynamic convolution.
                     val groups = d / dflash.convGroupSize

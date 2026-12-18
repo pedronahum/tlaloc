@@ -3056,7 +3056,13 @@ data class DFlash2Config(
             // else the target's rotaryDim (the spelling the Ripple draft was read with).
             val partial = (root["partial_rotary_factor"] as? JsonNumber)?.value
             if (partial != null && (partial <= 0.0 || partial > 1.0)) refuse("partial_rotary_factor = $partial")
-            val draftRotaryDim = if (partial != null) (draftHeadDim * partial).toInt() else target.rotaryDim
+            // A draft that states its own head_dim but no partial_rotary_factor rotates
+            // the whole head when that head_dim differs from the target's (the Qwen3
+            // drafter spelling: 128 against 256); one whose head_dim matches the target's
+            // reads the target's rotary width (the Ripple spelling).
+            val draftRotaryDim = if (partial != null) (draftHeadDim * partial).toInt()
+                else if (draftHeadDim > 0 && draftHeadDim != target.headDim) draftHeadDim
+                else target.rotaryDim
             if (draftRotaryDim < 2 || draftRotaryDim % 2 != 0) refuse("the draft's rotary width $draftRotaryDim is not a positive even number")
             // num_target_layers is optional (SGLang reads it as nullable); when given, the target's.
             for (o in listOf(root, settings)) {
