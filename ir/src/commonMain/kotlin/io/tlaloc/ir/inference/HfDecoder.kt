@@ -480,6 +480,12 @@ enum class TokenMixer {
 
     /** Multi-head latent attention ([MlaConfig]): paged attention over a pool of key/value latents. */
     MLA,
+
+    /**
+     * NemoChonk's DeepSeek-V3.2-style sparse attention ([DsaConfig]): an indexer scores every
+     * key, the top-[DsaConfig.topk] are selected, and MQA attention runs over just those.
+     */
+    DSA,
 }
 
 /** How a layer's attention sees the context. */
@@ -1800,6 +1806,8 @@ data class HfDecoderConfig(
     val ple: PleConfig? = null,
     /** Query-selective sparse attention, for a family with [DecoderLayerSpec.indexer] layers; null otherwise. */
     val indexer: IndexerConfig? = null,
+    /** NemoChonk's DeepSeek-style sparse attention, for [TokenMixer.DSA] layers; null otherwise. */
+    val dsa: DsaConfig? = null,
     /**
      * The format of the n-gram tables ([DecoderLayerPart.PLE_TABLE]): NONE (the default,
      * [weightDType]) or NVFP4, codes and an e4m3 scale per 16 values of a row and a tensor
@@ -3169,12 +3177,35 @@ data class MoeConfig(
     val routing: MoeRouting = MoeRouting.SOFTMAX,
     /** The routed experts' weights are multiplied by this (`routed_scaling_factor`). */
     val routedScale: Double = 1.0,
+    /**
+     * NemoChonk's latent MoE: the routed experts run in an [expertLatentDim] bottleneck
+     * (`routed_expert_down_proj` hidden→latent, experts, `routed_expert_norm` +
+     * `routed_expert_up_proj` latent→hidden). null = experts run in the hidden space.
+     */
+    val expertLatentDim: Int? = null,
+    /** The routed experts' activation: SwiGLU (gate+up) or NemoChonk's squared-ReLU (up only). */
+    val activation: MoeActivation = MoeActivation.SWIGLU,
+    /** The squared-ReLU soft-clamp scale (`squared_relu_tanh_clamp_scale`). */
+    val clamp: Double = 16.0,
+    /** NemoChonk's shortcut MoE path (`shortcut_moe_pos1`). */
+    val shortcutMoe: Boolean = false,
 ) {
     init {
         require(numExperts >= 1 && topK in 1..numExperts && expertIntermediate >= 1 && sharedIntermediate >= 1) {
             "MoeConfig: $numExperts experts, top $topK, intermediate $expertIntermediate, shared $sharedIntermediate"
         }
+        require(expertLatentDim == null || expertLatentDim >= 1) { "MoeConfig: expertLatentDim $expertLatentDim" }
+        require(clamp > 0.0) { "MoeConfig: clamp $clamp" }
     }
+}
+
+/** The routed experts' activation. */
+enum class MoeActivation {
+    /** `silu(gate) * up` (gate+up fused), the default. */
+    SWIGLU,
+
+    /** NemoChonk: `relu(clamp·tanh(x/clamp))²` over the up projection only (no gate). */
+    SQUARED_RELU_CLAMPED,
 }
 
 /** How a mixture of experts routes. */
@@ -3187,6 +3218,13 @@ enum class MoeRouting {
      * are their `s`, normalized to sum 1 and times [MoeConfig.routedScale] (DeepSeek-V3's noaux_tc).
      */
     SIGMOID_BIAS,
+
+    /**
+     * NemoChonk: the top k of `logits + bias` (logit space, [DecoderLayerPart.ROUTER_BIAS]); the
+     * weights are the **unbiased** `sigmoid(logits)` at the chosen ids, normalized to sum 1 and
+     * times [MoeConfig.routedScale] (`route_logit_space`, NORMALIZED_SIGMOID).
+     */
+    LOGIT_BIAS,
 }
 
 /**
@@ -3247,10 +3285,30 @@ data class HyperConnectionConfig(
  * rank [lowRank]. A final mix of the same form, without the injection, is
  * the head's input.
  */
-data class GatedResidualConfig(val streams: Int, val lowRank: Int) {
+data class GatedResidualConfig(
+    val streams: Int,
+    val lowRank: Int = 0,
+    /**
+     * NemoChonk's wide-residual retention (forget) gate: each stream's writer carries a
+     * `retention_logit` decaying the stream (`residual.wide_residual.retention`). null = no
+     * retention (Qwen4-Exp's gated residual). [retentionInit] is the init (0.999),
+     * [retentionMaxForget] the max forget (0.1). NemoChonk's reader/writer are direct
+     * per-stream logits (no low-rank down/up), so [lowRank] is 0 for it.
+     */
+    val retentionInit: Double? = null,
+    val retentionMaxForget: Double? = null,
+) {
     init {
-        require(streams >= 2 && lowRank >= 1) { "GatedResidualConfig: $streams streams of rank $lowRank" }
+        require(streams >= 2 && (lowRank >= 1 || retentionInit != null)) {
+            "GatedResidualConfig: $streams streams of rank $lowRank (lowRank >= 1, or retention for NemoChonk's direct reader/writer)"
+        }
+        require((retentionInit == null) == (retentionMaxForget == null)) {
+            "GatedResidualConfig: retentionInit and retentionMaxForget must be set together"
+        }
     }
+
+    /** Whether this is NemoChonk's wide residual with a retention gate. */
+    val hasRetention: Boolean get() = retentionInit != null
 }
 
 /**
@@ -3377,4 +3435,23 @@ data class IndexerConfig(val heads: Int, val headDim: Int, val budget: Int, val 
 
     /** The longest context in which every chunk is kept. */
     val denseContext: Int get() = budget + chunk - 1
+}
+
+/**
+ * NemoChonk's DeepSeek-V3.2-style sparse attention ([TokenMixer.DSA]): an indexer with
+ * [heads] query heads of [headDim] (from `wq_b(q_input_norm(x))`) and one MQA key head
+ * (`k_norm(wk(x))`, LayerNorm), per-head weights from `weights_proj`, scores
+ * `Σ_h w_h·relu(q_h·k)` ([io.tlaloc.ir.inference.dsaIndexScores]), the top-[topk] keys
+ * selected, MQA attention over just those. [ropeDim] 0 = no RoPE (NemoChonk `match_nope`).
+ */
+data class DsaConfig(
+    val heads: Int,
+    val headDim: Int,
+    val topk: Int,
+    val ropeDim: Int = 0,
+    val normEps: Double = 1e-6,
+) {
+    init {
+        require(heads >= 1 && headDim >= 1 && topk >= 1 && ropeDim >= 0 && ropeDim % 2 == 0) { "DsaConfig: $this" }
+    }
 }
