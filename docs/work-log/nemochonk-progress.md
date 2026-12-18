@@ -228,6 +228,14 @@ per-stream logits). `NemoChonkConfigTest.generatesHeterogeneousWeightRolesAndDim
 `expectedDims` correct. GDP projection/conv shapes to verify vs the checkpoint when wiring
 the emission.
 
+### Wide-residual components DONE
+`wideResidualRead` / `wideResidualWrite` (`NemoChonkOps.kt`) match the fork's
+`NemotronShortcutWideResidualConnection`: read mixes the streams by `sigmoid(read_logit)`
+(`Σ_k sigmoid(readLogit_k)·stream_k`, caller norms); write decays each stream by
+`retention_k = 1 − maxForget·sigmoid(−retentionLogit_k)` and adds `2·sigmoid(writeLogit_k)·update`.
+`NemoChonkWideResidualTest` green (2 tests vs a manual reference). These are the reader/writer
+ports the heterogeneous layer emission will call around each mixer/MLP sublayer.
+
 ### Graph emission design (the next build)
 The graph reads weights via `weightSlotSources(config)` → `DecoderWeightRole.Layer(l, part)`
 → `family.leaf(part)`. For NemoChonk:

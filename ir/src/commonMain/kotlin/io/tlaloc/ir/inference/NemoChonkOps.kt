@@ -171,3 +171,58 @@ fun DxirEmitter.dsaIndexScores(q: DxirNode, k: DxirNode, weights: DxirNode): Dxi
     val score3 = op(OpKind.MATMUL, listOf(w3, reluQk), DxirType(F32, listOf(tokens, 1, keys)))
     return reshape(score3, listOf(tokens, keys))
 }
+
+/**
+ * NemoChonk's wide-residual reader: mix the [streams] (`[rows, n*d]`) down to one
+ * backbone-width activation `Σ_k sigmoid(readLogit_k) · stream_k` (`[rows, d]`). The
+ * caller RMS-norms the result (the sublayer's input norm). Matches the fork's
+ * `NemotronShortcutWideResidualConnection.read` (before its norm).
+ */
+fun DxirEmitter.wideResidualRead(streams: DxirNode, readLogit: DxirNode): DxirNode {
+    val rows = streams.type.dims[0]
+    val nd = streams.type.dims[1]
+    val n = readLogit.type.dims[0]
+    val d = nd / n
+    fun bcast(x: DxirNode, to: List<Int>, dims: List<Int>): DxirNode =
+        op(OpKind.BROADCAST, listOf(x), DxirType(F32, to), attrs = mapOf("broadcast_dimensions" to dims))
+    val s3 = op(OpKind.RESHAPE, listOf(streams), DxirType(F32, listOf(rows, n, d)))
+    val factors = op(OpKind.SIGMOID, listOf(readLogit), DxirType(F32, listOf(n)))
+    val weighted = op(OpKind.MUL, listOf(s3, bcast(factors, listOf(rows, n, d), listOf(1))), DxirType(F32, listOf(rows, n, d)))
+    return op(OpKind.SUM, listOf(weighted), DxirType(F32, listOf(rows, d)), attrs = mapOf("reduction_dims" to listOf(1)))
+}
+
+/**
+ * NemoChonk's wide-residual writer: `Y_k = retention_k · stream_k + 2·sigmoid(writeLogit_k) · update`
+ * for every stream `k`, where `retention_k = 1 − maxForget·sigmoid(−retentionLogit_k)`
+ * (the forget gate; null [retentionLogit] = no decay). [streams] `[rows, n*d]`, [update]
+ * `[rows, d]`; returns the updated streams `[rows, n*d]`. Matches the fork's `write`.
+ */
+fun DxirEmitter.wideResidualWrite(
+    streams: DxirNode,
+    update: DxirNode,
+    writeLogit: DxirNode,
+    retentionLogit: DxirNode?,
+    maxForget: Float,
+): DxirNode {
+    val rows = streams.type.dims[0]
+    val nd = streams.type.dims[1]
+    val n = writeLogit.type.dims[0]
+    val d = nd / n
+    fun bcast(x: DxirNode, to: List<Int>, dims: List<Int>): DxirNode =
+        op(OpKind.BROADCAST, listOf(x), DxirType(F32, to), attrs = mapOf("broadcast_dimensions" to dims))
+    val t3 = DxirType(F32, listOf(rows, n, d))
+    var s3 = op(OpKind.RESHAPE, listOf(streams), t3)
+    if (retentionLogit != null) {
+        // retention = 1 - maxForget * sigmoid(-retentionLogit)
+        val neg = op(OpKind.NEG, listOf(retentionLogit), DxirType(F32, listOf(n)))
+        val sig = op(OpKind.SIGMOID, listOf(neg), DxirType(F32, listOf(n)))
+        val forget = op(OpKind.MUL, listOf(const(maxForget, DxirType(F32, listOf(n))), sig), DxirType(F32, listOf(n)))
+        val retention = op(OpKind.SUB, listOf(const(1f, DxirType(F32, listOf(n))), forget), DxirType(F32, listOf(n)))
+        s3 = op(OpKind.MUL, listOf(s3, bcast(retention, listOf(rows, n, d), listOf(1))), t3)
+    }
+    val write = op(OpKind.MUL, listOf(const(2f, DxirType(F32, listOf(n))), op(OpKind.SIGMOID, listOf(writeLogit), DxirType(F32, listOf(n)))), DxirType(F32, listOf(n)))
+    val upd3 = op(OpKind.RESHAPE, listOf(update), DxirType(F32, listOf(rows, 1, d)))
+    val add = op(OpKind.MUL, listOf(upd3, bcast(write, listOf(rows, n, d), listOf(1))), t3)
+    val y3 = op(OpKind.ADD, listOf(s3, add), t3)
+    return op(OpKind.RESHAPE, listOf(y3), DxirType(F32, listOf(rows, nd)))
+}

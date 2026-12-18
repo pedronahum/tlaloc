@@ -2835,6 +2835,8 @@ public final class io/tlaloc/ir/inference/NemoChonkOpsKt {
 	public static final fun gatedDeltaProduct (Lio/tlaloc/ir/DxirEmitter;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;I)Lkotlin/Pair;
 	public static final fun nemochonkRouter (Lio/tlaloc/ir/DxirEmitter;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;IF)Lkotlin/Pair;
 	public static final fun squaredReluClamped (Lio/tlaloc/ir/DxirEmitter;Lio/tlaloc/ir/DxirNode;F)Lio/tlaloc/ir/DxirNode;
+	public static final fun wideResidualRead (Lio/tlaloc/ir/DxirEmitter;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;)Lio/tlaloc/ir/DxirNode;
+	public static final fun wideResidualWrite (Lio/tlaloc/ir/DxirEmitter;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;F)Lio/tlaloc/ir/DxirNode;
 }
 
 public final class io/tlaloc/ir/inference/Nvfp4Quantizer {
