@@ -31,7 +31,7 @@ Sabi's LoopRes reads the core twice (~76 GB/step in bf16). At bf16, 347 ms/step 
 | **Sabi-Noema-1.5** | **NVFP4 + FP8 KV** | **140–142 ms** | **7.0–7.2** | passed, band 1.0/1.0 |
 | Qwen3.8-27B | bf16 | ~229 ms | 4.3 | — |
 | Qwen3.8-27B | FP8 weights + KV (prior) | 64 ms | 15.5 | — |
-| **Qwen3.8-27B** | **NVFP4 + MTP(3) + bf16 KV** | **49–50 ms** | **20.0–20.4** | passed, band 2.5/2.5, speculative |
+| **Qwen3.8-27B** | **NVFP4 + MTP(3) + FP8 KV** | **49–50 ms** | **20.0–20.4** | passed, band 2.5/2.5, speculative |
 | Qwen4-35B-A3B | NVFP4 MoE + DFlash2 | 27.9 ms | 84–104 | reference |
 
 Sabi NVFP4 at ~38 GB/step / 141 ms ≈ 270 GB/s: the bandwidth ceiling again — NVFP4
@@ -57,6 +57,32 @@ structurally ahead: MoE active params + a stronger draft, not a bytes problem.
 - `TLALOC_DETERMINISTIC=1` costs 3.8× on Sabi NVFP4 (531 ms vs 141 ms) — order-independent
   sums; the default non-deterministic kernels' run-to-run noise is what made early gate
   runs diverge at different tokens per protocol.
+
+## Concurrency and long context (slice 1, `triton/dense_perf_sweep.sh`)
+
+Steady-state TPOT (round 1), closed loop, 128-token prompts, 32 new tokens:
+
+| Model (best config) | ×1 | ×2 | ×4 | 8K TTFT | 32K TTFT / TPOT |
+|---|---|---|---|---|---|
+| Sabi NVFP4+FP8 KV | 145 ms | 9.9 tok/s | 16.0 tok/s | 22 s | 93 s / 156 ms |
+| Qwen3.8 NVFP4+MTP (stream) | 48 ms p50 (~20.8) | 10.4 tok/s | 15.6 tok/s | 22 s | 114 s / 46 ms p50 |
+| TwIL NVFP4+FP8 | 43 ms | 34.3 tok/s | 53.0 tok/s | 8.4 s | 92 s / 62 ms |
+| Ripple NVFP4+DFlash2 (stream) | 92 ms p50 (~10.8) | 4.2 tok/s | 7.0 tok/s | 31 s | 177 s / 489 ms |
+
+Speculative models' TPOT is bimodal in stream mode: accepted draft tokens cost ~the
+verify-step share (48/92 ms p50), rejects pay the full target step (148/372 ms p99).
+"tok/s in all" amortizes TTFT and rejects; the p50 is the accepted-token rate.
+
+**`mode=step` disables speculation**: one request per token with `max_tokens=1` needs no
+drafts, so speculative models measure their pure target step there. `mode=stream` (one
+request per turn) lets MTP/DFlash2 run; the ×1 gate timings (49 ms Qwen3.8) use it. The
+stream-mode sweeps for Qwen3.8/Ripple are in slice 2's chain.
+
+Two export-flag traps found: `-PkvDtype` accepts only `fp8` or blank (a `bf16` value fails
+the export — an earlier "bf16 KV" run silently re-gated the FP8-KV artifact, so the
+certified Qwen3.8 config is FP8 KV); `-Psampling=true` requires `mtpDraftTokens>0`.
+And `servedSloBench` streams through TritonClient: it needs a **decoupled** repository
+(the showcase gates use plain infer and work non-decoupled).
 
 ## Open
 
