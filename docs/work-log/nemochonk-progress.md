@@ -96,10 +96,27 @@ starts from a ZERO state (the slot is reset). The GDP crux is closed.
   trunk tensors in the real index parse, 0 unmapped**. Binding these to DecoderWeightRoles
   + the graph is Phase 2 (GDP/DSA-indexer/latent-MoE roles are new).
 
-## Next (Phase 2)
+## 2026-12-18 — Phase 2 started: graph components
 
-- Mistral output parser (reasoning `[THINK]` + `[TOOL_CALLS]` extraction).
-- Wire NemoChonkConfig + NemoChonkNames into an HfDecoderConfig family; new roles for
-  GDP / DSA indexer / latent MoE / wide-residual retention.
-- squared-ReLU kernel, latent MoE, MXFP4→NVFP4, GDP token-expansion in the graph.
-- Oracle (Mistral fork / mistral_common 2.0), serving gate, perf/quality certs.
+Building the NemoChonk graph as standalone, reference-verified components before wiring
+the family (the graph builder is deeply nested; components first keeps each step tested).
+
+- **Clamped squared-ReLU activation** (`squaredReluClamped`, `NemoChonkOps.kt`): composed
+  from existing ops — soft-clamp `16·tanh(x/16)` in f32 then `relu(x)²` (outputs ≤ 256).
+  Matches the fork's `NemotronShortcutClampedActivation` + `squared_relu`. `NemoChonkOpsTest`
+  green (f32 + bf16 vs a Double reference). Used by the dense FFN and the MoE experts.
+
+## Phase 2 remaining (prioritized)
+
+1. **GDP mixer** — token-expansion (proven, `GdnDeltaProductExpansionTest`) wrapped as a
+   reusable graph component + conv1d / decay / beta / l2norm / output-gate (reuse the
+   Qwen3.5 GDN emission). The novel mixer; highest value.
+2. **Latent MoE** — `routed_expert_{down,up}_proj` + latent norm, 512 experts top-10 in the
+   768 latent with squared-ReLU, shared expert, sigmoid router + bias, shortcut MoE.
+3. **DSA indexer** — top-2048 no-RoPE sparse attention (extend the Qwen4 indexer).
+4. **Wide-residual retention** — 3-stream hyper-connections + retention_logit forget gate.
+5. **Family integration** — `HfModelFamily.NemoChonk`, new DecoderWeightRoles, wire
+   NemoChonkConfig + NemoChonkNames into HfDecoderConfig; HfCheckpoint.open detects params.json.
+6. **MXFP4→NVFP4** expert dequant/conversion; **MTP** wiring.
+7. Mistral **output parser**; **oracle** (mistral_common 2.0 / fork), serving gate,
+   perf/quality certs; all supported-model lists.

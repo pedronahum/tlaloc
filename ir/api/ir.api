@@ -2725,6 +2725,10 @@ public final class io/tlaloc/ir/inference/NemoChonkNames$Tensor {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/tlaloc/ir/inference/NemoChonkOpsKt {
+	public static final fun squaredReluClamped (Lio/tlaloc/ir/DxirEmitter;Lio/tlaloc/ir/DxirNode;F)Lio/tlaloc/ir/DxirNode;
+}
+
 public final class io/tlaloc/ir/inference/Nvfp4Quantizer {
 	public static final field INSTANCE Lio/tlaloc/ir/inference/Nvfp4Quantizer;
 	public final fun nearest (F)I
