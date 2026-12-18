@@ -10,7 +10,7 @@ ROOT="$(cd "$HERE/.." && pwd)"
 KEY="${1:?usage: dense_quality.sh <sabi|q38>}"
 A="$HOME/.cache/tlaloc-artifacts"
 DIR="$A/dense-sweep-$KEY"
-OUT="$ROOT/build/dense-sweep/$KEY-quality"
+OUT="$ROOT/build/dense-sweep/$KEY-quality${QUAL_TAG:-}"
 NAME="$KEY-sweep"
 CONTAINER="tlaloc-quality-$KEY"
 DATA="$HOME/.cache/tlaloc-checkpoints/eval/MATH-500/test.jsonl"
@@ -32,6 +32,7 @@ case "$KEY" in
     ;;
   *) echo "unknown key $KEY" >&2; exit 2 ;;
 esac
+MAXTOK="${MAXTOK_OVERRIDE:-$MAXTOK}"
 
 # The endpoint streams: it needs a decoupled repository.
 if [[ ! -f "$DIR/rep-decoupled/$NAME/config.pbtxt" ]]; then

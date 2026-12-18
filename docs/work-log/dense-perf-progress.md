@@ -95,11 +95,24 @@ exists), then times it at x1.
 | Ripple NVFP4 + **FP8 attention** + FP8 KV + DFlash2 | **48/48 = 100%** | **22.8 ms** (was 92) | **adopted** — 11.2 tok/s amortized x1, 4x on accepted tokens |
 | Qwen3.8 NVFP4 + MTP + **W4A4 prefill** | 26/48 = 54% | — | rejected by agreement; activation-fp4 prefill noise flips tokens (TwIL ships W4A4 with a MATH certificate, not agreement) |
 | TwIL NVFP4 + **FP8 attention** + FP8 KV | 33/48 = 69% | — | below the agreement bar; sent to MATH-500 quality bench (the TwIL precedent) |
-| Sabi NVFP4 + **W4A4 prefill** | (re-run pending) | — | same lever as Qwen3.8; prefill is not Sabi's bottleneck (decode is) |
+| Sabi NVFP4 + **W4A4 prefill** | **48/48 = 100%**, gate passed | 146.7 ms (decode unchanged) | **adopted** — TTFT 747 ms vs 1310 ms, prefill halved |
 
 Ripple's attention projections were the remaining bf16 bytes after NVFP4 MLP +
 FP8 KV; halving them quadrupled the accepted-token rate. The bimodal TPOT
 (22.8 accepted / 129.9 reject) is the draft accept/reject signature.
+
+## Slice 3: MATH-500 quality (50 questions, x4, over the Kotlin endpoint)
+
+| Config | MATH-500 | answered | cut at budget | eval throughput |
+|---|---|---|---|---|
+| Sabi NVFP4 (+W4A4 prefill) | **0.80** | 44/50 | 4 at 4096 | 20.3 tok/s |
+| Qwen3.8 NVFP4+MTP | **0.88** | 50/50 | 5 at 4096 | 62.0 tok/s |
+
+The 4096 completion budget truncates mid-reasoning on 4-5 questions each (the
+TwIL lesson: reasoning consumes the budget), so both scores are lower bounds;
+8192-budget re-runs are queued (`QUAL_TAG=8k MAXTOK_OVERRIDE=8192`). TwIL
+FP8-attention's MATH-500 (14k budget) runs before them. For reference, TwIL's
+shipped NVFP4 config scored 0.90 on MATH-500's first 100 against bf16's 0.91.
 
 ## Open
 
