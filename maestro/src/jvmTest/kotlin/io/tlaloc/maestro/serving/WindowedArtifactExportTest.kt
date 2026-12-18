@@ -137,4 +137,28 @@ class WindowedArtifactExportTest {
         assertTrue("output:logits, state:keyCache0, state:valueCache0, state:keyCache1, state:valueCache1, state:keyCache2" in client, client)
         assertTrue("{ name: \"windowBlockTables\" data_type: TYPE_INT32 dims: [ -1, -1 ] }" in client, client)
     }
+
+    @Test
+    fun aDraftRingCarriesItsOwnHeadGeometry() {
+        // A stock DFlash2 drafter need not share the target's attention shape: the Sabi target is
+        // 4 KV heads of width 256, its Qwen3.8 drafter 8 of width 128. The ring's pools are the
+        // draft's, so its kvPoolDims must state the draft's counts, not the target's.
+        val model = ServingModelShape(
+            vocabSize = 248320, hiddenSize = 6144, numHeads = 24, numKvHeads = 4, headDim = 256,
+            numLayers = 64, numBlocks = 2200, blockSize = 16, dtype = "bf16", kvDtype = "bf16",
+            mtpDraftTokens = 7,
+            draftWindowedKv = listOf(
+                ServingWindowedKv(2048, listOf(0, 1, 2, 3, 4), 484, 121, trailingRows = 8, numKvHeads = 8, headDim = 128),
+            ),
+        )
+        val ring = model.draftWindowedKv.single()
+        assertEquals(listOf(484, 16, 8, 128), ring.kvPoolDims(model))
+        // Without an override the class falls back to the target model's counts.
+        assertEquals(listOf(484, 16, 4, 256), ring.copy(numKvHeads = 0, headDim = 0).kvPoolDims(model))
+        // The override rides the wire and reads back.
+        val back = ServingModelShape.fromJson(io.tlaloc.core.io.parseJson(model.toJson()) as io.tlaloc.core.io.JsonObject)
+        assertEquals(model, back)
+        assertEquals(listOf(484, 16, 8, 128), back.draftWindowedKv.single().kvPoolDims(back))
+        assertTrue("\"numKvHeads\":8" in model.toJson() && "\"headDim\":128" in model.toJson(), model.toJson())
+    }
 }

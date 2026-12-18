@@ -274,7 +274,10 @@ object ServingArtifactWriter {
                     ServingWindowedKv(it.window, it.layers, it.numBlocks, it.ringPages)
                 },
                 draftWindowedKv = model.draftWindowedKv.map {
-                    ServingWindowedKv(it.window, it.layers, it.numBlocks, it.ringPages, it.trailingRows)
+                    ServingWindowedKv(
+                        it.window, it.layers, it.numBlocks, it.ringPages, it.trailingRows,
+                        numKvHeads = model.draftNumKvHeads, headDim = model.draftHeadDim,
+                    )
                 },
                 linearState = model.linearState?.let {
                     ServingLinearState(it.layers, it.numSlots, it.convStateType.dims, it.recurrentStateType.dims)

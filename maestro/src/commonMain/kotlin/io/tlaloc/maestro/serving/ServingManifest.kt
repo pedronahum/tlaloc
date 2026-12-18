@@ -669,20 +669,34 @@ data class ServingWindowedKv(
     val ringPages: Int,
     /** Positions a call writes after its tokens: a DFlash2 draft's query rows, 0 for the target's layers. */
     val trailingRows: Int = 0,
+    /** KV heads per pool row, or 0 for the target model's [ServingModelShape.numKvHeads]. A DFlash2
+     *  draft's ring carries the draft's own count, which need not equal the target's. */
+    val numKvHeads: Int = 0,
+    /** Head width, or 0 for the target model's [ServingModelShape.headDim]. */
+    val headDim: Int = 0,
 ) {
     init {
         require(window >= 1 && ringPages >= 1 && numBlocks >= 1 + ringPages && layers.isNotEmpty() && trailingRows >= 0) {
             "ServingWindowedKv: window $window, ringPages $ringPages, numBlocks $numBlocks, layers $layers, trailingRows $trailingRows"
         }
+        require(numKvHeads >= 0 && headDim >= 0) {
+            "ServingWindowedKv: numKvHeads $numKvHeads, headDim $headDim"
+        }
     }
 
     /** The dims of one pool of this class. */
     fun kvPoolDims(model: ServingModelShape): List<Int> =
-        listOf(numBlocks, model.blockSize, model.numKvHeads, model.headDim)
+        listOf(
+            numBlocks, model.blockSize,
+            if (numKvHeads > 0) numKvHeads else model.numKvHeads,
+            if (headDim > 0) headDim else model.headDim,
+        )
 
     fun toJson(model: ServingModelShape): String =
         "{\"window\":$window,\"layers\":${layers.joinToString(",", "[", "]")},\"numBlocks\":$numBlocks," +
             "\"ringPages\":$ringPages," + (if (trailingRows > 0) "\"trailingRows\":$trailingRows," else "") +
+            (if (numKvHeads > 0) "\"numKvHeads\":$numKvHeads," else "") +
+            (if (headDim > 0) "\"headDim\":$headDim," else "") +
             "\"kvPoolDims\":${kvPoolDims(model).joinToString(",", "[", "]")}}"
 
     companion object {
@@ -692,6 +706,8 @@ data class ServingWindowedKv(
             numBlocks = o.int("numBlocks"),
             ringPages = o.int("ringPages"),
             trailingRows = (o["trailingRows"] as? JsonNumber)?.asInt("trailingRows") ?: 0,
+            numKvHeads = (o["numKvHeads"] as? JsonNumber)?.asInt("numKvHeads") ?: 0,
+            headDim = (o["headDim"] as? JsonNumber)?.asInt("headDim") ?: 0,
         )
     }
 }

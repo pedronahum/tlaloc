@@ -140,7 +140,10 @@ class RippleServingArtifactTest {
             // The draft's sliding layers keep a ring after the target's (window class 1): its window
             // of 8, a prefill call of 8 and the 4 query rows, in pages of 4, for the two sequences the 16
             // full-history pages hold; its full layer does not.
-            assertEquals(listOf(ServingWindowedKv(8, listOf(0, 1), 11, 5, trailingRows = 4)), manifest.model.draftWindowedKv)
+            assertEquals(
+                listOf(ServingWindowedKv(8, listOf(0, 1), 11, 5, trailingRows = 4, numKvHeads = KV, headDim = HD)),
+                manifest.model.draftWindowedKv,
+            )
             for (e in manifest.entries) {
                 val draftPools = e.inputs.filter { it.name.matches(Regex("draft(Key|Value)Cache[01]")) }
                 assertEquals(listOf(1, 1, 1, 1), draftPools.map { it.windowClass }, e.entryId)
