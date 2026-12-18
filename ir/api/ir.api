@@ -2726,6 +2726,7 @@ public final class io/tlaloc/ir/inference/NemoChonkNames$Tensor {
 }
 
 public final class io/tlaloc/ir/inference/NemoChonkOpsKt {
+	public static final fun gatedDeltaProduct (Lio/tlaloc/ir/DxirEmitter;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;Lio/tlaloc/ir/DxirNode;I)Lkotlin/Pair;
 	public static final fun squaredReluClamped (Lio/tlaloc/ir/DxirEmitter;Lio/tlaloc/ir/DxirNode;F)Lio/tlaloc/ir/DxirNode;
 }
 

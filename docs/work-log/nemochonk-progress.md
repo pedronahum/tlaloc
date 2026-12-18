@@ -105,6 +105,12 @@ the family (the graph builder is deeply nested; components first keeps each step
   from existing ops — soft-clamp `16·tanh(x/16)` in f32 then `relu(x)²` (outputs ≤ 256).
   Matches the fork's `NemotronShortcutClampedActivation` + `squared_relu`. `NemoChonkOpsTest`
   green (f32 + bf16 vs a Double reference). Used by the dense FFN and the MoE experts.
+- **GDP mixer recurrence** (`gatedDeltaProduct`, `NemoChonkOps.kt`): the token-expansion
+  wrapped as a reusable graph component — folds the sub-step axis into tokens, `g` on
+  sub-step 0 / `q` on the last via concat-with-zeros, runs `GATED_DELTA_RULE`, gathers the
+  last sub-step per token. `NemoChonkGdpTest` green: per-token output + final state match
+  the Householder-loop reference at 128/64. The conv1d / decay / beta / l2norm / output-gate
+  around it reuse the Qwen3.5 GDN emission and bind in the family wiring.
 
 ## Phase 2 remaining (prioritized)
 
