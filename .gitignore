@@ -31,6 +31,10 @@ __pycache__/
 # §0.4.477 — `pip install -e harness/python` (the vLLM venv recipe) writes this.
 harness/python/*.egg-info/
 
+# NemoChonk ground truth: the ~5 MB tensor index is regenerable (fetched on demand
+# by nemochonk_inventory.py); params.json (the config) is committed.
+harness/python/nemochonk/consolidated.safetensors.index.json
+
 # JVM heap dumps
 *.hprof
 
