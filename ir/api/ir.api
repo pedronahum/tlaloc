@@ -1784,6 +1784,7 @@ public final class io/tlaloc/ir/inference/HfCheckpoint : java/lang/AutoCloseable
 	public static final field CONFIG_JSON Ljava/lang/String;
 	public static final field Companion Lio/tlaloc/ir/inference/HfCheckpoint$Companion;
 	public static final field FP8_BLOCK I
+	public static final field PARAMS_JSON Ljava/lang/String;
 	public fun close ()V
 	public final fun entry (Lio/tlaloc/ir/inference/DecoderWeightRole;)Lio/tlaloc/core/io/SafetensorsEntry;
 	public final fun entryNamed (Ljava/lang/String;)Lio/tlaloc/core/io/SafetensorsEntry;

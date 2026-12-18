@@ -252,8 +252,12 @@ class SafetensorsIndex private constructor(
             if (Files.isRegularFile(index)) return IndexWeightSource(open(index))
             val single = dir.resolve("model.safetensors")
             if (Files.isRegularFile(single)) return FileWeightSource(SafetensorsFile.open(single))
+            // Mistral's consolidated sharding (NemoChonk): same weight_map, different name.
+            val consolidated = dir.resolve("consolidated.safetensors.index.json")
+            if (Files.isRegularFile(consolidated)) return IndexWeightSource(open(consolidated))
             throw JsonException(
-                "safetensors: $dir holds neither model.safetensors.index.json nor model.safetensors",
+                "safetensors: $dir holds neither model.safetensors.index.json nor model.safetensors " +
+                    "nor consolidated.safetensors.index.json",
             )
         }
     }

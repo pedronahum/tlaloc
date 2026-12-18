@@ -460,24 +460,32 @@ class HfCheckpoint private constructor(
         /** The config file every HF checkpoint directory carries. */
         const val CONFIG_JSON: String = "config.json"
 
+        /** Mistral's config file (NemoChonk), converted by [NemoChonkConfig.toHfDecoderConfig]. */
+        const val PARAMS_JSON: String = "params.json"
+
         /**
          * [draftDir], a DFlash2 draft's checkpoint ([DFlash2Config]), adds its config to [HfCheckpoint.config]
          * and its tensors to this checkpoint's, as [HfDecoderNames.DRAFT_PREFIX]`name`.
          */
         fun open(dir: Path, strictArchitecture: Boolean = true, draftDir: Path? = null): HfCheckpoint {
             val cfgPath = dir.resolve(CONFIG_JSON)
-            if (!Files.isRegularFile(cfgPath)) {
-                throw JsonException(
-                    "HfCheckpoint: $dir has no $CONFIG_JSON — a directory of safetensors " +
-                        "without it states no shape, and this loader will not infer one from " +
-                        "tensor dims (the inference is ambiguous exactly where it matters: " +
+            val paramsPath = dir.resolve(PARAMS_JSON)
+            val target = when {
+                Files.isRegularFile(cfgPath) -> HfDecoderConfig.parse(
+                    String(Files.readAllBytes(cfgPath), StandardCharsets.UTF_8),
+                    strictArchitecture,
+                )
+                // Mistral's params.json (NemoChonk): a dedicated converter, not the HF parse.
+                Files.isRegularFile(paramsPath) ->
+                    NemoChonkConfig.parse(String(Files.readAllBytes(paramsPath), StandardCharsets.UTF_8))
+                        .toHfDecoderConfig()
+                else -> throw JsonException(
+                    "HfCheckpoint: $dir has no $CONFIG_JSON (or $PARAMS_JSON) — a directory of " +
+                        "safetensors without it states no shape, and this loader will not infer one " +
+                        "from tensor dims (the inference is ambiguous exactly where it matters: " +
                         "head_dim vs hidden/heads, and tied vs untied)",
                 )
             }
-            val target = HfDecoderConfig.parse(
-                String(Files.readAllBytes(cfgPath), StandardCharsets.UTF_8),
-                strictArchitecture,
-            )
             // The LoopRes side-car: a qwen3_5 derivative whose core layers run twice
             // (sabi-noema-1.5). R=1 is the stock backbone, the adapter bypassed.
             val adapterCfgPath = dir.resolve(LoopResConfig.ADAPTER_DIR).resolve(LoopResConfig.ADAPTER_CONFIG)
@@ -519,11 +527,13 @@ class HfCheckpoint private constructor(
                 }
             }
             try {
-                val present = HfDecoderNames.LM_HEAD in weights.names
+                // NemoChonk spells the head Megatron-style (`output.weight`), not `lm_head.weight`.
+                val headName = if (config.family == HfModelFamily.NemoChonk) NemoChonkNames.LM_HEAD else HfDecoderNames.LM_HEAD
+                val present = headName in weights.names
                 if (!present && !config.tieWordEmbeddings) {
                     throw JsonException(
-                        "HfCheckpoint: $dir disagrees with itself — config.json says " +
-                            "tie_word_embeddings=false but '${HfDecoderNames.LM_HEAD}' is ABSENT " +
+                        "HfCheckpoint: $dir disagrees with itself — the config says " +
+                            "tie_word_embeddings=false but '$headName' is ABSENT " +
                             "in the checkpoint. Refused BY NAME: an untied head is a separately " +
                             "trained matrix, and reading the embedding table in its place would " +
                             "change every logit this model produces",

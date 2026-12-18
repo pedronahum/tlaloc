@@ -200,6 +200,12 @@ proven crux) → GPU lowering → MXFP4/MTP → oracle + gate + certs.
   wide-residual sub-configs + one `DecoderLayerSpec` per physical layer from the pattern.
   `NemoChonkConfigTest.convertsToHfDecoderConfig` green (3 tests). Shared-expert intermediate
   taken as hiddenDim (verify vs checkpoint `shared_experts` shapes when wiring emission).
-- **Next:** `HfCheckpoint.open` params.json detection + `NemoChonkNames`→`DecoderWeightRole`
-  roles; the graph emission for the heterogeneous layers (GDP mixer + conv/gate, latent MoE
-  assembly, DSA, wide-residual retention); GPU lowering; MXFP4/MTP; oracle + gate + certs.
+- **Ingestion DONE:** `HfCheckpoint.open` detects `params.json` (no `config.json`) →
+  `NemoChonkConfig.toHfDecoderConfig`; `SafetensorsIndex.openCheckpoint` reads Mistral's
+  `consolidated.safetensors.index.json`; the head sanity check uses the Megatron
+  `output.weight` for NemoChonk. `NemoChonkIngestionTest` green (tiny params.json +
+  consolidated-shard fixture → NemoChonk config).
+- **Next:** `NemoChonkNames`→`DecoderWeightRole` roles (new parts for GDP conv/decay/beta/
+  gate, DSA indexer, latent down/up/norm, wide-residual read/write/retention); the graph
+  emission for the heterogeneous layers (GDP mixer + conv/gate, latent MoE assembly, DSA,
+  wide-residual retention); GPU lowering; MXFP4/MTP; oracle + gate + certs.
