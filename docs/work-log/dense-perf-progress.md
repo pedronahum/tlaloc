@@ -125,6 +125,49 @@ p50 (~27.5 tok/s x1) vs 43 ms (23) for bf16 attention, +19%**. Not adopted into
 the shipping brooklyn-eats env (its manifest pin would need a costly re-pin);
 recorded as measured and available.
 
+## Slice 4: Sabi + stock DFlash2 draft (the remaining structural lever)
+
+The HF card pairs Sabi with the stock `incoai/Qwen3.8-27B-DFlash2` drafter (k=7)
+zero-shot and reports ~3.9 tokens/verify on a B200 in BF16. Wired that drafter into
+the Sabi NVFP4 export (`-PdraftCkptDir=… -PmtpDraftTokens=7 -PmtpVerifyDrafts=3,7
+-PstateSlots=9`) and measured it on the GB10.
+
+Three engine fixes were needed to carry a drafter whose attention shape differs from
+its looped target (draft 32 heads / 8 KV / width 128 vs target 24 / 4 / 256):
+draft-own rope rows and rotary width (`HfDecoderGraph.ropeAt` head-count overrides);
+the draft KV ring's published head geometry (`ServingWindowedKv.numKvHeads/headDim`,
+the manifest had read the target's); and an `OPTIMIZATION_BARRIER` on the selector's
+logits before top-k — XLA's buffer assignment refuses a slice feeding the TopK
+custom-call once the draft head fuses into it ("BufferAllocation::Slice not assigned
+for instruction slice.N"), which crashed PJRT compile of the LoopRes *prefill* graph
+while the decode graphs compiled. Commits `ff6484cc`, `de037a52`, `dd344312`.
+
+**Gate: passed, lossless.** 24/24 ids equal the target-only NVFP4 oracle on a 64-token
+prompt (a 3-of-24 near-tie within the 2.5/2.5 NVFP4 band); negative control fails.
+
+**Acceptance ≈ 1.7–2.3 tokens/verify** on the random-prompt sweep (32 new tokens in
+15–20 executions) — about half the card's 3.9. The card's BF16/B200 acceptance does
+not transfer to the NVFP4-quantized LoopRes target on the GB10: 4-bit weight noise
+moves the target's greedy choices away from what the BF16-trained drafter predicts.
+
+Stream sweep (128-token random prompts, 32 new, round 1), vs the target-only NVFP4
+baseline (×1 7.0 / ×4 16.0):
+
+| Config | ×1 | ×2 | ×4 aggregate |
+|---|---|---|---|
+| Sabi NVFP4 target-only (shipped) | 7.0 | 9.9 | **16.0** |
+| Sabi NVFP4 + stock DFlash2 (k=7) | 7.7–7.9 | 9.8–10.8 | 11.1–12.0 |
+
+MATH-500 @8192, ×4: **0.96** (48/50; 1 cut, 1 no-answer, mean 1070 tokens, 24.9 tok/s
+aggregate) vs the target-only 0.88 (44/50; 2 cuts) — within n=50 noise, fewer
+truncations; real text drafts better than the random sweep.
+
+**Verdict: not adopted as shipping.** A modest ×1 gain (+10%) but a ×4 *regression*
+(−30%) on the standard sweep — the 5-layer drafter + verify overhead costs more than
+the ~2 accepted tokens save at concurrency. Recorded as a measured, available
+variant; the target-only NVFP4 config remains the throughput choice. The structural
+gap to Qwen4 is not closed by this drafter on the quantized target.
+
 ## Arc summary
 
 | Model | bf16 x1 | best certified x1 | x4 aggregate | quality (MATH-500) |
@@ -143,8 +186,10 @@ bf16 KV as an export flag value (unsupported; fp8 or blank only).
 
 ## Open
 
-- Sabi speculation: no MTP head in the checkpoint; a trained draft (DFlash2/EAGLE-style)
-  is the remaining structural lever toward Qwen4-class rates.
+- Sabi speculation: TESTED (slice 4) — the stock Qwen3.8 DFlash2 drafter wires losslessly
+  but accepts only ~2 tokens/verify on the NVFP4 target (vs the card's 3.9 BF16), a ×4
+  regression; not adopted. A drafter trained against the quantized looped target, or a
+  BF16-target acceptance study to isolate the quantization effect, is the remaining lever.
 - TwIL FP8-attention into the shipping brooklyn-eats env: measured (+19%, quality-equivalent)
   but the manifest pin makes re-pinning costly; left as an available variant.
 - A bf16-attention MATH-500 baseline at n=50 for Sabi/Qwen3.8 to bound the NVFP4 quality
