@@ -105,14 +105,16 @@ FP8 KV; halving them quadrupled the accepted-token rate. The bimodal TPOT
 
 | Config | MATH-500 | answered | cut at budget | eval throughput |
 |---|---|---|---|---|
-| Sabi NVFP4 (+W4A4 prefill) | **0.80** | 44/50 | 4 at 4096 | 20.3 tok/s |
-| Qwen3.8 NVFP4+MTP | **0.88** | 50/50 | 5 at 4096 | 62.0 tok/s |
+| Sabi NVFP4 (+W4A4 prefill), 4096 budget | 0.80 | 44/50 | 4 | 20.3 tok/s |
+| Sabi NVFP4 (+W4A4 prefill), 8192 budget | **0.88** | 47/50 | 2 | 22.7 tok/s |
+| Qwen3.8 NVFP4+MTP, 4096 budget | 0.88 | 50/50 | 5 | 62.0 tok/s |
+| Qwen3.8 NVFP4+MTP, 8192 budget | **0.84** | 45/50 | 2 | 55.7 tok/s |
 
-The 4096 completion budget truncates mid-reasoning on 4-5 questions each (the
-TwIL lesson: reasoning consumes the budget), so both scores are lower bounds;
-8192-budget re-runs are queued (`QUAL_TAG=8k MAXTOK_OVERRIDE=8192`). TwIL
-FP8-attention's MATH-500 (14k budget) runs before them. For reference, TwIL's
-shipped NVFP4 config scored 0.90 on MATH-500's first 100 against bf16's 0.91.
+At n=50 the two budgets' scores bracket the true rate (±~0.05): Sabi ~0.88,
+Qwen3.8 ~0.84–0.88 — healthy against TwIL's shipped NVFP4 0.90 (100 questions).
+The 4096 budget truncates mid-reasoning (the TwIL lesson: reasoning consumes the
+budget); 8192 halves the cuts. TwIL FP8-attention's MATH-500 at its 14k reasoning
+budget completes the variant's certificate.
 
 ## Open
 
