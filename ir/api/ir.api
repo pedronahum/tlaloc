@@ -1488,6 +1488,15 @@ public final class io/tlaloc/ir/inference/DecoderLayerPart : java/lang/Enum {
 	public static final field A_LOG Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field CONV1D Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field DOWN_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field DSA_K_NORM Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field DSA_K_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field DSA_O_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field DSA_Q_INPUT_NORM Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field DSA_Q_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field DSA_V_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field DSA_WEIGHTS_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field DSA_WK Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field DSA_WQ_B Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field DT_BIAS Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field EXPERTS_DOWN Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field EXPERTS_GATE_UP Lio/tlaloc/ir/inference/DecoderLayerPart;
@@ -1496,6 +1505,19 @@ public final class io/tlaloc/ir/inference/DecoderLayerPart : java/lang/Enum {
 	public static final field FFN_HC_FN Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field FFN_HC_SCALE Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field GATE_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field GDP_A_LOG Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field GDP_DT_BIAS Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field GDP_K_CONV1D Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field GDP_K_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field GDP_OUT_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field GDP_O_NORM Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field GDP_Q_CONV1D Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field GDP_Q_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field GDP_V_CONV1D Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field GDP_V_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field GDP_WO_GATE Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field GDP_W_BETA Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field GDP_W_DECAY Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field INDEXER_K_NORM Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field INDEXER_QK_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field INDEXER_Q_NORM Lio/tlaloc/ir/inference/DecoderLayerPart;
@@ -1531,15 +1553,26 @@ public final class io/tlaloc/ir/inference/DecoderLayerPart : java/lang/Enum {
 	public static final field Q_B_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field Q_NORM Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field Q_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field ROUTED_EXPERT_DOWN_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field ROUTED_EXPERT_NORM Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field ROUTED_EXPERT_UP_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field ROUTER Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field ROUTER_BIAS Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field SHARED_DOWN_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field SHARED_EXPERT_GATE Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field SHARED_GATE_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field SHARED_UP_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field SHORTCUT_MOE_PRE_NORM Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field SHORTCUT_MOE_READ Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field UP_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field VALUE_RES_LAMBDA Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field V_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field WIDE_RES_ATTN_READ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field WIDE_RES_ATTN_RETENTION Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field WIDE_RES_ATTN_WRITE Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field WIDE_RES_FFN_READ Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field WIDE_RES_FFN_RETENTION Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field WIDE_RES_FFN_WRITE Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public final fun getAlwaysF32 ()Z
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public final fun getF32BesideQuantized ()Z
@@ -2116,6 +2149,7 @@ public final class io/tlaloc/ir/inference/HfModelFamily$NemoChonk : io/tlaloc/ir
 	public fun getDefaultWeightDType ()Lio/tlaloc/core/DType;
 	public fun getExtraKeys ()Ljava/util/Set;
 	public fun hashCode ()I
+	public fun leaf (Lio/tlaloc/ir/inference/DecoderLayerPart;)Ljava/lang/String;
 }
 
 public final class io/tlaloc/ir/inference/HfModelFamily$Qwen3 : io/tlaloc/ir/inference/HfModelFamily {

@@ -211,8 +211,28 @@ proven crux) → GPU lowering → MXFP4/MTP → oracle + gate + certs.
   `relu(clamp·tanh(x/clamp))²` via tanh/maximum/multiply). A guard refuses squared-ReLU in the
   while-loop/ragged/NVFP4 paths (still SwiGLU) rather than emit the wrong activation.
   **`PjrtNemoChonkMoeTest` green on the GB10** (device parity vs the interpreter, decode-sized).
-- **Next:** `NemoChonkNames`→`DecoderWeightRole` roles (new parts for GDP conv/decay/beta/
-  gate, DSA indexer, latent down/up/norm, wide-residual read/write/retention); the graph
-  emission for the heterogeneous layers (GDP mixer + conv/gate, latent MoE assembly, DSA,
-  wide-residual retention); squared-ReLU prefill lowering (while-loop/ragged) + DSA GPU
-  lowering; MXFP4/MTP; oracle + gate + certs.
+- **Weight roles DONE:** new `DecoderLayerPart` entries (GDP q/k/v proj+conv, w_beta/w_decay/
+  wo_gate/o_norm/A_log/dt_bias/out_proj; DSA indexer q_input_norm/wq_b/wk/weights_proj/k_norm
+  + q/k/v/o proj; latent routed_expert down/up/norm + shortcut; wide-residual attn/ffn
+  read/write/retention), their `partSlotName`s, the base `leaf` else-refusal, and
+  `HfModelFamily.NemoChonk.leaf` Megatron spellings. Compiles clean; ABI re-dumped.
+
+### Graph emission design (the next build)
+The graph reads weights via `weightSlotSources(config)` → `DecoderWeightRole.Layer(l, part)`
+→ `family.leaf(part)`. For NemoChonk:
+1. **`HfDecoderNames.roles(config)`** must emit, per physical layer kind, its parts:
+   GDP-only → GDP mixer parts + wide-residual attn read/write/retention; GDP+MoE → those +
+   MoE (router/bias, up-only experts, latent down/up/norm, shared, shortcut) + ffn wide-res;
+   DSA+MoE → DSA indexer + sparse-MQA proj + MoE + wide-res; dense → squared-ReLU FFN + wide-res.
+   The stacked experts (`experts.E.w1/w2`) need the fused-group/stacked staging the MoE
+   families use; the Megatron names come from `NemoChonkNames`.
+2. **Layer emission** (a NemoChonk branch in `HfDecoderGraph`): wide-residual reader
+   (read_logit mix of the 3 streams) → norm → mixer (GDP `gatedDeltaProduct` + conv/decay/
+   beta/l2norm/output-gate, or DSA `dsaIndexScores` + top-2048 + sparse MQA) → writer
+   (write_logit + retention forget) → optional MoE/FFN sublayer (latent down → squared-ReLU
+   `MOE_EXPERTS` → latent norm/up + shared + shortcut) → writer. Mixer-only / mlp-only layers
+   skip the absent sublayer (`MlpKind.NONE` / `TokenMixer.NONE`).
+3. **State pools**: GDP recurrent + conv state per layer (the GDN pools), DSA KV latents +
+   indexer keys; speculation commit/records over the GDP sub-steps.
+4. Then squared-ReLU prefill lowering (while-loop/ragged) + DSA GPU lowering; MXFP4→NVFP4;
+   MTP; oracle (mistral_common 2.0) + serving gate + perf/quality certs + supported-model lists.

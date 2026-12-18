@@ -419,6 +419,31 @@ enum class DecoderLayerPart {
 
     /** As [ATTN_CONV_PROJ], around the MLP. */
     MLP_CONV_PROJ,
+
+    // NemoChonk (Mistral 5): Gated DeltaProduct mixer, DeepSeek-style sparse attention,
+    // latent squared-ReLU MoE, and wide residual streams with retention. Megatron names
+    // via [NemoChonkNames]; the layer kinds are heterogeneous (mixer-only / mlp-only / both).
+
+    // GDP mixer (a Gated DeltaNet run numHouseholder times per token): separate q/k/v
+    // projections and convs, beta/decay projections, output gate + norm.
+    GDP_Q_PROJ, GDP_K_PROJ, GDP_V_PROJ,
+    GDP_Q_CONV1D, GDP_K_CONV1D, GDP_V_CONV1D,
+    GDP_W_BETA, GDP_W_DECAY, GDP_WO_GATE, GDP_O_NORM,
+    GDP_A_LOG, GDP_DT_BIAS, GDP_OUT_PROJ,
+
+    // DSA: the indexer (q_input_norm, wq_b, wk, weights_proj, k_norm) and the sparse MQA
+    // attention's q/k/v/o projections.
+    DSA_Q_INPUT_NORM, DSA_WQ_B, DSA_WK, DSA_WEIGHTS_PROJ, DSA_K_NORM,
+    DSA_Q_PROJ, DSA_K_PROJ, DSA_V_PROJ, DSA_O_PROJ,
+
+    // Latent MoE: the routed experts' latent down/up projections + latent norm; the
+    // shortcut MoE's pre-norm + reader. (Experts reuse EXPERTS_GATE_UP/EXPERTS_DOWN up-only.)
+    ROUTED_EXPERT_DOWN_PROJ, ROUTED_EXPERT_UP_PROJ, ROUTED_EXPERT_NORM,
+    SHORTCUT_MOE_PRE_NORM, SHORTCUT_MOE_READ,
+
+    // Wide residual streams: per-sublayer reader / writer / retention (forget) logits.
+    WIDE_RES_ATTN_READ, WIDE_RES_ATTN_WRITE, WIDE_RES_ATTN_RETENTION,
+    WIDE_RES_FFN_READ, WIDE_RES_FFN_WRITE, WIDE_RES_FFN_RETENTION,
     ;
 
     /** True for the stacked expert weights, which are staged as stored (three-dimensional, not transposed). */
@@ -854,6 +879,8 @@ sealed class HfModelFamily(
         DecoderLayerPart.ATTN_CONV_PROJ -> "attention_conv.kernel_projection.weight"
         DecoderLayerPart.MLP_CONV_BASE -> "mlp_conv.base_kernel"
         DecoderLayerPart.MLP_CONV_PROJ -> "mlp_conv.kernel_projection.weight"
+        // NemoChonk's parts have Megatron spellings in its own leaf override, not HF ones.
+        else -> throw IllegalArgumentException("leaf: $part has no HF spelling in the $id family")
     }
 
     /** Every key this family's config may carry: read, or known not to change the forward pass. */
@@ -1487,6 +1514,47 @@ sealed class HfModelFamily(
             "gdp", "dsa", "moe", "residual", "mtp", "quantization", "vision_encoder",
             "unemb_logits_in_fp32", "converted",
         )
+
+        /** Megatron spellings under `layers.N.` ([NemoChonkNames] parses the full names). */
+        override fun leaf(part: DecoderLayerPart): String = when (part) {
+            DecoderLayerPart.INPUT_LAYERNORM -> "attention_norm.weight"
+            DecoderLayerPart.POST_ATTENTION_LAYERNORM -> "ffn_norm.weight"
+            DecoderLayerPart.GDP_Q_PROJ, DecoderLayerPart.DSA_Q_PROJ -> "attention.wq.weight"
+            DecoderLayerPart.GDP_K_PROJ, DecoderLayerPart.DSA_K_PROJ -> "attention.wk.weight"
+            DecoderLayerPart.GDP_V_PROJ, DecoderLayerPart.DSA_V_PROJ -> "attention.wv.weight"
+            DecoderLayerPart.GDP_OUT_PROJ, DecoderLayerPart.DSA_O_PROJ -> "attention.wo.weight"
+            DecoderLayerPart.GDP_Q_CONV1D -> "attention.q_conv1d.weight"
+            DecoderLayerPart.GDP_K_CONV1D -> "attention.k_conv1d.weight"
+            DecoderLayerPart.GDP_V_CONV1D -> "attention.v_conv1d.weight"
+            DecoderLayerPart.GDP_W_BETA -> "attention.w_beta.weight"
+            DecoderLayerPart.GDP_W_DECAY -> "attention.w_decay.weight"
+            DecoderLayerPart.GDP_WO_GATE -> "attention.wo_gate.weight"
+            DecoderLayerPart.GDP_O_NORM -> "attention.o_norm.weight"
+            DecoderLayerPart.GDP_A_LOG -> "attention.decay.A_log"
+            DecoderLayerPart.GDP_DT_BIAS -> "attention.decay.dt_bias"
+            DecoderLayerPart.DSA_Q_INPUT_NORM -> "attention.indexer.q_input_norm.weight"
+            DecoderLayerPart.DSA_WQ_B -> "attention.indexer.wq_b.weight"
+            DecoderLayerPart.DSA_WK -> "attention.indexer.wk.weight"
+            DecoderLayerPart.DSA_WEIGHTS_PROJ -> "attention.indexer.weights_proj.weight"
+            DecoderLayerPart.DSA_K_NORM -> "attention.indexer.k_norm.weight"
+            DecoderLayerPart.ROUTER -> "gate.weight"
+            DecoderLayerPart.ROUTER_BIAS -> "router_biases"
+            DecoderLayerPart.ROUTED_EXPERT_DOWN_PROJ -> "routed_expert_down_proj.weight"
+            DecoderLayerPart.ROUTED_EXPERT_UP_PROJ -> "routed_expert_up_proj.weight"
+            DecoderLayerPart.ROUTED_EXPERT_NORM -> "routed_expert_norm.weight"
+            DecoderLayerPart.SHORTCUT_MOE_PRE_NORM -> "shortcut_moe_pre_norm.weight"
+            DecoderLayerPart.SHORTCUT_MOE_READ -> "shortcut_moe_reader.read_logit"
+            DecoderLayerPart.WIDE_RES_ATTN_READ -> "attention_connection.reader.read_logit"
+            DecoderLayerPart.WIDE_RES_ATTN_WRITE -> "attention_connection.writer.write_logit"
+            DecoderLayerPart.WIDE_RES_ATTN_RETENTION -> "attention_connection.writer.discount.retention_logit"
+            DecoderLayerPart.WIDE_RES_FFN_READ -> "ffn_connection.reader.read_logit"
+            DecoderLayerPart.WIDE_RES_FFN_WRITE -> "ffn_connection.writer.write_logit"
+            DecoderLayerPart.WIDE_RES_FFN_RETENTION -> "ffn_connection.writer.discount.retention_logit"
+            DecoderLayerPart.SHARED_GATE_PROJ -> "shared_experts.gate_proj.weight"
+            DecoderLayerPart.SHARED_UP_PROJ -> "shared_experts.w1.weight"
+            DecoderLayerPart.SHARED_DOWN_PROJ -> "shared_experts.w2.weight"
+            else -> super.leaf(part)
+        }
     }
 
     /** The intermediate size when the config states no `intermediate_size`, or null to refuse. */
