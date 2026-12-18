@@ -50,6 +50,14 @@ op, reshape `[B,T,3,Hv,Dv]` and take `[:,:,-1]`. Verify speculation commit/recor
 rollback over the 3 sub-steps per token. Risk downgraded from "new mixer" to "bounded
 graph-level extension + projection shapes".
 
+**PARITY PROVEN** (`GdnDeltaProductExpansionTest`, ir commonTest, green): a Kotlin
+reference of the GDP loop vs tlaloc's actual `GATED_DELTA_RULE` host interpreter fed
+the token-expanded inputs, at the real `dk=128, dv=64`, `hv=hk=2`, 3 tokens × 3
+sub-steps. Both per-token output (read at the last sub-step) and the final recurrent
+state match to F32 accumulation (1e-5). Two interpreter semantics the expansion must
+respect: the state is F32-rounded after every update, and a sequence at position 0
+starts from a ZERO state (the slot is reset). The GDP crux is closed.
+
 ## Next (Phase 1)
 
 - Tiny-fixture GDP parity: reference recurrence vs tlaloc GDN token-expansion (prove

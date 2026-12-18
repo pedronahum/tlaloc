@@ -83,7 +83,9 @@ core is largely expressible; the work is the deltas below, not a from-scratch mo
    expanding each token into 3 sub-steps (decay on sub-step 0, q-read on the last) over
    the EXISTING `GATED_DELTA_RULE` op — no new recurrence kernel. Work is projection
    shapes (3× k/v/beta) + the expansion + speculation rollback over sub-steps. See
-   `nemochonk-progress.md` (2026-12-18 study). Still parity-gate before downstream.
+   `nemochonk-progress.md` (2026-12-18 study). **Parity PROVEN** by
+   `GdnDeltaProductExpansionTest` (reference GDP loop vs tlaloc's GDN op fed expanded
+   tokens, real 128/64 dims, output + state match to F32).
 2. **Wide residual with retention** — extend `GatedResidualConfig` (3 streams,
    `read_logit`/`write_logit`/`retention_logit`).
 3. **DSA indexer variant** — no-RoPE, `match_nope`, fp8 indexer/kv, top-2048; verify
