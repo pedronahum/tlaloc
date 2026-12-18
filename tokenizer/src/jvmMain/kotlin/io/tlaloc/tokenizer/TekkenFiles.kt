@@ -27,17 +27,23 @@ object TekkenFiles {
             ?: error("tekken: config.default_num_special_tokens missing")
         var bos = -1
         var eos = -1
+        val controlTokens = HashMap<String, Int>()
         val special = root.arr("special_tokens")
         for (i in 0 until special.size) {
             val s = special[i] as? JsonObject ?: error("tekken: special_tokens[$i] is not an object")
             val rank = (s["rank"] as? JsonNumber)?.asInt("tekken special_tokens[$i].rank")
                 ?: error("tekken: special_tokens[$i].rank missing")
-            when (s.str("token_str")) {
+            val str = s.str("token_str")
+            // Control tokens (incl. <s>/</s>/<unk>) are matched literally in chat prompts;
+            // their id is their rank (the special block sits at ids 0 until numSpecial).
+            val isControl = (s["is_control"] as? io.tlaloc.core.io.JsonBool)?.value ?: false
+            if (isControl) controlTokens[str] = rank
+            when (str) {
                 "<s>" -> bos = rank
                 "</s>" -> eos = rank
             }
         }
         require(bos >= 0 && eos >= 0) { "tekken: <s>/</s> not found among the special tokens" }
-        return TekkenTokenizer.fromVocab(entries, pattern, numSpecial, bos, eos)
+        return TekkenTokenizer.fromVocab(entries, pattern, numSpecial, bos, eos, controlTokens)
     }
 }

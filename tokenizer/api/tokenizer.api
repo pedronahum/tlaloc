@@ -112,6 +112,7 @@ public abstract interface class io/tlaloc/tokenizer/ChatOutputParser {
 public final class io/tlaloc/tokenizer/ChatTemplate : java/lang/Enum {
 	public static final field Companion Lio/tlaloc/tokenizer/ChatTemplate$Companion;
 	public static final field INKLING Lio/tlaloc/tokenizer/ChatTemplate;
+	public static final field MISTRAL Lio/tlaloc/tokenizer/ChatTemplate;
 	public static final field MUSE_GLIMMER Lio/tlaloc/tokenizer/ChatTemplate;
 	public static final field QWEN3 Lio/tlaloc/tokenizer/ChatTemplate;
 	public static final field QWEN35 Lio/tlaloc/tokenizer/ChatTemplate;
@@ -204,11 +205,13 @@ public final class io/tlaloc/tokenizer/TekkenTokenizer {
 	public static synthetic fun encode$default (Lio/tlaloc/tokenizer/TekkenTokenizer;Ljava/lang/String;ZZILjava/lang/Object;)[I
 	public final fun getBosId ()I
 	public final fun getEosId ()I
+	public final fun specialTokenId (Ljava/lang/String;)Ljava/lang/Integer;
 }
 
 public final class io/tlaloc/tokenizer/TekkenTokenizer$Companion {
 	public final fun bytesKey ([BII)Ljava/lang/String;
-	public final fun fromVocab (Ljava/util/List;Ljava/lang/String;III)Lio/tlaloc/tokenizer/TekkenTokenizer;
+	public final fun fromVocab (Ljava/util/List;Ljava/lang/String;IIILjava/util/Map;)Lio/tlaloc/tokenizer/TekkenTokenizer;
+	public static synthetic fun fromVocab$default (Lio/tlaloc/tokenizer/TekkenTokenizer$Companion;Ljava/util/List;Ljava/lang/String;IIILjava/util/Map;ILjava/lang/Object;)Lio/tlaloc/tokenizer/TekkenTokenizer;
 }
 
 public final class io/tlaloc/tokenizer/TwilOutputParser : io/tlaloc/tokenizer/ChatOutputParser {

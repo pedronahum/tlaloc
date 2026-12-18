@@ -20,21 +20,62 @@ class TekkenTokenizer internal constructor(
     private val numSpecial: Int,
     val bosId: Int,
     val eosId: Int,
+    /** Control special tokens (string -> id), matched literally in the input before BPE. */
+    private val specialTokens: Map<String, Int> = emptyMap(),
 ) {
-    /** Encode [text] to ids, optionally framing with bos/eos. */
+    /** Control tokens grouped by first char, longest first, for the literal scan. */
+    private val specialByFirst: Map<Char, List<Pair<String, Int>>> =
+        specialTokens.entries.groupBy({ it.key[0] }, { it.key to it.value })
+            .mapValues { (_, v) -> v.sortedByDescending { it.first.length } }
+
+    /** The id of a control special token by its string, or null. */
+    fun specialTokenId(token: String): Int? = specialTokens[token]
+
+    /** Encode [text] to ids, optionally framing with bos/eos. Control special tokens in
+     *  [text] are emitted as their ids; the rest is pretokenized and BPE'd. */
     fun encode(text: String, bos: Boolean = true, eos: Boolean = false): IntArray {
         val out = IntList(16)
         if (bos) out.add(bosId)
-        val ranges = split.matches(text)
-        var i = 0
-        while (i < ranges.size) {
-            val piece = text.substring(ranges[i], ranges[i + 1])
-            i += 2
-            if (piece.isEmpty()) continue
-            bpe(piece.encodeToByteArray(), out)
-        }
+        encodeBody(text, out)
         if (eos) out.add(eosId)
         return out.toIntArray()
+    }
+
+    private fun encodeBody(text: String, out: IntList) {
+        var i = 0
+        var segStart = 0
+        while (i < text.length) {
+            val sp = matchSpecial(text, i)
+            if (sp != null) {
+                if (i > segStart) bpeSegment(text.substring(segStart, i), out)
+                out.add(sp.second)
+                i += sp.first.length
+                segStart = i
+            } else {
+                i++
+            }
+        }
+        if (segStart < text.length) bpeSegment(text.substring(segStart), out)
+    }
+
+    /** The longest control special token starting at [at], or null. */
+    private fun matchSpecial(text: String, at: Int): Pair<String, Int>? {
+        val candidates = specialByFirst[text[at]] ?: return null
+        for ((tok, id) in candidates) {
+            if (text.regionMatches(at, tok, 0, tok.length)) return tok to id
+        }
+        return null
+    }
+
+    private fun bpeSegment(piece: String, out: IntList) {
+        if (piece.isEmpty()) return
+        val ranges = split.matches(piece)
+        var i = 0
+        while (i < ranges.size) {
+            val part = piece.substring(ranges[i], ranges[i + 1])
+            i += 2
+            if (part.isNotEmpty()) bpe(part.encodeToByteArray(), out)
+        }
     }
 
     /**
@@ -85,10 +126,11 @@ class TekkenTokenizer internal constructor(
             numSpecial: Int,
             bosId: Int,
             eosId: Int,
+            specialTokens: Map<String, Int> = emptyMap(),
         ): TekkenTokenizer {
             val vocab = HashMap<String, Int>(entries.size * 2)
             for ((bytes, rank) in entries) vocab[bytesKey(bytes, 0, bytes.size)] = rank
-            return TekkenTokenizer(vocab, compileSplitRegex(pattern), numSpecial, bosId, eosId)
+            return TekkenTokenizer(vocab, compileSplitRegex(pattern), numSpecial, bosId, eosId, specialTokens)
         }
     }
 }

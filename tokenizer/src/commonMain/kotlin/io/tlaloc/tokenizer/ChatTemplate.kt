@@ -112,6 +112,14 @@ enum class ChatTemplate {
      * something to put in it, and `medium` effort writes no note.
      */
     QWEN35,
+
+    /**
+     * Mistral's tekken v15 format (NemoChonk / Mistral Large): `[SYSTEM_PROMPT]`,
+     * `[AVAILABLE_TOOLS]`, `[MODEL_SETTINGS]` (reasoning effort), `[INST]` turns,
+     * `[THINK]` reasoning and `[TOOL_CALLS] name [ARGS] args` tool calls. Selected by the
+     * tekken tokenizer (it has no Jinja source to recognize); see [renderMistral].
+     */
+    MISTRAL,
     ;
 
     /**
@@ -129,7 +137,7 @@ enum class ChatTemplate {
     }
 
     /** Whether the template renders tool definitions and calls. */
-    val rendersTools: Boolean get() = this == RIPPLE || this == TWIL || this == INKLING || this == QWEN4 || this == QWEN35
+    val rendersTools: Boolean get() = this == RIPPLE || this == TWIL || this == INKLING || this == QWEN4 || this == QWEN35 || this == MISTRAL
 
     /**
      * Whether [outputParser] reads special tokens: a generated turn must then be decoded with them
@@ -148,6 +156,7 @@ enum class ChatTemplate {
             INKLING -> renderInkling(messages, options)
             QWEN4 -> renderQwen4(messages, options)
             QWEN35 -> renderQwen35(messages, options)
+            MISTRAL -> renderMistral(messages, options)
         }
     }
 
@@ -180,7 +189,7 @@ enum class ChatTemplate {
     }
 }
 
-private fun refuseRole(template: String, role: String): Nothing =
+internal fun refuseRole(template: String, role: String): Nothing =
     throw IllegalArgumentException("the $template chat template does not render role '$role'")
 
 // Python's str.strip/lstrip/rstrip with an explicit character.

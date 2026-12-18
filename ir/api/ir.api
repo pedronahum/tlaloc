@@ -2650,6 +2650,81 @@ public final class io/tlaloc/ir/inference/NemoChonkConfig$WideResidual {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/tlaloc/ir/inference/NemoChonkNames {
+	public static final field EMBED_TOKENS Ljava/lang/String;
+	public static final field FINAL_NORM Ljava/lang/String;
+	public static final field INSTANCE Lio/tlaloc/ir/inference/NemoChonkNames;
+	public static final field LM_HEAD Ljava/lang/String;
+	public static final field MTP_LINEAR Ljava/lang/String;
+	public static final field MTP_NORM Ljava/lang/String;
+	public static final field MTP_NORM_E Ljava/lang/String;
+	public static final field MTP_NORM_H Ljava/lang/String;
+	public final fun parse (Ljava/lang/String;)Lio/tlaloc/ir/inference/NemoChonkNames$Tensor;
+}
+
+public final class io/tlaloc/ir/inference/NemoChonkNames$Kind : java/lang/Enum {
+	public static final field ATTENTION_NORM Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field ATTN_CONN_READ Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field ATTN_CONN_RETENTION Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field ATTN_CONN_WRITE Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field DECAY_A_LOG Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field DECAY_DT_BIAS Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field EXPERT_W1 Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field EXPERT_W2 Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field FFN_CONN_READ Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field FFN_CONN_RETENTION Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field FFN_CONN_WRITE Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field FFN_NORM Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field FFN_W1 Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field FFN_W2 Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field GATE Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field INDEXER_K_NORM Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field INDEXER_Q_INPUT_NORM Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field INDEXER_WEIGHTS_PROJ Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field INDEXER_WK Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field INDEXER_WQ_B Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field K_CONV1D Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field O_NORM Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field Q_CONV1D Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field ROUTED_EXPERT_DOWN Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field ROUTED_EXPERT_NORM Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field ROUTED_EXPERT_UP Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field ROUTER_BIASES Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field SHARED_W1 Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field SHARED_W2 Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field SHORTCUT_MOE_PRE_NORM Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field SHORTCUT_MOE_READ Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field V_CONV1D Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field WK Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field WO Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field WO_GATE Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field WQ Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field WV Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field W_BETA Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static final field W_DECAY Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public static fun values ()[Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+}
+
+public final class io/tlaloc/ir/inference/NemoChonkNames$Tensor {
+	public fun <init> (ILio/tlaloc/ir/inference/NemoChonkNames$Kind;IZ)V
+	public synthetic fun <init> (ILio/tlaloc/ir/inference/NemoChonkNames$Kind;IZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public final fun component3 ()I
+	public final fun component4 ()Z
+	public final fun copy (ILio/tlaloc/ir/inference/NemoChonkNames$Kind;IZ)Lio/tlaloc/ir/inference/NemoChonkNames$Tensor;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/NemoChonkNames$Tensor;ILio/tlaloc/ir/inference/NemoChonkNames$Kind;IZILjava/lang/Object;)Lio/tlaloc/ir/inference/NemoChonkNames$Tensor;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getExpert ()I
+	public final fun getKind ()Lio/tlaloc/ir/inference/NemoChonkNames$Kind;
+	public final fun getLayer ()I
+	public final fun getMtp ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/tlaloc/ir/inference/Nvfp4Quantizer {
 	public static final field INSTANCE Lio/tlaloc/ir/inference/Nvfp4Quantizer;
 	public final fun nearest (F)I

@@ -77,8 +77,29 @@ starts from a ZERO state (the slot is reset). The GDP crux is closed.
   `updateKotlinAbi` and `checkKotlinAbi` in SEPARATE Gradle invocations (together trips a
   task-dependency validation error).
 
-## Next (Phase 1 → 2)
+## 2026-12-18 — Mistral chat template + Megatron name map (Phase 1 tail)
 
-- Mistral chat template + output parser (reasoning effort, tools) on the tekken core.
-- Megatron→tlaloc tensor-name map + wire NemoChonkConfig into an HfDecoderConfig family.
-- Phase 2: squared-ReLU kernel, latent MoE, MXFP4→NVFP4, GDP expansion in the graph.
+- **tekken special-token handling**: `TekkenTokenizer.encode` now splits on control
+  special tokens (emits their ids) and BPEs the rest; `TekkenFiles` loads the control
+  tokens. The plain-text BPE golden still passes (no regression).
+- **Mistral chat template** (`ChatTemplate.MISTRAL` + `renderMistral`): the tekken v15
+  format — `[SYSTEM_PROMPT]` → `[AVAILABLE_TOOLS]` → `[MODEL_SETTINGS]{"reasoning_effort":
+  …}` (always, default high) → `[INST]` turns; assistant `[THINK]`/content/`[TOOL_CALLS]
+  name [ARGS] argsJson`/`</s>`; `[TOOL_RESULTS]`. **Byte-exact vs mistral_common 2.0.0rc1**
+  `encode_chat_completion` on 6 cases (system/user, multiturn, tools, tool-calls,
+  tools+system) — `TekkenChatGoldenTest` green. Reference obtained by installing
+  mistral-common 2.0.0rc1 into `~/.local/venvs/mistral2-overlay` (1.11.7 rejects the
+  low/high/max effort enum). Output parser (reasoning/tool extraction) still to come.
+- **Megatron name map** (`NemoChonkNames`, ir): maps every trunk tensor name to a
+  component kind + sublayer (+ expert index); globals `tok_embeddings`/`output`/`norm`/
+  `mtp_*`; vision skipped. `NemoChonkNamesTest` green: representative names + **all ~60k
+  trunk tensors in the real index parse, 0 unmapped**. Binding these to DecoderWeightRoles
+  + the graph is Phase 2 (GDP/DSA-indexer/latent-MoE roles are new).
+
+## Next (Phase 2)
+
+- Mistral output parser (reasoning `[THINK]` + `[TOOL_CALLS]` extraction).
+- Wire NemoChonkConfig + NemoChonkNames into an HfDecoderConfig family; new roles for
+  GDP / DSA indexer / latent MoE / wide-residual retention.
+- squared-ReLU kernel, latent MoE, MXFP4→NVFP4, GDP token-expansion in the graph.
+- Oracle (Mistral fork / mistral_common 2.0), serving gate, perf/quality certs.
