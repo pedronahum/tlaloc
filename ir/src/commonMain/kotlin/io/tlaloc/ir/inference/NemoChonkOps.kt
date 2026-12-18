@@ -109,3 +109,36 @@ fun DxirEmitter.gatedDeltaProduct(
     )
     return reshape(last, listOf(b, t, hv, dv)) to dr.result(1)
 }
+
+/**
+ * NemoChonk's latent-MoE router (`NORMALIZED_SIGMOID`, logit-space bias): select the
+ * top-[topk] experts by `logits + bias`, but weight them by the **unbiased**
+ * `sigmoid(logits)` gathered at the selected ids, renormalize (`sum + 1e-20`), and scale
+ * by [routedScale] (3.16). Matches the fork's `route_logit_space`. [logits] is the f32
+ * gate output `[rows, numExperts]`, [bias] the `e_score_correction_bias` `[numExperts]`.
+ * Returns the weights `[rows, topk]` (f32) and expert ids `[rows, topk]` (i32).
+ */
+fun DxirEmitter.nemochonkRouter(
+    logits: DxirNode,
+    bias: DxirNode,
+    topk: Int,
+    routedScale: Float,
+): Pair<DxirNode, DxirNode> {
+    val rows = logits.type.dims[0]
+    val ne = logits.type.dims[1]
+    val tW = DxirType(F32, listOf(rows, topk))
+    val tI = DxirType(I32, listOf(rows, topk))
+    fun bcast(x: DxirNode, to: List<Int>, dims: List<Int>): DxirNode =
+        op(OpKind.BROADCAST, listOf(x), DxirType(F32, to), attrs = mapOf("broadcast_dimensions" to dims))
+
+    // Select by logits + bias; weight by the unbiased sigmoid scores at those ids.
+    val shifted = op(OpKind.ADD, listOf(logits, bcast(bias, listOf(rows, ne), listOf(1))), logits.type)
+    val ids = op(OpKind.TOP_K, listOf(shifted), tI, attrs = mapOf("k" to topk))
+    val selected = op(OpKind.TAKE_ALONG, listOf(logits, ids), tW)
+    val w = op(OpKind.SIGMOID, listOf(selected), tW)
+    // Renormalize over the selected experts, then apply the routed scale.
+    val sum = op(OpKind.SUM, listOf(w), DxirType(F32, listOf(rows)), attrs = mapOf("reduction_dims" to listOf(1)))
+    val denom = op(OpKind.ADD, listOf(bcast(sum, listOf(rows, topk), listOf(0)), const(1e-20f, tW)), tW)
+    val weights = op(OpKind.MUL, listOf(op(OpKind.DIV, listOf(w, denom), tW), const(routedScale, tW)), tW)
+    return weights to ids
+}

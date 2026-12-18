@@ -111,15 +111,27 @@ the family (the graph builder is deeply nested; components first keeps each step
   last sub-step per token. `NemoChonkGdpTest` green: per-token output + final state match
   the Householder-loop reference at 128/64. The conv1d / decay / beta / l2norm / output-gate
   around it reuse the Qwen3.5 GDN emission and bind in the family wiring.
+- **Latent-MoE router** (`nemochonkRouter`, `NemoChonkOps.kt`): select top-k by
+  `logits+bias`, weight by the **unbiased** `sigmoid(logits)` gathered at the ids,
+  renormalize (`sum+1e-20`), scale by `routed_scale` (3.16). Matches the fork's
+  `route_logit_space`. `NemoChonkRouterTest` green.
+
+### Latent MoE design (from the fork's `moe/layer.py`)
+`routed = routed_scale · fc2_latent_proj(fc2_norm(Σ_topk w_j · expert_j(fc1_latent_proj(x))))`,
+`shared = shared_experts(x)`, `out = routed + shared` (shortcut block reads full hidden).
+- `fc1_latent_proj`=`routed_expert_down_proj` (hidden 3072→latent 768); `fc2_norm`=
+  `routed_expert_norm` (RMSNorm 768); `fc2_latent_proj`=`routed_expert_up_proj` (768→hidden).
+- Experts are **squared-ReLU, no gate** (`ckpt_names=("up_proj","down_proj",None)`):
+  `expert_j(x)=w2_j·squaredReluClamped(w1_j·x)`, w1 768→4096, w2 4096→768. **Key sub-task:**
+  tlaloc's `MOE_EXPERTS` op is SwiGLU (gate+up); a squared-ReLU no-gate expert variant
+  (op + kernel) is needed. The activation (`squaredReluClamped`) is ready.
+- Shared expert reads full hidden; `shortcut_moe` adds a shortcut path (MTP uses plain residual).
 
 ## Phase 2 remaining (prioritized)
 
-1. **GDP mixer** — token-expansion (proven, `GdnDeltaProductExpansionTest`) wrapped as a
-   reusable graph component + conv1d / decay / beta / l2norm / output-gate (reuse the
-   Qwen3.5 GDN emission). The novel mixer; highest value.
-2. **Latent MoE** — `routed_expert_{down,up}_proj` + latent norm, 512 experts top-10 in the
-   768 latent with squared-ReLU, shared expert, sigmoid router + bias, shortcut MoE.
-3. **DSA indexer** — top-2048 no-RoPE sparse attention (extend the Qwen4 indexer).
+1. **Latent MoE experts** — squared-ReLU no-gate expert op/kernel + latent down/up/norm
+   assembly + shared expert + shortcut (router done).
+2. **DSA indexer** — top-2048 no-RoPE sparse attention (extend the Qwen4 indexer).
 4. **Wide-residual retention** — 3-stream hyper-connections + retention_logit forget gate.
 5. **Family integration** — `HfModelFamily.NemoChonk`, new DecoderWeightRoles, wire
    NemoChonkConfig + NemoChonkNames into HfDecoderConfig; HfCheckpoint.open detects params.json.
