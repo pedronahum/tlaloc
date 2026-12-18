@@ -963,9 +963,8 @@ data class DecodeModelShape(
             require(lr.loopEnd <= numLayers) {
                 "DecodeModelShape: loop_end ${lr.loopEnd} is past $numLayers layers"
             }
-            require(mtpDraftTokens == 0) {
-                "DecodeModelShape: LoopRes has no speculative commit records for its per-pass states"
-            }
+            // Under speculation each extra pass's linear layers carry their own
+            // commit records (extraPools), so a rejected draft rolls back every pass.
         }
         linearState?.let { ls ->
             require(ls.layers.last() < numLayers) {
