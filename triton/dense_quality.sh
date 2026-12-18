@@ -26,6 +26,10 @@ snap() {
 case "$KEY" in
   sabi) CKPT="$(snap sabicap/sabi-noema-1.5)"; MAXTOK=4096 ;;
   q38) CKPT="$(snap Qwen/Qwen3.8-27B)"; MAXTOK=4096 ;;
+  twil-attnfp8)
+    CKPT="$(snap webAI-Official/TwIL-8B)"; MAXTOK=14000
+    DIR="$A/dense-var-twil-attnfp8"; NAME="twil-attnfp8"
+    ;;
   *) echo "unknown key $KEY" >&2; exit 2 ;;
 esac
 

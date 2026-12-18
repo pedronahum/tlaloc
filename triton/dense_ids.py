@@ -44,16 +44,20 @@ def main():
     oracle = json.load(open(args.oracle))
     client = SequenceClient(args.a, args.b, "http")
     # Decoupled models refuse plain HTTP infer; stream over gRPC instead.
+    # Create the gRPC client lazily: its channel threads keep the process alive
+    # at exit even when unused.
     import urllib.request
     cfg = json.load(urllib.request.urlopen(f"http://{args.a}/v2/models/{args.b}/config"))
     decoupled = bool(cfg.get("model_transaction_policy", {}).get("decoupled", False))
-    grpc = SequenceClient(args.a.rsplit(":", 1)[0] + ":8001", args.b, "grpc")
+    grpc = None
     out = {"prompts": []}
     corrid = 7000
     for p in oracle["prompts"]:
         corrid += 1
         prompt = p["promptTokens"]
         if args.speculative or decoupled:
+            if grpc is None:
+                grpc = SequenceClient(args.a.rsplit(":", 1)[0] + ":8001", args.b, "grpc")
             ids = []
             for _, toks in grpc.stream_tokens(corrid, prompt, args.max_new, None, start=True, end=True):
                 ids.extend(toks)
@@ -63,7 +67,9 @@ def main():
         print(f"prompt {len(prompt)} tokens -> {len(ids)} ids", flush=True)
     json.dump(out, open(args.c, "w"), indent=1)
     print(f"wrote {args.c}")
-    return 0
+    # gRPC channel threads are non-daemon: exit hard once the file is on disk.
+    import os
+    os._exit(0)
 
 
 if __name__ == "__main__":

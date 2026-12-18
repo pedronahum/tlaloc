@@ -84,6 +84,23 @@ certified Qwen3.8 config is FP8 KV); `-Psampling=true` requires `mtpDraftTokens>
 And `servedSloBench` streams through TritonClient: it needs a **decoupled** repository
 (the showcase gates use plain infer and work non-decoupled).
 
+## Slice 2: attention and prefill quantization variants
+
+`triton/dense_perf_variants.sh` certifies each variant by >=95% greedy agreement
+against the current best config's own output (plus the oracle gate where one
+exists), then times it at x1.
+
+| Variant | Agreement | x1 TPOT p50 | Verdict |
+|---|---|---|---|
+| Ripple NVFP4 + **FP8 attention** + FP8 KV + DFlash2 | **48/48 = 100%** | **22.8 ms** (was 92) | **adopted** — 11.2 tok/s amortized x1, 4x on accepted tokens |
+| Qwen3.8 NVFP4 + MTP + **W4A4 prefill** | 26/48 = 54% | — | rejected by agreement; activation-fp4 prefill noise flips tokens (TwIL ships W4A4 with a MATH certificate, not agreement) |
+| TwIL NVFP4 + **FP8 attention** + FP8 KV | 33/48 = 69% | — | below the agreement bar; sent to MATH-500 quality bench (the TwIL precedent) |
+| Sabi NVFP4 + **W4A4 prefill** | (re-run pending) | — | same lever as Qwen3.8; prefill is not Sabi's bottleneck (decode is) |
+
+Ripple's attention projections were the remaining bf16 bytes after NVFP4 MLP +
+FP8 KV; halving them quadrupled the accepted-token rate. The bimodal TPOT
+(22.8 accepted / 129.9 reject) is the draft accept/reject signature.
+
 ## Open
 
 - Concurrency (×2/×4) and long-context sweeps for the NVFP4 configs.

@@ -294,6 +294,7 @@ an idle GPU with a short context.
 | Sabi-Noema-1.5 (LoopRes R=2) | NVFP4 + FP8 KV, 21 GB | 141 ms (**7.0 tok/s** ×1, **16.0 tok/s** ×4 — ~270 GB/s, the bandwidth ceiling; 2.4× bf16) |
 | Qwen3.8-27B | NVFP4 + MTP(3 drafts), FP8 KV, 21 GB | 49 ms (**20.4 tok/s** ×1, ~2.4 tokens accepted per verify; 4.7× bf16) |
 | TwIL-8B | NVFP4 MLP, FP8 attn+KV, 6.5 GB | 43 ms (**23 tok/s** ×1, **53 tok/s** ×4) |
+| Ripple-65B Preview | NVFP4 MLP, FP8 attn+KV, DFlash2 | 22.8 ms p50 accepted (**11.2 tok/s** ×1 amortized, 7.0 ×4; 100% greedy agreement with the bf16-attention config) |
 
 **Qwen4-35B-A3B** (40-layer hybrid Gated DeltaNet + sparse-indexed attention, 4-stream gated residuals, per-layer n-gram memory / PLE, 256-expert MoE, DFlash2 speculative decoding) runs end to end in Kotlin + XLA + Tlaloc's CUDA custom calls on a single NVIDIA DGX Spark (GB10), passing **10/10** on the GSM8K/MATH quality gate and **15/15** Needle-in-a-Haystack up to **250K tokens**. In sampled decode (`temp=0.7, top_k=20`, thinking on) Tlaloc outperforms published TensorFold numbers across ×1–×16 concurrency (**83.8–84.2 tok/s** prose ×1, **103.5 tok/s** code ×1, **255.5 tok/s** prose ×8 beating TensorFold MTP's 231.4, **345–347 tok/s** aggregate at ×16, **60 ms** TTFT); prefill reaches **6,623 / 6,418 / 6,247 / 6,033 / 5,764 / 5,522 / 4,937 tok/s** across **4K–256K** (**3.46×** over baseline, beating TensorFold at every single length from 4K through 256K). → [QWEN4_PERFORMANCE.md](docs/QWEN4_PERFORMANCE.md)
 
