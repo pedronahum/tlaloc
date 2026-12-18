@@ -77,9 +77,13 @@ core is largely expressible; the work is the deltas below, not a from-scratch mo
 
 ## Deltas (the actual work)
 
-1. **GDP Householder recurrence** (`num_householder=3`) — study the `fla-org`
-   reference; tlaloc's `GatedDeltaRule` likely needs a Householder-product extension
-   or a new mixer. **Research risk; parity-gate before anything downstream.**
+1. **GDP Householder recurrence** (`num_householder=3`) — **STUDIED, RESOLVED (best
+   case).** It is the standard gated delta rule run 3× per token (Gated DeltaProduct),
+   not a new mixer; tlaloc's GDN matches the per-sub-step math op-for-op. Express it by
+   expanding each token into 3 sub-steps (decay on sub-step 0, q-read on the last) over
+   the EXISTING `GATED_DELTA_RULE` op — no new recurrence kernel. Work is projection
+   shapes (3× k/v/beta) + the expansion + speculation rollback over sub-steps. See
+   `nemochonk-progress.md` (2026-12-18 study). Still parity-gate before downstream.
 2. **Wide residual with retention** — extend `GatedResidualConfig` (3 streams,
    `read_logit`/`write_logit`/`retention_logit`).
 3. **DSA indexer variant** — no-RoPE, `match_nope`, fp8 indexer/kv, top-2048; verify
@@ -124,8 +128,10 @@ just agreement.
 
 ## Risks / open questions
 
-- **GDP Householder recurrence** is the crux; if tlaloc's DeltaNet can't express it,
-  this is a new mixer + kernel, materially larger than the Qwen4 arc.
+- **GDP Householder recurrence** — RESOLVED by the 2026-12-18 study: it is the existing
+  delta rule looped 3× per token, expressible via token-expansion over tlaloc's GDN op
+  (no new mixer). Remaining care: projection shapes, sub-step decay/read scheduling,
+  and speculation commit/records rollback across the 3 sub-steps.
 - **Oracle**: reference is Mistral's vLLM fork + `mistral_common`, not HF transformers
   — harder than Sabi/Qwen4. May need the fork checked out + a venv.
 - **PJRT staging limit** (2.1G elements): the 512-expert stacks may need chunked

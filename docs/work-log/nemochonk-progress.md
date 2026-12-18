@@ -19,8 +19,40 @@ Plan: `nemochonk-plan.md`. Branch `feat/nemochonk`.
   decodes the layer pattern, emits the structural inventory (layer map, per-type
   tensor shapes, quant formats). Foundation for ingestion + the fixture/oracle.
 
+## 2026-12-18 — GDP Householder study (Phase 1 gating item): RESOLVED, best case
+
+Studied the authoritative reference (`mistral/Mistral5-NemoChonk-Preview` fork:
+`vllm/models/mistral/mistral_large5/nvidia/gdp.py`,
+`vllm/models/nemotron_shortcut/nvidia/gdp_recur.py`). **GDP is NOT a new recurrence.**
+"Gated DeltaProduct" (`num_householder=3`) is the *standard gated delta rule run 3×
+per token*. The reference's `_expand_householder_updates` flattens each token's 3
+(k,v,beta) tuples into 3 consecutive delta steps: decay applied only on sub-step 0
+(zero log-decay on the others), q reads the state only on the last sub-step, output =
+last step. Per token/head the math is:
+
+```
+alpha = exp(-exp(A_log) * softplus(a + dt_bias))   # decay ONCE, before the loop
+S = alpha * S
+for j in 0..2:
+    kq = l2norm(k_j);  u = S·kq;  S += sigmoid(b_j)·(v_j − u)⊗kq
+out = S · (l2norm(q) · 1/sqrt(dk))                 # read AFTER the loop
+```
+
+**tlaloc's GDN matches this op-for-op** (`HfDecoderGraph` ~3054–3100): same
+`l2norm = x·rsqrt(Σx²+1e-6)`, same `q·1/√dk`, `beta=sigmoid`, and
+`g = -exp(A_log)·softplus(a+dt_bias)` (stable softplus). State `[S,Hv,Dk,Dv]`,
+fused kernel wants `Dk=128, Dv%64=0` — NemoChonk is exactly 128/64.
+
+**Implementation path (no new recurrence kernel):** projections emit `num_householder×`
+k/v/beta; conv1d stays on the original T tokens; then expand to `T·3` sub-steps
+(`g=[g,0,0]`, `q=[0,0,q]`, per-sub-step k/v/beta), run the EXISTING `GATED_DELTA_RULE`
+op, reshape `[B,T,3,Hv,Dv]` and take `[:,:,-1]`. Verify speculation commit/records
+rollback over the 3 sub-steps per token. Risk downgraded from "new mixer" to "bounded
+graph-level extension + projection shapes".
+
 ## Next (Phase 1)
 
+- Tiny-fixture GDP parity: reference recurrence vs tlaloc GDN token-expansion (prove
+  the expansion before building on it).
 - params.json → NemoChonk config parse + Megatron→tlaloc name map (Kotlin, ir).
 - tekken v15 tokenizer + Mistral chat template + output parser.
-- GDP Householder reference study + tiny-fixture parity (the gating item).
