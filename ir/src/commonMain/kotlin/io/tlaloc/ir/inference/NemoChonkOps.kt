@@ -142,3 +142,32 @@ fun DxirEmitter.nemochonkRouter(
     val weights = op(OpKind.MUL, listOf(op(OpKind.DIV, listOf(w, denom), tW), const(routedScale, tW)), tW)
     return weights to ids
 }
+
+/**
+ * NemoChonk's DSA indexer scores (DeepSeek-V3.2 style): per query token `t` and key `s`,
+ * `score[t,s] = Σ_h weights[t,h] · relu(q[t,h] · k[s])`. [q] is `[tokens, nHead, headDim]`
+ * (the `wq_b(q_input_norm(x))` output), [k] `[keys, headDim]` (the `k_norm(wk(x))` output,
+ * MQA — one key head), [weights] `[tokens, nHead]` (the `weights_proj` output already
+ * scaled by `softmax_scale·n_head_scale`). No RoPE (NemoChonk `rope_dim=0`). Returns
+ * `[tokens, keys]` f32; the top-2048 selection over these scores is the next stage.
+ */
+fun DxirEmitter.dsaIndexScores(q: DxirNode, k: DxirNode, weights: DxirNode): DxirNode {
+    val tokens = q.type.dims[0]
+    val nHead = q.type.dims[1]
+    val headDim = q.type.dims[2]
+    val keys = k.type.dims[0]
+    fun reshape(x: DxirNode, dims: List<Int>): DxirNode =
+        op(OpKind.RESHAPE, listOf(x), DxirType(F32, dims))
+    fun transpose(x: DxirNode, perm: List<Int>): DxirNode =
+        op(OpKind.TRANSPOSE, listOf(x), DxirType(F32, perm.map { x.type.dims[it] }), attrs = mapOf("permutation" to perm))
+
+    // qk[t,h,s] = q[t,h,:] · k[s,:]
+    val qFlat = reshape(q, listOf(tokens * nHead, headDim))
+    val kT = transpose(k, listOf(1, 0))
+    val qk = op(OpKind.MATMUL, listOf(qFlat, kT), DxirType(F32, listOf(tokens * nHead, keys)))
+    val reluQk = op(OpKind.RELU, listOf(reshape(qk, listOf(tokens, nHead, keys))), DxirType(F32, listOf(tokens, nHead, keys)))
+    // score[t,s] = Σ_h weights[t,h] · reluQk[t,h,s]  (batched matmul over tokens)
+    val w3 = reshape(weights, listOf(tokens, 1, nHead))
+    val score3 = op(OpKind.MATMUL, listOf(w3, reluQk), DxirType(F32, listOf(tokens, 1, keys)))
+    return reshape(score3, listOf(tokens, keys))
+}

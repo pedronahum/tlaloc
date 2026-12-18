@@ -135,7 +135,11 @@ the family (the graph builder is deeply nested; components first keeps each step
    SwiGLU paths). `NemoChonkMoeWalkTest` green (walk + op vs manual ref); existing MoE tests
    green. **Pending:** GPU StableHLO lowering + CUDA kernel for squared-ReLU; the latent
    down/up/norm assembly + shared expert + shortcut in the family emission.
-2. **DSA indexer** — DeepSeek-V3.2-style (the fork reuses `deepseek_v2.Indexer`), NOT
+2. **DSA indexer** — index-score component DONE (`dsaIndexScores`, `NemoChonkOps.kt`):
+   `score[t,s]=Σ_h weights[t,h]·relu(q[t,h]·k[s])` via batched MATMUL+RELU; `NemoChonkDsaTest`
+   green vs a manual reference. **Pending:** the projections (wq_b/q_input_norm, fused
+   wk+weights_proj, LayerNorm k_norm), top-2048 selection, and the sparse-MQA attention over
+   the selected keys. DeepSeek-V3.2-style (the fork reuses `deepseek_v2.Indexer`), NOT
    tlaloc's chunk-based Qwen4 indexer. From `Indexer.forward`: `q=wq_b(q_input_norm(x))`
    `[tokens,n_head=4,head_dim=128]`; fused `wk_weights_proj(x)` splits into `k[128]` +
    per-head `weights[4]`; `k=k_norm(k)` (**LayerNorm**, eps 1e-6, not RMSNorm); RoPE on the
