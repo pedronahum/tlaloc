@@ -3132,6 +3132,12 @@ data class LinearAttentionConfig(
     val keyHeadDim: Int,
     val valueHeadDim: Int,
     val convKernel: Int,
+    /**
+     * NemoChonk's Gated DeltaProduct: the delta rule run this many times per token
+     * (`gdp.num_householder`), via [io.tlaloc.ir.inference.gatedDeltaProduct]'s token
+     * expansion. 1 = a plain Gated DeltaNet (one update per token).
+     */
+    val numHouseholder: Int = 1,
 ) {
     init {
         require(numKeyHeads >= 1 && numValueHeads % numKeyHeads == 0) {
@@ -3140,6 +3146,7 @@ data class LinearAttentionConfig(
         require(keyHeadDim >= 1 && valueHeadDim >= 1 && convKernel >= 2) {
             "LinearAttentionConfig: head dims >= 1 and conv kernel >= 2, got $keyHeadDim/$valueHeadDim/$convKernel"
         }
+        require(numHouseholder >= 1) { "LinearAttentionConfig: numHouseholder >= 1, got $numHouseholder" }
     }
 
     /** `Hk * Dk`: the width of q and of k. */

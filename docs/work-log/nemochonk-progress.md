@@ -154,3 +154,35 @@ the family (the graph builder is deeply nested; components first keeps each step
 6. **MXFP4→NVFP4** expert dequant/conversion; **MTP** wiring.
 7. Mistral **output parser**; **oracle** (mistral_common 2.0 / fork), serving gate,
    perf/quality certs; all supported-model lists.
+
+## 2026-12-18 — Family wiring started
+
+- **`LinearAttentionConfig.numHouseholder`** added (default 1 = plain GDN; NemoChonk = 3).
+  The foundational config field for the GDP mixer; the graph emission binds
+  `gatedDeltaProduct` when > 1.
+
+### Family wiring design
+The standard `HfDecoderConfig.parse` reads HF `config.json` keys; NemoChonk ships Mistral
+`params.json`, so it needs a dedicated ingestion path + config extensions:
+
+1. **Config extensions** (HfDecoder.kt): `LinearAttentionConfig.numHouseholder` (done);
+   `MoeConfig` latent fields (`expertLatentDim`, latent norm, squared-ReLU activation,
+   `shortcutMoe`); a squared-ReLU dense-FFN activation flag; `IndexerConfig` DeepSeek
+   variant (token-level top-2048, no-RoPE, LayerNorm k_norm, weights_proj); a
+   `GatedResidualConfig` retention field (forget gate).
+2. **Ingestion**: `HfCheckpoint.open` detects `params.json` (no `config.json`) →
+   `NemoChonkConfig.parse` → a `NemoChonkConfig.toHfDecoderConfig()` converter mapping the
+   44-layer pattern to `DecoderLayerSpec`s (GDP-only / GDP+MoE / DSA+MoE / dense) and the
+   Megatron names (`NemoChonkNames`) to `DecoderWeightRole`s (new roles for GDP conv/decay/
+   beta/gate, DSA indexer, latent down/up/norm, wide-residual read/write/retention).
+3. **Graph emission** (HfDecoderGraph): per-layer-kind branches assembling the verified
+   components — GDP mixer (`gatedDeltaProduct` + conv1d/decay/beta/l2norm/output-gate from
+   the Qwen3.5 GDN emission), latent MoE (`nemochonkRouter` + latent down/up/norm +
+   squared-ReLU `MOE_EXPERTS` + shared expert + shortcut), DSA (`dsaIndexScores` +
+   projections + top-2048 + sparse MQA), wide-residual retention.
+4. **GPU lowering**: StableHLO/CUDA for squared-ReLU experts + DSA (the host-interpretable
+   ops need fused kernels for serving speed).
+5. **MXFP4→NVFP4** expert conversion at export; **MTP** (MoE+DSA, depth 3) wiring.
+
+Order: config extensions → converter + name-map roles → graph emission (GDP first, the
+proven crux) → GPU lowering → MXFP4/MTP → oracle + gate + certs.
