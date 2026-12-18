@@ -113,15 +113,41 @@ FP8 KV; halving them quadrupled the accepted-token rate. The bimodal TPOT
 At n=50 the two budgets' scores bracket the true rate (±~0.05): Sabi ~0.88,
 Qwen3.8 ~0.84–0.88 — healthy against TwIL's shipped NVFP4 0.90 (100 questions).
 The 4096 budget truncates mid-reasoning (the TwIL lesson: reasoning consumes the
-budget); 8192 halves the cuts. TwIL FP8-attention's MATH-500 at its 14k reasoning
-budget completes the variant's certificate.
+budget); 8192 halves the cuts.
+
+TwIL FP8-attention (16K context, 14k reasoning budget): **MATH-500 0.88** (44/50;
+4 requests failed on KV page-pool exhaustion — the variant's 1100-page pool was
+sized for one 16K sequence, not four concurrent 14k-budget ones — and count as
+wrong, conservatively). Comparable to the shipped bf16-attention 0.90 within
+n=50 noise, so the variant is quality-equivalent; its greedy agreement is 69%,
+which is why quality, not agreement, is its certificate. Decode: **36.0 ms TPOT
+p50 (~27.5 tok/s x1) vs 43 ms (23) for bf16 attention, +19%**. Not adopted into
+the shipping brooklyn-eats env (its manifest pin would need a costly re-pin);
+recorded as measured and available.
+
+## Arc summary
+
+| Model | bf16 x1 | best certified x1 | x4 aggregate | quality (MATH-500) |
+|---|---|---|---|---|
+| Sabi-Noema-1.5 | 2.9 | **7.0** (NVFP4+FP8 KV+W4A4 prefill; TTFT 747 ms) | 16.0 | 0.88 |
+| Qwen3.8-27B | 4.3 | **20.4** (NVFP4+MTP3+FP8 KV) | 15.6 | 0.84–0.88 |
+| TwIL-8B | 12.2 | 23 shipped; 27.5 variant (FP8 attn) | 53.0 | 0.90 shipped / 0.88 variant |
+| Ripple-65B | 2.4 (no draft) | **11.2** (NVFP4+FP8 attn+KV+DFlash2) | 7.0 | 100% greedy agreement |
+| Qwen4-35B-A3B (reference) | — | 84–104 (NVFP4 MoE+DFlash2) | 347 | GSM8K/MATH 10/10 |
+
+The dense models are now at or near the GB10 bandwidth ceiling for their byte
+counts; the remaining gap to Qwen4 is structural (MoE active parameters + a
+strong draft). Rejected levers, with reasons: W4A4 prefill on Qwen3.8 (54%
+greedy agreement), FP8 attention on TwIL as a shipping change (pin cost), and
+bf16 KV as an export flag value (unsupported; fp8 or blank only).
 
 ## Open
 
-- Concurrency (×2/×4) and long-context sweeps for the NVFP4 configs.
-- A quality benchmark (GSM8K/MATH subset) for NVFP4, as TwIL NVFP4 has — the tie-band gate
-  certifies greedy agreement, not task quality.
-- Sabi speculation: no MTP head in the checkpoint; a trained draft (DFlash2-style) is the
-  remaining lever toward Qwen4-class rates.
-- Prefill: 1.17–1.31 s for 64 tokens is compute-bound; W4A4 prefill
-  (`-PprefillActQuant=projections`) is untested here.
+- Sabi speculation: no MTP head in the checkpoint; a trained draft (DFlash2/EAGLE-style)
+  is the remaining structural lever toward Qwen4-class rates.
+- TwIL FP8-attention into the shipping brooklyn-eats env: measured (+19%, quality-equivalent)
+  but the manifest pin makes re-pinning costly; left as an available variant.
+- A bf16-attention MATH-500 baseline at n=50 for Sabi/Qwen3.8 to bound the NVFP4 quality
+  delta directly (current certificates are absolute scores against the TwIL precedent).
+- Cohort-wait sweeps for the NVFP4 configs (the default 20 ms suits ~150 ms steps per the
+  November measurements; untested at 36–48 ms steps).
