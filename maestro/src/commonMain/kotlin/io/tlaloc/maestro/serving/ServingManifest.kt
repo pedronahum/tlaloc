@@ -194,23 +194,28 @@ data class ServingManifest(
                 val records = 1 + model.mtpDraftTokens
                 val full = committed && !perToken
                 val dflash = e.inputs.any { it.name.startsWith("draftKeyCache") }
-                val want = ls.poolDims ?: ls.layers.flatMap { listOf(ls.convStateDims, ls.recurrentStateDims) } +
-                    // LoopRes's extra passes: the core linear layers' own pools again,
-                    // one pair per pass after the first, after every per-layer pool.
-                    (model.loopRes?.let { lr ->
-                        (2..lr.numLoops).flatMap {
-                            ls.layers.filter { it in lr.loopStart until lr.loopEnd }
-                                .flatMap { listOf(ls.convStateDims, ls.recurrentStateDims) }
+                val want = ls.poolDims ?: buildList {
+                    addAll(ls.layers.flatMap { listOf(ls.convStateDims, ls.recurrentStateDims) })
+                    // A committed delta rule's records, then a committed conv's, in pool order.
+                    if (committed) addAll(ls.layers.map { listOf(ls.numSlots, records, hv, dk + dv + 4) })
+                    if (full) addAll(ls.layers.map { listOf(ls.numSlots, records, ls.convStateDims[2]) })
+                    // LoopRes's extra passes: each core linear layer's own pools again,
+                    // with its own commit records under speculation, in pool order.
+                    model.loopRes?.let { lr ->
+                        for (r in 2..lr.numLoops) {
+                            for (l in ls.layers.filter { it in lr.loopStart until lr.loopEnd }) {
+                                add(ls.convStateDims)
+                                add(ls.recurrentStateDims)
+                                if (committed) add(listOf(ls.numSlots, records, hv, dk + dv + 4))
+                                if (full) add(listOf(ls.numSlots, records, ls.convStateDims[2]))
+                            }
                         }
-                    } ?: emptyList()) +
-                    // A committed delta rule's records, a committed conv's, then the MTP head's carried
-                    // hidden states (and their records), one per state slot.
-                    (if (committed) ls.layers.map { listOf(ls.numSlots, records, hv, dk + dv + 4) } else emptyList()) +
-                    (if (full) ls.layers.map { listOf(ls.numSlots, records, ls.convStateDims[2]) } else emptyList()) +
+                    }
                     // The MTP head's carried hidden states; a DFlash2 draft (its layers keep
                     // draftKeyCache pools) reads the target's tapped layers instead and carries none.
-                    (if (speculative && !dflash) listOf(listOf(ls.numSlots, 1, 1, headWidth)) else emptyList()) +
-                    (if (full && !dflash) listOf(listOf(ls.numSlots, records, 1, headWidth)) else emptyList())
+                    if (speculative && !dflash) add(listOf(ls.numSlots, 1, 1, headWidth))
+                    if (full && !dflash) add(listOf(ls.numSlots, records, 1, headWidth))
+                }
                 require(pools == want) {
                     "ServingManifest: entry ${e.entryId} has STATE_POOL_IN slots $pools; the linear layers " +
                         "${ls.layers} have $want"

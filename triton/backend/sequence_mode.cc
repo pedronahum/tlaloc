@@ -661,7 +661,6 @@ SequenceModel::ReadManifest(const std::string& text)
         return Invalid(lrat + "loop [" + std::to_string(loop_start_) + ", " + std::to_string(loop_end_) +
                        ") with " + std::to_string(loop_passes_) + " passes");
       }
-      if (speculative()) return Invalid(lrat + "LoopRes has no speculative commit records for its per-pass states");
       for (size_t i = 0; i < layers.ArraySize(); ++i) {
         int64_t l = 0;
         RETURN_IF_ERROR(layers.IndexAsInt(i, &l));
@@ -1040,8 +1039,9 @@ SequenceModel::ReadManifest(const std::string& text)
   }
   const size_t per_layer = commits_all() ? 4 : commits_ ? 3 : 2;
   const size_t head_pools = speculative() && !dflash && state_slots_ > 0 ? (commits_all() ? 2 : 1) : 0;
-  // LoopRes: every pass after the first keeps its own two pools per core linear layer.
-  const size_t loop_pools = 2 * static_cast<size_t>(loop_passes_ - 1) * static_cast<size_t>(loop_state_layers_);
+  // LoopRes: every pass after the first keeps its own pools per core linear layer —
+  // two states, plus their commit records under speculation.
+  const size_t loop_pools = per_layer * static_cast<size_t>(loop_passes_ - 1) * static_cast<size_t>(loop_state_layers_);
   if (state_pools != per_layer * static_cast<size_t>(state_layers_) + head_pools + loop_pools) {
     return Invalid(
         at + "the entries bind " + std::to_string(state_pools) + " STATE_POOL_IN pools; the linear "

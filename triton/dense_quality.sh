@@ -30,6 +30,10 @@ case "$KEY" in
     CKPT="$(snap webAI-Official/TwIL-8B)"; MAXTOK=14000
     DIR="$A/dense-var-twil-attnfp8"; NAME="twil-attnfp8"
     ;;
+  sabi-dflash)
+    CKPT="$(snap sabicap/sabi-noema-1.5)"; MAXTOK=8192
+    DIR="$A/dense-var-sabi-dflash"; NAME="sabi-dflash"
+    ;;
   *) echo "unknown key $KEY" >&2; exit 2 ;;
 esac
 MAXTOK="${MAXTOK_OVERRIDE:-$MAXTOK}"

@@ -239,7 +239,8 @@ data class DecodeGraphSpec(
     fun draftPoolTypeOf(i: Int): DxirType {
         val hd = if (model.draftHeadDim > 0) model.draftHeadDim else model.headDim
         val blocks = model.draftWindowClass(i)?.let { model.windowClasses[it].numBlocks } ?: model.numBlocks
-        return DxirType(model.kvDtype, listOf(blocks, model.blockSize, model.numKvHeads, hd))
+        val nkv = if (model.draftNumKvHeads > 0) model.draftNumKvHeads else model.numKvHeads
+        return DxirType(model.kvDtype, listOf(blocks, model.blockSize, nkv, hd))
     }
 
     /** Whether layer [l] keeps its KV in the windowed pool class. */
@@ -397,6 +398,8 @@ data class DecodeGraphSpec(
             }
             // LoopRes: every pass after the first keeps its own copy of each core
             // layer's two pools, same geometry, same pages and slots as pass 1's.
+            // Under speculation each extra pass's linear layers also need their
+            // own commit records, so a rejected draft rolls back every pass.
             model.loopRes?.let { lr ->
                 for (r in 2..lr.numLoops) {
                     for (l in lr.loopStart until lr.loopEnd) {
@@ -404,6 +407,10 @@ data class DecodeGraphSpec(
                         val (ta, tb) = poolTypesOf(l)
                         add(Triple("${na}P$r", ta, isLinear(l)))
                         add(Triple("${nb}P$r", tb, isLinear(l)))
+                        if (speculative && isLinear(l)) {
+                            add(Triple("recurrentRecords${l}P$r", recurrentRecordsType, true))
+                            add(Triple("convRecords${l}P$r", convRecordsType(ta), true))
+                        }
                     }
                 }
             }
@@ -813,6 +820,8 @@ data class DecodeModelShape(
     val headDim: Int,
     /** The DFlash2 draft's own head dim, or 0 when it shares the target's. */
     val draftHeadDim: Int = 0,
+    val draftNumHeads: Int = 0,
+    val draftNumKvHeads: Int = 0,
     val numLayers: Int,
     val numBlocks: Int,
     val blockSize: Int,

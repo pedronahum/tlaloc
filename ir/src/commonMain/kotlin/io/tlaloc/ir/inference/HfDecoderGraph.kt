@@ -1255,18 +1255,22 @@ object HfDecoderGraph {
                 kvOutO: Int? = null,
                 rdO: Int? = null,
                 qkNormPlusOneO: Boolean? = null,
+                headsO: Int? = null,
+                kvHeadsO: Int? = null,
                 bf16GateAndRawOProj: Boolean = false,
                 rawOutConsumer: ((DxirNode, DxirNode, DxirNode) -> Unit)? = null,
             ): Triple<DxirNode, DxirNode, DxirNode> {
                 // A DFlash2 draft's own head dim, projection widths and rotary width, when they differ.
                 val hd = hdO ?: hd
+                val nh = headsO ?: config.numHeads
+                val nkv = kvHeadsO ?: config.numKvHeads
                 val qOut = qOutO ?: qOut
                 val kvOut = kvOutO ?: kvOut
                 val rd = rdO ?: rd
                 val attScale = config.attentionScale?.toFloat() ?: (1.0f / sqrt(hd.toFloat()))
                 val r = hn.type.dims[0]
-                val tQ3 = DxirType(F32, listOf(r, config.numHeads, hd))
-                val tKv3 = DxirType(F32, listOf(r, config.numKvHeads, hd))
+                val tQ3 = DxirType(F32, listOf(r, nh, hd))
+                val tKv3 = DxirType(F32, listOf(r, nkv, hd))
                 // With a query gate, q_proj gives [query | gate] per head.
                 val qWideDt = if (bf16GateAndRawOProj && layerSpec.queryGate) BF16 else F32
                 val qWide = proj(
@@ -1275,14 +1279,14 @@ object HfDecoderGraph {
                 val (q, queryGate) = if (!layerSpec.queryGate) {
                     qWide to null
                 } else {
-                    val w3 = op(OpKind.RESHAPE, listOf(qWide), DxirType(qWideDt, listOf(r, config.numHeads, 2 * hd)))
-                    val tSlice = DxirType(qWideDt, listOf(r, config.numHeads, hd))
+                    val w3 = op(OpKind.RESHAPE, listOf(qWide), DxirType(qWideDt, listOf(r, nh, 2 * hd)))
+                    val tSlice = DxirType(qWideDt, listOf(r, nh, hd))
                     fun half(from: Int, asF32: Boolean): DxirNode {
                         val sliced = op(
                             OpKind.SLICE, listOf(w3), tSlice,
                             attrs = mapOf(
                                 "start_indices" to listOf(0, 0, from),
-                                "limit_indices" to listOf(r, config.numHeads, from + hd),
+                                "limit_indices" to listOf(r, nh, from + hd),
                                 "strides" to listOf(1, 1, 1),
                             ),
                         )
@@ -1312,8 +1316,8 @@ object HfDecoderGraph {
                 }
                 if (config.queryScale != 1.0) q3 = times(q3, config.queryScale)
 
-                val qRot = if (layerSpec.rope) rope(q3, config.numHeads, rq!!, rd) else q3
-                val kRot = if (layerSpec.rope) rope(k3, config.numKvHeads, rk!!, rd) else k3
+                val qRot = if (layerSpec.rope) rope(q3, nh, rq!!, rd) else q3
+                val kRot = if (layerSpec.rope) rope(k3, nkv, rk!!, rd) else k3
 
                 val kc = op(OpKind.KV_CACHE_WRITE, listOf(keyIn, kRot, slots), keyIn.type)
                 val vc = op(OpKind.KV_CACHE_WRITE, listOf(valIn, v3, slots), valIn.type)
@@ -1340,7 +1344,7 @@ object HfDecoderGraph {
                     op(
                         OpKind.PAGED_ATTENTION,
                         listOfNotNull(qCore, kc, vc, tables, lens, keep),
-                        DxirType(F32, listOf(qCore.type.dims[0], config.numHeads, hd)),
+                        DxirType(F32, listOf(qCore.type.dims[0], nh, hd)),
                         attAttrs,
                     ),
                 )
@@ -1832,6 +1836,7 @@ object HfDecoderGraph {
                 poolA: DxirNode,
                 poolB: DxirNode,
                 hIn: DxirNode,
+                recSuffix: String = "",
                 emit: (DxirNode, DxirNode) -> Unit,
             ): DxirNode {
                 val layerSpec = config.layer(l)
@@ -1845,12 +1850,12 @@ object HfDecoderGraph {
                         { x, gain, dims -> rmsNorm(x, gain, dims) },
                         cudaKernels = m.cudaKernels,
                         unpack = ::unpackRows, pack = ::packRows,
-                        commit = commitOf("recurrentRecords$l"),
-                        convCommit = commitOf("convRecords$l"),
+                        commit = commitOf("recurrentRecords$l$recSuffix"),
+                        convCommit = commitOf("convRecords$l$recSuffix"),
                     )
                     emit(net.conv, net.state)
-                    net.records?.let { extraOut["recurrentRecords$l"] = it }
-                    net.convRecords?.let { extraOut["convRecords$l"] = it }
+                    net.records?.let { extraOut["recurrentRecords$l$recSuffix"] = it }
+                    net.convRecords?.let { extraOut["convRecords$l$recSuffix"] = it }
                     val hOut = mlp(op(OpKind.ADD, listOf(hIn, net.out), hIn.type), l, layerSpec)
                     if (dflash != null && l in dflash.targetLayers) draftTaps += hOut
                     return hOut
@@ -1975,7 +1980,7 @@ object HfDecoderGraph {
                         for (k in 0 until LoopResConfig.SUPERBLOCK) {
                             val l = loopRes.loopStart + LoopResConfig.SUPERBLOCK * s + k
                             val (na, nb) = spec.poolNames(l)
-                            h = runPlainLayer(l, extraIn.getValue("${na}P$r"), extraIn.getValue("${nb}P$r"), h) { a, bb ->
+                            h = runPlainLayer(l, extraIn.getValue("${na}P$r"), extraIn.getValue("${nb}P$r"), h, "P$r") { a, bb ->
                                 extraOut["${na}P$r"] = a
                                 extraOut["${nb}P$r"] = bb
                             }
@@ -2331,8 +2336,12 @@ object HfDecoderGraph {
                     // (Qwen4: 128, 128, 6144; Ripple: the target's).
                     val dhd = if (dflash.headDim > 0) dflash.headDim else hd
                     val drd = if (dflash.rotaryDim > 0) dflash.rotaryDim else rd
-                    val dkvOut = config.numKvHeads * dhd
-                    val dqOut = config.numHeads * dhd
+                    // The draft's own head counts (the stock Qwen3.8 DFlash2 drafter is
+                    // 32/8 against the looped target's 24/8); 0 reads the target's.
+                    val dnh = if (dflash.numHeads > 0) dflash.numHeads else config.numHeads
+                    val dnkv = if (dflash.numKvHeads > 0) dflash.numKvHeads else config.numKvHeads
+                    val dkvOut = dnkv * dhd
+                    val dqOut = dnh * dhd
                     val dint = if (dflash.intermediateSize > 0) dflash.intermediateSize else config.intermediateSize
                     val dRope by lazy { ropeTables(config.ropeTheta, drd, ropePositions) }
                     val dCosT by lazy { const(dRope.first, DxirType(F32, listOf(ropePositions, drd))) }
@@ -2340,7 +2349,7 @@ object HfDecoderGraph {
                     val dCos: DxirNode = if (drd == rd) cosT else dCosT
                     val dSin: DxirNode = if (drd == rd) sinT else dSinT
                     val (_, contextRope) = ropeAt(posFlat, drd, dCos, dSin)
-                    val tContext = DxirType(F32, listOf(r, config.numKvHeads, dhd))
+                    val tContext = DxirType(F32, listOf(r, dnkv, dhd))
                     val draftPools = ArrayList<DxirNode>(mtpPools)
                     // A draft layer with a ring (DecodeModelShape.draftWindowedKv) writes and reads
                     // its class's pages; the others the full-history pages.
@@ -2349,9 +2358,9 @@ object HfDecoderGraph {
                     fun draftRing(i: Int) = m.draftWindowClass(i)?.let { m.windowClasses[it].ringPages }?.takeIf { it < maxBlocks }
                     for ((i, ls) in dflash.layers.withIndex()) {
                         val l = mtpLayer + i
-                        var key = rmsNorm(reshape(proj(context, layerWeight(l, DecoderLayerPart.K_PROJ), dkvOut), r, config.numKvHeads, dhd), layerWeight(l, DecoderLayerPart.K_NORM), tContext.dims, plusOne = draftPlusOne)
-                        if (ls.rope) key = rope(key, config.numKvHeads, contextRope, drd)
-                        val value = reshape(proj(context, layerWeight(l, DecoderLayerPart.V_PROJ), dkvOut), r, config.numKvHeads, dhd)
+                        var key = rmsNorm(reshape(proj(context, layerWeight(l, DecoderLayerPart.K_PROJ), dkvOut), r, dnkv, dhd), layerWeight(l, DecoderLayerPart.K_NORM), tContext.dims, plusOne = draftPlusOne)
+                        if (ls.rope) key = rope(key, dnkv, contextRope, drd)
+                        val value = reshape(proj(context, layerWeight(l, DecoderLayerPart.V_PROJ), dkvOut), r, dnkv, dhd)
                         val contextSlots = draftWindow(i)?.second ?: slotMapping
                         draftPools[2 * i] = op(OpKind.KV_CACHE_WRITE, listOf(draftPools[2 * i], key, contextSlots), draftPools[2 * i].type)
                         draftPools[2 * i + 1] = op(OpKind.KV_CACHE_WRITE, listOf(draftPools[2 * i + 1], value, contextSlots), draftPools[2 * i + 1].type)
@@ -2438,6 +2447,7 @@ object HfDecoderGraph {
                             l, ls, null, convolve(x, attBase, attDelta, 0), draftPools[2 * i], draftPools[2 * i + 1],
                             m.draftWindowClass(i)?.let { windowSlotsQ[it - firstDraftClass] } ?: slotsQ, draftTables(i), lensQ, rq, rk,
                             draftRing(i) != null, hdO = dhd, qOutO = dqOut, kvOutO = dkvOut, rdO = drd, qkNormPlusOneO = draftPlusOne,
+                            headsO = dnh, kvHeadsO = dnkv,
                         )
                         draftPools[2 * i] = kc
                         draftPools[2 * i + 1] = vc

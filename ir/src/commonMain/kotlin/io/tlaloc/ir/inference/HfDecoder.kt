@@ -2028,7 +2028,7 @@ data class HfDecoderConfig(
                     add("LoopRes core layer $l with sliding-window attention (the second pass's window rings are not implemented)")
                 }
             }
-            if (mtpDraftTokens > 0) add("LoopRes with speculative drafts (the loop's per-pass states have no commit records)")
+            if (mtpDraftTokens > 0 && gatedResidual != null) add("gated residual streams with speculative drafts")
         }
     }
 
@@ -2070,6 +2070,8 @@ data class HfDecoderConfig(
             numKvHeads = numKvHeads,
             headDim = headDim,
             draftHeadDim = dflash?.headDim ?: 0,
+            draftNumHeads = dflash?.numHeads ?: 0,
+            draftNumKvHeads = dflash?.numKvHeads ?: 0,
             numLayers = numLayers,
             numBlocks = numBlocks,
             blockSize = blockSize,
@@ -2523,9 +2525,9 @@ object HfDecoderNames {
                 DecoderLayerPart.ATTN_CONV_BASE, DecoderLayerPart.MLP_CONV_BASE -> intArrayOf(2, dr.convTaps, config.hiddenSize)
                 DecoderLayerPart.ATTN_CONV_PROJ, DecoderLayerPart.MLP_CONV_PROJ ->
                     intArrayOf(2 * dr.convTaps * (config.hiddenSize / dr.convGroupSize), config.hiddenSize)
-                DecoderLayerPart.Q_PROJ -> intArrayOf(config.numHeads * dhd, config.hiddenSize)
-                DecoderLayerPart.K_PROJ, DecoderLayerPart.V_PROJ -> intArrayOf(config.numKvHeads * dhd, config.hiddenSize)
-                DecoderLayerPart.O_PROJ -> intArrayOf(config.hiddenSize, config.numHeads * dhd)
+                DecoderLayerPart.Q_PROJ -> intArrayOf((if (dr.numHeads > 0) dr.numHeads else config.numHeads) * dhd, config.hiddenSize)
+                DecoderLayerPart.K_PROJ, DecoderLayerPart.V_PROJ -> intArrayOf((if (dr.numKvHeads > 0) dr.numKvHeads else config.numKvHeads) * dhd, config.hiddenSize)
+                DecoderLayerPart.O_PROJ -> intArrayOf(config.hiddenSize, (if (dr.numHeads > 0) dr.numHeads else config.numHeads) * dhd)
                 DecoderLayerPart.Q_NORM, DecoderLayerPart.K_NORM -> intArrayOf(dhd)
                 DecoderLayerPart.GATE_PROJ, DecoderLayerPart.UP_PROJ -> intArrayOf(dint, config.hiddenSize)
                 DecoderLayerPart.DOWN_PROJ -> intArrayOf(config.hiddenSize, dint)
@@ -2970,6 +2972,9 @@ data class DFlash2Config(
     val causal: Boolean = false,
     /** The draft's own head_dim (Qwen4: 128, the target's is 256; Ripple: the target's). */
     val headDim: Int = 0,
+    /** The draft's own head counts (the stock Qwen3.8 drafter: 32/8); 0 reads the target's. */
+    val numHeads: Int = 0,
+    val numKvHeads: Int = 0,
     /** The draft's rotary width: its head_dim times its partial_rotary_factor, or the target's rotaryDim when the draft states none. */
     val rotaryDim: Int = 0,
     /** The draft's own MLP intermediate (Qwen4: 6144; Ripple: the target's). */
@@ -3031,8 +3036,7 @@ data class DFlash2Config(
                 refuse("mask_token = $maskToken, not a non-empty string")
             }
             for ((key, want) in listOf(
-                "hidden_size" to target.hiddenSize, "num_attention_heads" to target.numHeads,
-                "num_key_value_heads" to target.numKvHeads, "vocab_size" to target.vocabSize,
+                "hidden_size" to target.hiddenSize, "vocab_size" to target.vocabSize,
                 "draft_vocab_size" to target.vocabSize,
             )) {
                 if (int(root, key) != want) refuse("$key = ${int(root, key)}, the target's is $want")
@@ -3100,6 +3104,8 @@ data class DFlash2Config(
                 layers = layers,
                 causal = causal,
                 headDim = draftHeadDim,
+                numHeads = int(root, "num_attention_heads"),
+                numKvHeads = int(root, "num_key_value_heads"),
                 rotaryDim = draftRotaryDim,
                 intermediateSize = int(root, "intermediate_size"),
                 useGemmaNorm = useGemmaNorm,
