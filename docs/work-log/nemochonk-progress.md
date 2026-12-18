@@ -58,9 +58,27 @@ state match to F32 accumulation (1e-5). Two interpreter semantics the expansion 
 respect: the state is F32-rounded after every update, and a sequence at position 0
 starts from a ZERO state (the slot is reset). The GDP crux is closed.
 
-## Next (Phase 1)
+## 2026-12-18 — params.json ingestion + tekken tokenizer (Phase 1)
 
-- Tiny-fixture GDP parity: reference recurrence vs tlaloc GDN token-expansion (prove
-  the expansion before building on it).
-- params.json → NemoChonk config parse + Megatron→tlaloc name map (Kotlin, ir).
-- tekken v15 tokenizer + Mistral chat template + output parser.
+- **`NemoChonkConfig`** (ir commonMain) parses the real Mistral `params.json` into the
+  architecture params (trunk + gdp/dsa/moe/wide_residual/mtp/quant blocks) and decodes
+  `hybrid_layer_pattern` into the 44 physical layers. `NemoChonkConfigTest` (jvmTest,
+  green, 2 tests) asserts the real values + the layer counts (12/20/8/4). params.json
+  saved as an ir test resource. Wiring into an `HfDecoderConfig` family + the Megatron
+  tensor-name map is Phase 2.
+- **tekken v15 BPE tokenizer** (`TekkenTokenizer` commonMain + `TekkenFiles` jvm loader):
+  tiktoken-style rank BPE over the pretokenize pattern; id layout verified against
+  `mistral_common` (special tokens 0–999, regular vocab at `1000+rank`, byte b→1000+b).
+  `TekkenGoldenTest` (green) matches mistral_common's encodings on 6 cases (Unicode,
+  code/newlines, leading spaces, numbers). The 33 MB tekken.json is gitignored, fetched
+  on demand; the small golden is committed. Plain-text encode core only — special tokens
+  embedded in input text + the Mistral chat template (effort low/high/max, tools) are next.
+- ABI dumps regenerated (ir.api, tokenizer.api) and `checkKotlinAbi` green. Note: run
+  `updateKotlinAbi` and `checkKotlinAbi` in SEPARATE Gradle invocations (together trips a
+  task-dependency validation error).
+
+## Next (Phase 1 → 2)
+
+- Mistral chat template + output parser (reasoning effort, tools) on the tekken core.
+- Megatron→tlaloc tensor-name map + wire NemoChonkConfig into an HfDecoderConfig family.
+- Phase 2: squared-ReLU kernel, latent MoE, MXFP4→NVFP4, GDP expansion in the graph.

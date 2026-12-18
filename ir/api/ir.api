@@ -2444,6 +2444,212 @@ public final class io/tlaloc/ir/inference/MtpPart$Companion {
 	public final fun of (Z)Ljava/util/List;
 }
 
+public final class io/tlaloc/ir/inference/NemoChonkConfig {
+	public static final field Companion Lio/tlaloc/ir/inference/NemoChonkConfig$Companion;
+	public fun <init> (IIIIIIDDIZILjava/lang/String;DLjava/lang/String;Lio/tlaloc/ir/inference/NemoChonkConfig$Gdp;Lio/tlaloc/ir/inference/NemoChonkConfig$Dsa;Lio/tlaloc/ir/inference/NemoChonkConfig$Moe;Lio/tlaloc/ir/inference/NemoChonkConfig$WideResidual;Lio/tlaloc/ir/inference/NemoChonkConfig$Mtp;Lio/tlaloc/ir/inference/NemoChonkConfig$Quant;)V
+	public final fun component1 ()I
+	public final fun component10 ()Z
+	public final fun component11 ()I
+	public final fun component12 ()Ljava/lang/String;
+	public final fun component13 ()D
+	public final fun component14 ()Ljava/lang/String;
+	public final fun component15 ()Lio/tlaloc/ir/inference/NemoChonkConfig$Gdp;
+	public final fun component16 ()Lio/tlaloc/ir/inference/NemoChonkConfig$Dsa;
+	public final fun component17 ()Lio/tlaloc/ir/inference/NemoChonkConfig$Moe;
+	public final fun component18 ()Lio/tlaloc/ir/inference/NemoChonkConfig$WideResidual;
+	public final fun component19 ()Lio/tlaloc/ir/inference/NemoChonkConfig$Mtp;
+	public final fun component2 ()I
+	public final fun component20 ()Lio/tlaloc/ir/inference/NemoChonkConfig$Quant;
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun component6 ()I
+	public final fun component7 ()D
+	public final fun component8 ()D
+	public final fun component9 ()I
+	public final fun copy (IIIIIIDDIZILjava/lang/String;DLjava/lang/String;Lio/tlaloc/ir/inference/NemoChonkConfig$Gdp;Lio/tlaloc/ir/inference/NemoChonkConfig$Dsa;Lio/tlaloc/ir/inference/NemoChonkConfig$Moe;Lio/tlaloc/ir/inference/NemoChonkConfig$WideResidual;Lio/tlaloc/ir/inference/NemoChonkConfig$Mtp;Lio/tlaloc/ir/inference/NemoChonkConfig$Quant;)Lio/tlaloc/ir/inference/NemoChonkConfig;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/NemoChonkConfig;IIIIIIDDIZILjava/lang/String;DLjava/lang/String;Lio/tlaloc/ir/inference/NemoChonkConfig$Gdp;Lio/tlaloc/ir/inference/NemoChonkConfig$Dsa;Lio/tlaloc/ir/inference/NemoChonkConfig$Moe;Lio/tlaloc/ir/inference/NemoChonkConfig$WideResidual;Lio/tlaloc/ir/inference/NemoChonkConfig$Mtp;Lio/tlaloc/ir/inference/NemoChonkConfig$Quant;ILjava/lang/Object;)Lio/tlaloc/ir/inference/NemoChonkConfig;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDim ()I
+	public final fun getDsa ()Lio/tlaloc/ir/inference/NemoChonkConfig$Dsa;
+	public final fun getFfnType ()Ljava/lang/String;
+	public final fun getGdp ()Lio/tlaloc/ir/inference/NemoChonkConfig$Gdp;
+	public final fun getHeadDim ()I
+	public final fun getHiddenDim ()I
+	public final fun getHybridLayerPattern ()Ljava/lang/String;
+	public final fun getMaxPositionEmbeddings ()I
+	public final fun getMoe ()Lio/tlaloc/ir/inference/NemoChonkConfig$Moe;
+	public final fun getMtp ()Lio/tlaloc/ir/inference/NemoChonkConfig$Mtp;
+	public final fun getNHeads ()I
+	public final fun getNKvHeads ()I
+	public final fun getNLayers ()I
+	public final fun getNormEps ()D
+	public final fun getQuant ()Lio/tlaloc/ir/inference/NemoChonkConfig$Quant;
+	public final fun getRopeTheta ()D
+	public final fun getSquaredReluTanhClampScale ()D
+	public final fun getTiedEmbeddings ()Z
+	public final fun getVocabSize ()I
+	public final fun getWideResidual ()Lio/tlaloc/ir/inference/NemoChonkConfig$WideResidual;
+	public fun hashCode ()I
+	public final fun layers ()Ljava/util/List;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/ir/inference/NemoChonkConfig$Companion {
+	public final fun parse (Lio/tlaloc/core/io/JsonObject;)Lio/tlaloc/ir/inference/NemoChonkConfig;
+	public final fun parse (Ljava/lang/String;)Lio/tlaloc/ir/inference/NemoChonkConfig;
+}
+
+public final class io/tlaloc/ir/inference/NemoChonkConfig$Dsa {
+	public fun <init> (IIIIZDZZLjava/lang/String;)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()Z
+	public final fun component6 ()D
+	public final fun component7 ()Z
+	public final fun component8 ()Z
+	public final fun component9 ()Ljava/lang/String;
+	public final fun copy (IIIIZDZZLjava/lang/String;)Lio/tlaloc/ir/inference/NemoChonkConfig$Dsa;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/NemoChonkConfig$Dsa;IIIIZDZZLjava/lang/String;ILjava/lang/Object;)Lio/tlaloc/ir/inference/NemoChonkConfig$Dsa;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFp8Indexer ()Z
+	public final fun getFp8KvCache ()Z
+	public final fun getHeadDim ()I
+	public final fun getMatchNope ()Z
+	public final fun getNHeads ()I
+	public final fun getNormEps ()D
+	public final fun getRopeHeadDim ()I
+	public final fun getSharing ()Ljava/lang/String;
+	public final fun getTopk ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/ir/inference/NemoChonkConfig$Gdp {
+	public fun <init> (IIIIILjava/lang/String;ILjava/lang/String;Ljava/lang/Double;)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()I
+	public final fun component8 ()Ljava/lang/String;
+	public final fun component9 ()Ljava/lang/Double;
+	public final fun copy (IIIIILjava/lang/String;ILjava/lang/String;Ljava/lang/Double;)Lio/tlaloc/ir/inference/NemoChonkConfig$Gdp;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/NemoChonkConfig$Gdp;IIIIILjava/lang/String;ILjava/lang/String;Ljava/lang/Double;ILjava/lang/Object;)Lio/tlaloc/ir/inference/NemoChonkConfig$Gdp;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getConvKernelSize ()I
+	public final fun getDecayActivation ()Ljava/lang/String;
+	public final fun getDecayLowerBound ()Ljava/lang/Double;
+	public final fun getNQkHeads ()I
+	public final fun getNVHeads ()I
+	public final fun getNumHouseholder ()I
+	public final fun getOutputGate ()Ljava/lang/String;
+	public final fun getQkHeadDim ()I
+	public final fun getVHeadDim ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/ir/inference/NemoChonkConfig$LayerKind : java/lang/Enum {
+	public static final field DENSE Lio/tlaloc/ir/inference/NemoChonkConfig$LayerKind;
+	public static final field DSA_MOE Lio/tlaloc/ir/inference/NemoChonkConfig$LayerKind;
+	public static final field GDP_MOE Lio/tlaloc/ir/inference/NemoChonkConfig$LayerKind;
+	public static final field GDP_ONLY Lio/tlaloc/ir/inference/NemoChonkConfig$LayerKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/tlaloc/ir/inference/NemoChonkConfig$LayerKind;
+	public static fun values ()[Lio/tlaloc/ir/inference/NemoChonkConfig$LayerKind;
+}
+
+public final class io/tlaloc/ir/inference/NemoChonkConfig$Moe {
+	public fun <init> (IIIIZIDLjava/lang/String;ZZLjava/lang/String;)V
+	public final fun component1 ()I
+	public final fun component10 ()Z
+	public final fun component11 ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()Z
+	public final fun component6 ()I
+	public final fun component7 ()D
+	public final fun component8 ()Ljava/lang/String;
+	public final fun component9 ()Z
+	public final fun copy (IIIIZIDLjava/lang/String;ZZLjava/lang/String;)Lio/tlaloc/ir/inference/NemoChonkConfig$Moe;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/NemoChonkConfig$Moe;IIIIZIDLjava/lang/String;ZZLjava/lang/String;ILjava/lang/Object;)Lio/tlaloc/ir/inference/NemoChonkConfig$Moe;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getExpertHiddenDim ()I
+	public final fun getExpertLatentDim ()I
+	public final fun getExpertLatentRmsNorm ()Z
+	public final fun getExpertsFakeQuant ()Ljava/lang/String;
+	public final fun getNumExperts ()I
+	public final fun getNumExpertsPerTok ()I
+	public final fun getNumSharedExperts ()I
+	public final fun getRenormStrategy ()Ljava/lang/String;
+	public final fun getRoutedScale ()D
+	public final fun getShortcutMoePos1 ()Z
+	public final fun getUseLoadBalancingBias ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/ir/inference/NemoChonkConfig$Mtp {
+	public fun <init> (IIZZLjava/lang/String;)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()Z
+	public final fun component4 ()Z
+	public final fun component5 ()Ljava/lang/String;
+	public final fun copy (IIZZLjava/lang/String;)Lio/tlaloc/ir/inference/NemoChonkConfig$Mtp;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/NemoChonkConfig$Mtp;IIZZLjava/lang/String;ILjava/lang/Object;)Lio/tlaloc/ir/inference/NemoChonkConfig$Mtp;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDepth ()I
+	public final fun getNLayers ()I
+	public final fun getNormStrategy ()Ljava/lang/String;
+	public final fun getShortcutMoe ()Z
+	public fun hashCode ()I
+	public final fun isMoe ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/ir/inference/NemoChonkConfig$Quant {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;ZII)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Z
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;ZII)Lio/tlaloc/ir/inference/NemoChonkConfig$Quant;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/NemoChonkConfig$Quant;Ljava/lang/String;Ljava/lang/String;ZIIILjava/lang/Object;)Lio/tlaloc/ir/inference/NemoChonkConfig$Quant;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBlockSizeIn ()I
+	public final fun getBlockSizeOut ()I
+	public final fun getQformatAct ()Ljava/lang/String;
+	public final fun getQformatWeight ()Ljava/lang/String;
+	public final fun getUseUe8m0ForQscales ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/tlaloc/ir/inference/NemoChonkConfig$WideResidual {
+	public fun <init> (IDDD)V
+	public final fun component1 ()I
+	public final fun component2 ()D
+	public final fun component3 ()D
+	public final fun component4 ()D
+	public final fun copy (IDDD)Lio/tlaloc/ir/inference/NemoChonkConfig$WideResidual;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/NemoChonkConfig$WideResidual;IDDDILjava/lang/Object;)Lio/tlaloc/ir/inference/NemoChonkConfig$WideResidual;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getNumResiduals ()I
+	public final fun getRetentionInit ()D
+	public final fun getRetentionMaxForget ()D
+	public final fun getWriteInitScale ()D
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/tlaloc/ir/inference/Nvfp4Quantizer {
 	public static final field INSTANCE Lio/tlaloc/ir/inference/Nvfp4Quantizer;
 	public final fun nearest (F)I

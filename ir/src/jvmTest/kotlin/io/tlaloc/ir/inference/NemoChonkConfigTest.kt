@@ -1,0 +1,77 @@
+package io.tlaloc.ir.inference
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * [NemoChonkConfig] parses the real `mistralai/NemoChonk-Nano-95B-A7B-Preview`
+ * `params.json` (saved as a resource) into the architecture parameters, and decodes the
+ * `hybrid_layer_pattern` into the 44 physical layers verified against the tensor index.
+ */
+class NemoChonkConfigTest {
+    private fun load(): NemoChonkConfig = NemoChonkConfig.parse(
+        NemoChonkConfigTest::class.java.getResource("/io/tlaloc/ir/inference/nemochonk_params.json")!!.readText(),
+    )
+
+    @Test
+    fun parsesTheTrunkAndTheNovelBlocks() {
+        val c = load()
+        assertEquals(3072, c.dim)
+        assertEquals(72, c.nLayers)
+        assertEquals(262144, c.vocabSize)
+        assertEquals(1048576, c.maxPositionEmbeddings)
+        assertEquals("squared_relu", c.ffnType)
+        assertEquals(16.0, c.squaredReluTanhClampScale)
+        // GDP: the Householder-augmented delta rule (3 sub-steps per token), 128/64 heads.
+        assertEquals(3, c.gdp.numHouseholder)
+        assertEquals(24, c.gdp.nQkHeads)
+        assertEquals(128, c.gdp.qkHeadDim)
+        assertEquals(64, c.gdp.vHeadDim)
+        assertEquals(4, c.gdp.convKernelSize)
+        assertEquals("mamba2", c.gdp.outputGate)
+        assertEquals("softplus", c.gdp.decayActivation)
+        // DSA: top-2048 indexer, no RoPE, fp8 indexer/kv.
+        assertEquals(2048, c.dsa.topk)
+        assertEquals(0, c.dsa.ropeHeadDim)
+        assertTrue(c.dsa.matchNope)
+        assertTrue(c.dsa.fp8Indexer && c.dsa.fp8KvCache)
+        // Latent MoE: 512 experts top-10 in a 768 bottleneck, MXFP4 experts.
+        assertEquals(512, c.moe.numExperts)
+        assertEquals(10, c.moe.numExpertsPerTok)
+        assertEquals(768, c.moe.expertLatentDim)
+        assertEquals(4096, c.moe.expertHiddenDim)
+        assertEquals("mxfp4", c.moe.expertsFakeQuant)
+        assertEquals("NORMALIZED_SIGMOID", c.moe.renormStrategy)
+        assertTrue(c.moe.useLoadBalancingBias)
+        // Wide residual: 3 streams with retention.
+        assertEquals(3, c.wideResidual.numResiduals)
+        assertEquals(0.999, c.wideResidual.retentionInit)
+        // MTP: depth 3, MoE.
+        assertEquals(3, c.mtp.depth)
+        assertTrue(c.mtp.isMoe)
+        // Quant: MXFP8 trunk, ue8m0 per-32.
+        assertEquals("fp8_e4m3", c.quant.qformatWeight)
+        assertTrue(c.quant.useUe8m0ForQscales)
+        assertEquals(32, c.quant.blockSizeIn)
+    }
+
+    @Test
+    fun decodesTheHybridLayerPatternInto44PhysicalLayers() {
+        val layers = load().layers()
+        assertEquals(44, layers.size)
+        assertEquals(12, layers.count { it == NemoChonkConfig.LayerKind.GDP_ONLY })
+        assertEquals(20, layers.count { it == NemoChonkConfig.LayerKind.GDP_MOE })
+        assertEquals(8, layers.count { it == NemoChonkConfig.LayerKind.DSA_MOE })
+        assertEquals(4, layers.count { it == NemoChonkConfig.LayerKind.DENSE })
+        // The first layers, per the tensor index: GDP, dense, GDP, dense, GDP, DSA+MoE, ...
+        assertEquals(
+            listOf(
+                NemoChonkConfig.LayerKind.GDP_ONLY, NemoChonkConfig.LayerKind.DENSE,
+                NemoChonkConfig.LayerKind.GDP_ONLY, NemoChonkConfig.LayerKind.DENSE,
+                NemoChonkConfig.LayerKind.GDP_ONLY, NemoChonkConfig.LayerKind.DSA_MOE,
+            ),
+            layers.take(6),
+        )
+    }
+}

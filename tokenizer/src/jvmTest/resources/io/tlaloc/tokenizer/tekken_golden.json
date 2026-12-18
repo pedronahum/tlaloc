@@ -1,0 +1,12 @@
+{
+  "checkpoint": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+  "note": "Encodings from mistral_common Tekkenizer (bos=true, eos=false). The tekken.json itself is fetched on demand into harness/python/nemochonk/tekken.json (33 MB, gitignored); override with -Dtlaloc.tekken=<path>.",
+  "cases": [
+    {"text": "Hello, world!", "ids": [1, 21424, 1044, 7451, 1033]},
+    {"text": "How many primes below 100?", "ids": [1, 14137, 5750, 63427, 10337, 1032, 2270, 1063]},
+    {"text": "  leading spaces", "ids": [1, 1032, 15784, 32052]},
+    {"text": "café naïve 12345", "ids": [1, 2352, 61989, 191875, 1651, 1032, 1690, 20500]},
+    {"text": "def f(x):\n    return x*x", "ids": [1, 2884, 1302, 3978, 3620, 1284, 1919, 1875, 19788]},
+    {"text": "The quick brown fox jumps over the lazy dog.", "ids": [1, 2599, 15327, 47938, 142486, 148678, 2584, 1327, 58479, 17234, 1046]}
+  ]
+}

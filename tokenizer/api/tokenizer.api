@@ -193,6 +193,24 @@ public final class io/tlaloc/tokenizer/RippleOutputParser : io/tlaloc/tokenizer/
 	public fun finish ()Ljava/util/List;
 }
 
+public final class io/tlaloc/tokenizer/TekkenFiles {
+	public static final field INSTANCE Lio/tlaloc/tokenizer/TekkenFiles;
+	public final fun load (Ljava/nio/file/Path;)Lio/tlaloc/tokenizer/TekkenTokenizer;
+}
+
+public final class io/tlaloc/tokenizer/TekkenTokenizer {
+	public static final field Companion Lio/tlaloc/tokenizer/TekkenTokenizer$Companion;
+	public final fun encode (Ljava/lang/String;ZZ)[I
+	public static synthetic fun encode$default (Lio/tlaloc/tokenizer/TekkenTokenizer;Ljava/lang/String;ZZILjava/lang/Object;)[I
+	public final fun getBosId ()I
+	public final fun getEosId ()I
+}
+
+public final class io/tlaloc/tokenizer/TekkenTokenizer$Companion {
+	public final fun bytesKey ([BII)Ljava/lang/String;
+	public final fun fromVocab (Ljava/util/List;Ljava/lang/String;III)Lio/tlaloc/tokenizer/TekkenTokenizer;
+}
+
 public final class io/tlaloc/tokenizer/TwilOutputParser : io/tlaloc/tokenizer/ChatOutputParser {
 	public fun <init> ()V
 	public fun <init> (ZLjava/util/List;)V
