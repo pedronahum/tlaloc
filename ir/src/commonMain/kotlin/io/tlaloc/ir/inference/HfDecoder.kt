@@ -3037,10 +3037,12 @@ data class DFlash2Config(
             }
             for ((key, want) in listOf(
                 "hidden_size" to target.hiddenSize, "vocab_size" to target.vocabSize,
-                "draft_vocab_size" to target.vocabSize,
             )) {
                 if (int(root, key) != want) refuse("$key = ${int(root, key)}, the target's is $want")
             }
+            // The stock Qwen3.8 drafter omits draft_vocab_size: it drafts the target's vocab.
+            val draftVocab = (root["draft_vocab_size"] as? JsonNumber)?.asInt("DFlash2Config: draft_vocab_size") ?: target.vocabSize
+            if (draftVocab != target.vocabSize) refuse("draft_vocab_size = $draftVocab, the target's is ${target.vocabSize}")
             // The draft's own head dim and MLP intermediate (Ripple happens to share the
             // target's; Qwen4's are 128 and 6144 against 256 and 512). A MoE target's draft
             // head_dim is hidden/heads, SGLang's own derivation.
