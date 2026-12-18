@@ -131,7 +131,15 @@ the family (the graph builder is deeply nested; components first keeps each step
 
 1. **Latent MoE experts** — squared-ReLU no-gate expert op/kernel + latent down/up/norm
    assembly + shared expert + shortcut (router done).
-2. **DSA indexer** — top-2048 no-RoPE sparse attention (extend the Qwen4 indexer).
+2. **DSA indexer** — DeepSeek-V3.2-style (the fork reuses `deepseek_v2.Indexer`), NOT
+   tlaloc's chunk-based Qwen4 indexer. From `Indexer.forward`: `q=wq_b(q_input_norm(x))`
+   `[tokens,n_head=4,head_dim=128]`; fused `wk_weights_proj(x)` splits into `k[128]` +
+   per-head `weights[4]`; `k=k_norm(k)` (**LayerNorm**, eps 1e-6, not RMSNorm); RoPE on the
+   `rope_dim` slice — **NemoChonk rope_dim=0 (all nope, match_nope)**; q→fp8; index score =
+   weighted `q·k` over heads (`weights_proj`), then **top-2048** token selection; sparse MQA
+   attention (1 KV head) over the selected keys, fp8 KV. Delta vs tlaloc: token-level (not
+   chunk), no-RoPE, LayerNorm k_norm, weights_proj head weighting, fp8 indexer. The score
+   kernel + top-2048 + sparse-attention gather are the build items.
 4. **Wide-residual retention** — 3-stream hyper-connections + retention_logit forget gate.
 5. **Family integration** — `HfModelFamily.NemoChonk`, new DecoderWeightRoles, wire
    NemoChonkConfig + NemoChonkNames into HfDecoderConfig; HfCheckpoint.open detects params.json.
