@@ -135,8 +135,14 @@ class NemoChonkConfigTest {
         assertTrue(DecoderWeightRole.EmbedTokens in roles && DecoderWeightRole.LmHead in roles)
         assertTrue(DecoderWeightRole.Layer(0, DecoderLayerPart.GDP_Q_PROJ) in roles)
         assertTrue(DecoderWeightRole.Layer(5, DecoderLayerPart.DSA_WQ_B) in roles)
-        // Dims: GDP q projection [keyHeads*keyHeadDim, hidden]; wide-residual read [streams].
+        // Dims: GDP q read once per token [keyHeads*keyHeadDim, hidden]; k/beta carry the
+        // numHouseholder=3 sub-step factor; wide-residual read [streams].
         assertContentEquals(intArrayOf(24 * 128, 3072), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.GDP_Q_PROJ), cfg))
+        assertContentEquals(intArrayOf(24 * 3 * 128, 3072), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.GDP_K_PROJ), cfg))
+        assertContentEquals(intArrayOf(24 * 3 * 64, 3072), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.GDP_V_PROJ), cfg))
+        assertContentEquals(intArrayOf(24 * 3, 3072), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.GDP_W_BETA), cfg))
+        assertContentEquals(intArrayOf(24, 3072), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.GDP_W_DECAY), cfg))
+        assertContentEquals(intArrayOf(24), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.GDP_A_LOG), cfg))
         assertContentEquals(intArrayOf(3), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.WIDE_RES_ATTN_READ), cfg))
         assertContentEquals(intArrayOf(768, 3072), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(5, DecoderLayerPart.ROUTED_EXPERT_DOWN_PROJ), cfg))
     }

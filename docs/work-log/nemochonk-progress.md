@@ -225,8 +225,11 @@ dense squared-ReLU up/down; mixer-only / mlp-only skip the absent sublayer). `ne
 gives the weight shapes (GDP from the linear-attention config, latent MoE, DSA, wide-residual
 per-stream logits). `NemoChonkConfigTest.generatesHeterogeneousWeightRolesAndDims` green
 (4 tests): parts per layer kind, `HfDecoderNames.roles` carries them + trunk tensors,
-`expectedDims` correct. GDP projection/conv shapes to verify vs the checkpoint when wiring
-the emission.
+`expectedDims` correct. GDP shapes confirmed vs the fork (`gdp_ml5.py`): q `[heads, key_dim]`
+read once per token; k `[heads, nhh, key_dim]`, v `[value_heads, nhh, value_dim]`, beta
+`[value_heads, nhh]` carry the sub-step factor; decay `[value_heads]` per token; state
+`[slots, value_heads, value_dim, key_dim]`. `nemoChonkDims` fixed to include the nhh factor
+for k/v/beta (q/decay/gate unchanged); roles/dims test green (4 tests).
 
 ### Wide-residual components DONE
 `wideResidualRead` / `wideResidualWrite` (`NemoChonkOps.kt`) match the fork's

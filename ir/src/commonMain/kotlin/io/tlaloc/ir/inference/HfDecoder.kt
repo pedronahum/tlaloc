@@ -2848,11 +2848,15 @@ object HfDecoderNames {
             DecoderLayerPart.INPUT_LAYERNORM, DecoderLayerPart.POST_ATTENTION_LAYERNORM,
             DecoderLayerPart.SHORTCUT_MOE_PRE_NORM,
             -> intArrayOf(h)
-            DecoderLayerPart.GDP_Q_PROJ, DecoderLayerPart.GDP_K_PROJ -> intArrayOf(la!!.numKeyHeads * la!!.keyHeadDim, h)
-            DecoderLayerPart.GDP_V_PROJ -> intArrayOf(la!!.numValueHeads * la!!.valueHeadDim, h)
-            DecoderLayerPart.GDP_Q_CONV1D, DecoderLayerPart.GDP_K_CONV1D -> intArrayOf(la!!.numKeyHeads * la!!.keyHeadDim, 1, la!!.convKernel)
-            DecoderLayerPart.GDP_V_CONV1D -> intArrayOf(la!!.numValueHeads * la!!.valueHeadDim, 1, la!!.convKernel)
-            DecoderLayerPart.GDP_W_BETA, DecoderLayerPart.GDP_W_DECAY -> intArrayOf(la!!.numValueHeads, h)
+            // q is read once per token; k/v/beta carry the numHouseholder sub-step factor.
+            DecoderLayerPart.GDP_Q_PROJ -> intArrayOf(la!!.numKeyHeads * la!!.keyHeadDim, h)
+            DecoderLayerPart.GDP_K_PROJ -> intArrayOf(la!!.numKeyHeads * la!!.numHouseholder * la!!.keyHeadDim, h)
+            DecoderLayerPart.GDP_V_PROJ -> intArrayOf(la!!.numValueHeads * la!!.numHouseholder * la!!.valueHeadDim, h)
+            DecoderLayerPart.GDP_Q_CONV1D -> intArrayOf(la!!.numKeyHeads * la!!.keyHeadDim, 1, la!!.convKernel)
+            DecoderLayerPart.GDP_K_CONV1D -> intArrayOf(la!!.numKeyHeads * la!!.numHouseholder * la!!.keyHeadDim, 1, la!!.convKernel)
+            DecoderLayerPart.GDP_V_CONV1D -> intArrayOf(la!!.numValueHeads * la!!.numHouseholder * la!!.valueHeadDim, 1, la!!.convKernel)
+            DecoderLayerPart.GDP_W_BETA -> intArrayOf(la!!.numValueHeads * la!!.numHouseholder, h)
+            DecoderLayerPart.GDP_W_DECAY -> intArrayOf(la!!.numValueHeads, h)
             DecoderLayerPart.GDP_WO_GATE -> intArrayOf(la!!.numValueHeads * la!!.valueHeadDim, h)
             DecoderLayerPart.GDP_O_NORM -> intArrayOf(la!!.valueHeadDim)
             DecoderLayerPart.GDP_A_LOG, DecoderLayerPart.GDP_DT_BIAS -> intArrayOf(la!!.numValueHeads)
