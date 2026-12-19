@@ -86,6 +86,7 @@ nav:
   - Guides:
     - How Tlaloc runs a program: HOW_IT_WORKS.md
     - Readable reverse mode: READABLE_REVERSE.md
+    - Shape checks: SHAPE_CHECKS.md
     - Dynamic shapes: DYNAMIC_SHAPES.md
     - Distributed: DISTRIBUTED.md
     - Custom kernels: CUSTOM_KERNELS.md
@@ -107,6 +108,7 @@ nav:
     - Learn:
       - mnist: examples/mnist.md
       - named-indices: examples/named-indices.md
+      - shape-checks: examples/shape-checks.md
       - per-example-gradients: examples/per-example-gradients.md
       - gaussian-process: examples/gaussian-process.md
     - Train:

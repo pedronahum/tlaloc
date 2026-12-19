@@ -37,6 +37,7 @@ println(g(a).hostF32().toList())   // [7.0, 11.0, 9.0, 13.0]
 | fine-tune a Hugging Face model | [`examples/fine-tune`](../examples/fine-tune/), [`examples/lora-finetune`](../examples/lora-finetune/) |
 | serve a model | [the serving runbook](SERVING_RUNBOOK.md), [`examples/triton-llm`](../examples/triton-llm/) |
 | read the derivative the compiler wrote | [Readable reverse mode](READABLE_REVERSE.md) |
+| see which shape errors are caught at compile time vs. run time | [Shape checks](SHAPE_CHECKS.md), [`examples/shape-checks`](../examples/shape-checks/) |
 | understand why results differ between backends | [Numerical precision](NUMERICAL_PRECISION.md) |
 | find out why a step is slow | [Measuring and profiling](PERFORMANCE.md) |
 | check Qwen4-35B-A3B GB10 benchmarks | [Qwen4 performance status](QWEN4_PERFORMANCE.md) |
@@ -53,7 +54,7 @@ println(g(a).hostF32().toList())   // [7.0, 11.0, 9.0, 13.0]
     Install, take a first gradient, set up a GPU.
 
     - [<!--mkdocs::octicons-arrow-right-24:--> Getting started](GETTING_STARTED.md): install, first gradient, GPU setup, configuration, troubleshooting
-    - [<!--mkdocs::octicons-arrow-right-24:--> Examples](../examples/README.md): eighteen standalone programs, each its own Gradle build
+    - [<!--mkdocs::octicons-arrow-right-24:--> Examples](../examples/README.md): nineteen standalone programs, each its own Gradle build
     - [<!--mkdocs::octicons-arrow-right-24:--> FAQ](FAQ.md): short answers, with links
 
 - **<!--mkdocs::material-cog-transfer:{ .lg .middle }--> How it works**
@@ -64,6 +65,7 @@ println(g(a).hostF32().toList())   // [7.0, 11.0, 9.0, 13.0]
 
     - [<!--mkdocs::octicons-arrow-right-24:--> How Tlaloc runs a program](HOW_IT_WORKS.md): `grad { }` and `capture`, compiles, buffers, transfers, device memory
     - [<!--mkdocs::octicons-arrow-right-24:--> Readable reverse mode](READABLE_REVERSE.md): gradients printed as Kotlin that compiles
+    - [<!--mkdocs::octicons-arrow-right-24:--> Shape checks](SHAPE_CHECKS.md): what is caught at compile time vs. run time (named axes, bounds, flatten/reshape, runtime sizes)
     - [<!--mkdocs::octicons-arrow-right-24:--> Dynamic shapes](DYNAMIC_SHAPES.md): bounded axes, buckets, and what recompiles
     - [<!--mkdocs::octicons-arrow-right-24:--> Distributed](DISTRIBUTED.md): meshes, shardings and collectives: what is emitted, what has run
     - [<!--mkdocs::octicons-arrow-right-24:--> Custom kernels](CUSTOM_KERNELS.md): custom derivative rules, KPTX GPU kernels, Mosaic TPU kernels

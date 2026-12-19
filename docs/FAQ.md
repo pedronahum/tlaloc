@@ -41,6 +41,17 @@ On the GB10 a plain f32 matrix multiply runs at TF32 precision, and XLA fuses an
 reorders sums; the tests allow 1e-2 relative for a dot there.
 [NUMERICAL_PRECISION.md](NUMERICAL_PRECISION.md) has what each backend computes.
 
+### Are all shape mismatches compile errors?
+
+No. Compile time checks **structure and identity** — rank, axis names (`contract`),
+mixing different `DimBound`s, constant sizes over a `DimBound`, and literal shape-op
+arguments inside `grad { }`. **Run time** checks actual numeric extents (`Sym`, or a
+runtime variable passed to `Bounded`), element counts when reshaping a symbolic tensor,
+and anything downstream of ops that erase their Kotlin shape type to `DTensor<Shape, F32>`
+(`flatten`, `reshape`, `concat`, `stack`, `squeeze`, `unsqueeze`, arbitrary-rank
+`transpose`, and mixed-shape broadcasting). [SHAPE_CHECKS.md](SHAPE_CHECKS.md) has the
+full table, and [`examples/shape-checks`](../examples/shape-checks/) runs both sides.
+
 ### Why does my program compile again?
 
 A device executable is compiled for exact shapes and is keyed by the program's text, so

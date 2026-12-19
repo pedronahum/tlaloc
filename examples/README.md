@@ -1,6 +1,6 @@
 # Tlaloc examples
 
-Eighteen standalone programs. Each directory here is its **own Gradle build** — its own
+Nineteen standalone programs. Each directory here is its **own Gradle build** — its own
 `settings.gradle.kts`, its own `build.gradle.kts` — and each resolves Tlaloc from
 **mavenLocal**, as `io.github.pedronahum:tlaloc-core:0.1.0-alpha06` and friends, exactly the way
 your project would. None is a module of the repo build, none uses `includeBuild`,
@@ -86,6 +86,7 @@ e: Tlaloc named-index mismatch: contract operands share no named axis:
 | [`gaussian-process/`](gaussian-process/) | A Gaussian process fitted to noisy `sin(x)` by gradient descent on its log marginal likelihood, written with `solveSpd` and `logDetSpd` inside `grad3 { }` in F64; the compiled gradient agrees with finite differences to `8.33e-11`, and the fitted noise level is `0.116` against the data's `0.1`. | nothing |
 | [`per-example-gradients/`](per-example-gradients/) | `vmap { grad { } }` gives one gradient per example of a two-layer classifier, `[16, 4, 8]` and `[16, 8, 3]`, and their norms; every entry agrees with a hand-written Double backpropagation to `1.02e-07`, and `grad { vmap { } }` of the mean loss with the mean of the per-example gradients to `7.80e-09`. | nothing |
 | [`named-indices/`](named-indices/) | Axis **names** in the Kotlin type, so a transposed weight is an overload-resolution failure in Kotlin's own type checker — no plugin involved. | nothing |
+| [`shape-checks/`](shape-checks/) | Compile-time vs. runtime shape checks side by side: named axes, `Bounded<MaxSeq>` bucketing and over-bound rejection, `flatten()`/`reshape()`/`concat()` type erasure, and a `shapeError` task that triggers five compile-time errors at once. | nothing |
 
 ---
 
@@ -170,6 +171,10 @@ again there, exit `0`.
 `per-example-gradients` was added on 2026-09-29 and ran on the same machine, against
 this checkout published to a scratch Maven repository, exit `0`, printing the output in
 its README.
+
+`shape-checks` was added on 2026-12-19 and ran cleanly (`./gradlew -p examples/shape-checks run`
+exit `0`, `./gradlew -p examples/shape-checks shapeError` failing with all five compile-time
+diagnostics as designed), printing the output in its README.
 
 Two examples are deliberately not bit-reproducible and say so in their own
 READMEs: the GPU lanes of `mnist` and `gpu-training` (XLA autotunes its GEMMs, so

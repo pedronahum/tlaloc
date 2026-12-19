@@ -173,6 +173,9 @@ val hidden = activations contract weights   // compiles: both have SeqLen
 
 With a `Hidden × Hidden` weight the call does not compile. Shape and
 differentiability errors are reported at the call's file, line and column.
+For what is checked at compile time vs. run time (including `flatten`, `reshape`,
+and dynamic runtime sizes), see [SHAPE_CHECKS.md](docs/SHAPE_CHECKS.md) and
+[`examples/shape-checks`](examples/shape-checks/).
 → [`examples/named-indices`](examples/named-indices/)
 
 An axis can carry an upper bound (experimental):
@@ -502,6 +505,7 @@ and skips by name when its hardware is missing.
 | [`readable-gradients/`](examples/readable-gradients/) | the derivative printed as Kotlin, recompiled, same bits | JDK |
 | [`differentiable-physics/`](examples/differentiable-physics/) | gradient descent through a physics simulation | JDK |
 | [`named-indices/`](examples/named-indices/) | axis names in the tensor type | JDK |
+| [`shape-checks/`](examples/shape-checks/) | compile-time vs. runtime shape checks (named axes, bounds, `flatten`/`reshape`, runtime sizes) | JDK |
 | [`gaussian-process/`](examples/gaussian-process/) | GP hyperparameters fitted through a Cholesky solve and log-determinant | JDK |
 | [`per-example-gradients/`](examples/per-example-gradients/) | per-example gradient norms with `vmap { grad { } }` | JDK |
 | [`mnist/`](examples/mnist/) | MNIST to 93.66 % | CUDA |
@@ -527,7 +531,7 @@ examples, the case studies and the changelog, with search. The same pages, as fi
 | [CAPABILITIES.md](docs/CAPABILITIES.md) | every capability, its status, and the test behind it |
 | [NUMERICAL_PRECISION.md](docs/NUMERICAL_PRECISION.md) | what each backend computes in f32, f64 and bf16, and the tolerances the tests use |
 | [PERFORMANCE.md](docs/PERFORMANCE.md) · [QWEN4_PERFORMANCE.md](docs/QWEN4_PERFORMANCE.md) · [KERNEL_VISUALIZER.md](docs/KERNEL_VISUALIZER.md) | timing, profiling, interactive multi-accelerator kernel visualizer, and Qwen4-35B-A3B GB10 status |
-| [DYNAMIC_SHAPES.md](docs/DYNAMIC_SHAPES.md) · [DISTRIBUTED.md](docs/DISTRIBUTED.md) · [CUSTOM_KERNELS.md](docs/CUSTOM_KERNELS.md) | bounded axes; sharding and collectives; custom derivatives and kernels |
+| [SHAPE_CHECKS.md](docs/SHAPE_CHECKS.md) · [DYNAMIC_SHAPES.md](docs/DYNAMIC_SHAPES.md) · [DISTRIBUTED.md](docs/DISTRIBUTED.md) · [CUSTOM_KERNELS.md](docs/CUSTOM_KERNELS.md) | compile-time vs. runtime shape checks; bounded axes; sharding and collectives; custom derivatives and kernels |
 | [SERVING_ARCHITECTURE.md](docs/SERVING_ARCHITECTURE.md) | how serving works, and where the time goes |
 | [FAQ.md](docs/FAQ.md) · [COMPATIBILITY.md](docs/COMPATIBILITY.md) · [CHANGELOG.md](CHANGELOG.md) | short answers; what may change, and what did |
 | [API reference](https://javadoc.io/doc/io.github.pedronahum/tlaloc-core-jvm) | per module on javadoc.io; `./gradlew apiDocs` builds all modules locally |

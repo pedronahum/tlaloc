@@ -98,5 +98,8 @@ clamped. [SERVING_ARCHITECTURE.md](SERVING_ARCHITECTURE.md) has the details.
   (a `concat` of two bounded axes).
 - Only bounds declared in the module being compiled are checked at compile time.
 
-The design is in [design/bounded-dims.md](design/bounded-dims.md); the open items are in
+The design is in [design/bounded-dims.md](design/bounded-dims.md); for the full split
+between compile-time and runtime shape checks (including `flatten`, `reshape`, and
+runtime dimension values), see [SHAPE_CHECKS.md](SHAPE_CHECKS.md) and
+[`examples/shape-checks/`](../examples/shape-checks/). Open items are in
 [FOLLOWUPS.md](FOLLOWUPS.md).
