@@ -185,3 +185,114 @@ exported bounded artifacts work.
   a compile-time named-axis error.
 - [DYNAMIC_SHAPES.md](DYNAMIC_SHAPES.md) — bounded dimensions, bucket ladders, and
   serving variable sequence lengths.
+
+---
+
+## Research directions: pushing more checks to compile time
+
+Today's boundary is pragmatic, not theoretical: Tlaloc checks what plain Kotlin
+generics and fast, local K2 FIR passes can decide reliably. Pushing more of the
+runtime column into the compiler is an active design space. Below are the main
+technical options — ordered from incremental extensions of the current K2 plugin to
+full constraint-solving approaches — followed by how to evaluate where to draw the
+line.
+
+### Option 1 — Richer K2 plugin analysis (no new Kotlin syntax)
+
+These keep user-facing types simple and push more intelligence into Tlaloc's K2
+compiler plugin:
+
+- **Symbolic dimension algebra in DXIR.** Today the plugin maps every `Sym` and
+  `Bounded<B>` axis to `-1` ("unknown"), so `x.flatten()` becomes `[-1]` and loses
+  its relation to `x`. Replacing `-1` with named symbolic variables (`d0`, `d1`, …)
+  and lightweight algebraic expressions (`d0 * d1`, `d0 + d2`) lets the plugin:
+  - track `flatten()` (`[d0, d1, d2]` → `[d0 * d1 * d2]`) and catch mismatches when
+    two flattened tensors have provably unrelated symbolic products;
+  - verify round-trip reshapes (flattening and unflattening back to `[d0, d1]`);
+  - propagate derived upper bounds through `concat` (`Bounded<A>` + `Bounded<B>` →
+    `<= A.max + B.max`) and `flatten` (`<= A.max * B.max`).
+- **Cross-module bound metadata.** Today `DimBound(max)` is only checked at compile
+  time when the bound object is declared in the same module being compiled (because
+  FIR can inspect its constructor call). Recording `max` in an annotation or Kotlin
+  plugin metadata would let constant-bound checks work across pre-compiled libraries.
+- **Flow-sensitive guards (smart-cast style).** Recognize simple runtime guards such
+  as `require(n in 1..MaxSeq.max)` or `if (n <= 512)` in FIR/IR, so the compiler can
+  distinguish *checked* dynamic sizes from *unchecked* ones (and optionally warn when
+  an unguarded `Int` enters a `Bounded<B>` constructor).
+
+### Option 2 — Computed return types (preserving static shapes through shape ops)
+
+Today `flatten()`, `reshape()`, `squeeze()`, `unsqueeze()`, and `concat()` erase
+their Kotlin return type to `DTensor<Shape, F32>`, which cuts off compile-time checks
+for every operation after them:
+
+- **Typed overloads for common rank transitions.** Without any compiler magic, fixed
+  helpers such as `flattenLast2` (`Rank3<A, B, C>` → `Rank2<A, Mul<B, C>>`) or
+  per-axis `squeeze0` / `unsqueeze0` can preserve `RankN` and `Named` tags for the
+  90% case (for example, collapsing `(Batch, Heads, Dim)` or `(Batch, C, H, W)` in a
+  CNN/transformer). `Shape.kt` already has `Mul<A, B>` and `Add<A, B>` atoms that
+  could carry these symbolic products and sums.
+- **K2 FIR type refinement.** A FIR expression-resolution extension could compute
+  precise `RankN<...>` return types from literal arguments — e.g. knowing that
+  `Rank4<B, C, H, W>.squeeze(1)` returns `Rank3<B, H, W>`, or supporting arbitrary-rank
+  named `contract` beyond the hand-written rank 1–4 overloads.
+- **Distinct symbolic extents (`Sym<Name>`).** Right now `Sym` is one Kotlin class,
+  so two `Rank2<Sym, Sym>` matrices can have different lengths at run time. Lifting
+  dimension identity into phantom types (like `Named` or `DimBound` already do, or
+  the pattern used in Dex and Haskell's `singletons`) lets Kotlin reject
+  `[M, K] matmul [J, N]` whenever `K` and `J` are different symbolic witnesses —
+  without knowing their numeric values.
+- **Explicit re-entry ("narrowing") helpers.** When an op truly must erase to
+  `DTensor<Shape, F32>`, a checked cast like `tensor.requireRank2<Batch, Hidden>()`
+  (one runtime check at the boundary) lets downstream code regain full compile-time
+  checking instead of staying untyped for the rest of the model.
+
+### Option 3 — Constraint solving and refinement types
+
+For operations whose output dimensions are non-trivial arithmetic formulas of their
+inputs — `conv2d` (`(H + 2*pad - K) / stride + 1`), `slice`, `pad`, `concat`,
+broadcasting, and element-count preservation in `reshape` (`B * C * H * W == B * F`):
+
+- **Shape constraint solver (Presburger / SMT).** A compiler pass collects equations
+  and inequalities from a function's ops (`0 < n <= 512`, `outH == (H - K)/S + 1`,
+  `a0 * a1 == b0 * b1`) and hands them to a lightweight solver (linear/Presburger
+  arithmetic, or an SMT solver such as Z3 for non-linear products) — the idea behind
+  Liquid Types, F\*, PyTEA, and TVM Relax's symbolic shape relations.
+- **Gradual (hybrid) verification.** The practical sweet spot is a three-way outcome
+  instead of all-or-nothing static typing:
+  1. **Provably invalid** → **compile error** at the offending call.
+  2. **Provably valid** → **compile succeeds**, and the runtime `require(...)` check
+     can be elided.
+  3. **Genuinely unknown at compile time** (e.g. a runtime input `n` or data-dependent
+     length from `topK` / boolean masking) → **insert a runtime check** (or require an
+     explicit user guard in an opt-in strict mode).
+
+### How to investigate where to draw the line
+
+Pushing *everything* into the type system has real costs: unreadable compiler errors,
+slow IDE feedback, and brittle signatures. A structured way to investigate how far to
+push Tlaloc's compiler checks:
+
+1. **Audit a corpus of real models.** Take existing Tlaloc models (CNNs like MNIST,
+   transformers like `CausalLM` / Qwen, MoE, `boundedProgram`) and classify every
+   shape operation into four buckets:
+   - already caught by `RankN` / `Named` / `Bounded`;
+   - solvable by simple **symbolic equality** (`d0 == d1`);
+   - solvable by **affine or multiplicative algebra** (`d0 + d1`, `d0 * d1`, `conv2d`
+     stride formulas);
+   - genuinely **data-dependent** at run time (cannot be proven statically without
+     runtime guards).
+   This tells you how much real-world bug surface each technique actually covers.
+2. **Compare type-level encodings vs. plugin diagnostics.** Benchmark error-message
+   clarity on realistic mistakes. Deep nested generic types
+   (`Rank2<Batch, Mul<Heads, Add<Dim, Lit<1>>>>`) tend to produce confusing Kotlin
+   mismatch errors, whereas a K2 plugin pass over DXIR can keep Kotlin types readable
+   and print domain-specific messages (`reshape [B, 4, 8] -> [B, 16]: 32 != 16`).
+3. **Measure IDE and build latency.** Kotlin runs FIR checkers on every keystroke in
+   the IDE. Symbolic unification and bound propagation take microseconds; invoking an
+   SMT solver is much heavier and would likely belong in a build-time IR pass or an
+   opt-in verification task rather than the live editor checker.
+4. **Measure user friction ("annotation tax").** Track how many extra type
+   annotations, bound objects, or narrowing assertions a user has to write per 100
+   lines of model code. The best checks are the ones that catch real bugs while
+   leaving ordinary model code nearly unchanged.
