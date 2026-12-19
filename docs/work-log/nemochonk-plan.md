@@ -1,5 +1,47 @@
 # NemoChonk-Nano (Mistral 5 Nano) support — plan
 
+> ## ⚠️ STATUS: WORK IN PROGRESS — NOT YET SERVABLE
+>
+> This branch is a **work in progress**. NemoChonk does **not** yet run end-to-end in
+> tlaloc; the graph is not wired into the decode build and there is no serving artifact,
+> gate, or quality certificate. Do **not** treat it as a supported model. It is pushed
+> for safekeeping (2026-12-19); resume from the checklist below.
+>
+> **Done & verified** (tests green; see `nemochonk-progress.md` for commits):
+> - Feasibility + ground-truth inventory; GDP Householder study **resolved** (it is the
+>   existing gated delta rule run `num_householder`×/token) + token-expansion parity proof.
+> - `params.json` ingestion parser + converter to `HfDecoderConfig`; `HfModelFamily.NemoChonk`;
+>   `HfCheckpoint.open` reads `params.json` + consolidated sharding (ingestion test green).
+> - tekken v15 BPE tokenizer + Mistral v15 chat template, **byte-exact vs mistral_common
+>   2.0.0rc1**; Megatron name map (`NemoChonkNames`, all ~60k trunk tensors parse).
+> - Config extensions (latent MoE, squared-ReLU, LOGIT_BIAS routing, DSA, wide-residual
+>   retention); heterogeneous weight roles + dims (`nemoChonkParts`/`nemoChonkDims`).
+> - Verified graph components: `squaredReluClamped`, `gatedDeltaProduct`, `nemochonkRouter`,
+>   `dsaIndexScores`, `wideResidualRead`/`Write`; squared-ReLU/logit-bias `MOE_EXPERTS` op
+>   (host + **GB10 device parity**, decode path); `gatedDeltaProductMixer` function (compiles).
+>
+> **Required to finish (in order):**
+> 1. **Build integration** — wire `gatedDeltaProductMixer` + the wide-residual reader/writer
+>    into the `HfDecoderGraph.build` layer loop (reader→mixer→writer per heterogeneous layer),
+>    the GDP/DSA **state pools**, and the **commit/records (speculation)** path; a full GDP
+>    mixer parity test (host + device).
+> 2. **DSA mixer emission** — indexer projections + top-2048 selection + sparse-MQA attention.
+> 3. **Latent-MoE + dense sublayer emission** — latent down/up/norm + squared-ReLU experts +
+>    shared expert + shortcut MoE; dense squared-ReLU FFN.
+> 4. **GPU lowering completion** — squared-ReLU **prefill** (while-loop/ragged paths; currently
+>    guarded to the gathered/decode form) + DSA StableHLO/CUDA.
+> 5. **MXFP4→NVFP4** expert conversion at export + **MTP** (MoE+DSA, depth 3) wiring.
+> 6. **Mistral output parser** (reasoning `[THINK]` + `[TOOL_CALLS]` extraction).
+> 7. **Oracle** (mistral_common 2.0 / the Mistral fork) + **serving gate** (greedy agreement).
+> 8. **Perf/quality certificates** (decode sweep, GSM8K/MATH, 1M-context) + export/serving.
+> 9. **Docs across every supported-model list** (triton/README, CAPABILITIES,
+>    SERVING_ARCHITECTURE, generated MODELS.md, README, CHANGELOG, FOLLOWUPS) — only once
+>    actually servable.
+>
+> Open verification items: GDP projection/conv shapes vs the real checkpoint tensors; the
+> shared-expert intermediate (taken as `hiddenDim`); the wide-residual reader/writer exact
+> norm placement; vision is intentionally skipped (text-only, like Sabi).
+
 Opened 2026-12-18 at the user's request: review
 `tonyd2wild/Mistral5-NemoChonk-Nano-DGX-Spark` and support the model it serves.
 Branch `feat/nemochonk`. Progress in `nemochonk-progress.md`.
