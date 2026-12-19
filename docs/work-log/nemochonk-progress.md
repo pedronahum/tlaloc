@@ -239,6 +239,16 @@ for k/v/beta (q/decay/gate unchanged); roles/dims test green (4 tests).
 `NemoChonkWideResidualTest` green (2 tests vs a manual reference). These are the reader/writer
 ports the heterogeneous layer emission will call around each mixer/MLP sublayer.
 
+### GDP mixer function DONE
+`gatedDeltaProductMixer` (`HfDecoderGraph`, parallel to `gatedDeltaNet`): separate q/k/v
+projections, each its own causal conv (silu), q l2norm + 1/sqrt(dk), k l2norm per head,
+beta=sigmoid(w_beta), g=-exp(A_log)·softplus(w_decay+dt_bias), then `gatedDeltaProduct`'s
+nhh sub-steps, then gated RMSNorm (`o_norm`, silu gate from `wo_gate`) + `out_proj`. Returns
+`GdpMixerOut` (out + 3 conv pools + recurrent state). Plain (non-speculative) path; compiles
+clean. The conv/gate activations confirmed vs the fork (silu conv, silu `RMSNormGated`).
+Next: the commit/records (speculation) path + the build integration (reader→mixer→writer
+layer loop, state pools) + a full mixer parity test.
+
 ### Graph emission design (the next build)
 The graph reads weights via `weightSlotSources(config)` → `DecoderWeightRole.Layer(l, part)`
 → `family.leaf(part)`. For NemoChonk:

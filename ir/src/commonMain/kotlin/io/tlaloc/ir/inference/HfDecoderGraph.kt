@@ -3205,6 +3205,105 @@ object HfDecoderGraph {
     }
 
     /**
+     * NemoChonk's Gated DeltaProduct mixer: separate q/k/v projections, each its own causal
+     * conv (silu), then [gatedDeltaProduct]'s [LinearAttentionConfig.numHouseholder] delta-rule
+     * sub-steps per token, then the gated RMSNorm (`o_norm`, silu gate from `wo_gate`) and
+     * `out_proj`. q is read once per token; k/v/beta carry the sub-step factor. The plain
+     * (non-speculative) path; the commit/records path follows with the build integration.
+     */
+    private fun gatedDeltaProductMixer(
+        bld: DxirBuilder,
+        config: HfDecoderConfig,
+        l: Int,
+        hn: DxirNode,
+        b: Int,
+        t: Int,
+        layerWeight: (Int, DecoderLayerPart) -> DxirNode,
+        proj: (DxirNode, DxirNode, Int, io.tlaloc.core.DType) -> DxirNode,
+        qConvIn: DxirNode,
+        kConvIn: DxirNode,
+        vConvIn: DxirNode,
+        stateIn: DxirNode,
+        tokenSlots: DxirNode,
+        positions: DxirNode,
+        rmsNorm: (DxirNode, DxirNode?, List<Int>) -> DxirNode,
+        cudaKernels: Boolean = false,
+        unpack: (DxirNode) -> DxirNode = { it },
+    ): GdpMixerOut = with(bld) {
+        val la = config.linearAttention!!
+        val nhh = la.numHouseholder
+        val r = hn.type.dims[0]
+        val hk = la.numKeyHeads; val hv = la.numValueHeads
+        val dk = la.keyHeadDim; val dv = la.valueHeadDim
+        fun w(part: DecoderLayerPart) = layerWeight(l, part)
+        fun f32(x: DxirNode): DxirNode =
+            if (x.type.dtype == F32) x else op(OpKind.CAST, listOf(x), DxirType(F32, x.type.dims))
+        fun rs(x: DxirNode, dims: List<Int>): DxirNode = op(OpKind.RESHAPE, listOf(x), DxirType(F32, dims))
+        // l2norm over the last dim: x * rsqrt(sum(x^2) + 1e-6).
+        fun l2normLast(x: DxirNode): DxirNode {
+            val dims = x.type.dims
+            val rowT = DxirType(F32, dims.dropLast(1) + listOf(1))
+            val ss = op(
+                OpKind.SUM, listOf(op(OpKind.MUL, listOf(x, x), x.type)), rowT,
+                attrs = mapOf("reduction_dims" to listOf(dims.size - 1)),
+            )
+            val inv = op(OpKind.RSQRT, listOf(op(OpKind.ADD, listOf(ss, const(1e-6f, rowT)), rowT)), rowT)
+            val invB = op(OpKind.BROADCAST, listOf(inv), x.type, attrs = mapOf("broadcast_dimensions" to dims.indices.toList()))
+            return op(OpKind.MUL, listOf(x, invB), x.type)
+        }
+        fun convProj(part: DecoderLayerPart, convPart: DecoderLayerPart, width: Int, convIn: DxirNode): Pair<DxirNode, DxirNode> {
+            val p = proj(hn, w(part), width, F32)
+            val x3 = rs(unpack(p), listOf(b, t, width))
+            val c = causalConv(bld, x3, f32(w(convPart)), convIn, tokenSlots, positions, null, cudaKernels, silu = true)
+            return c.result(0) to c.result(1)
+        }
+
+        // q [b,t,hk,dk]: l2norm + 1/sqrt(dk) scale.
+        val (qConvolved, qPool) = convProj(DecoderLayerPart.GDP_Q_PROJ, DecoderLayerPart.GDP_Q_CONV1D, hk * dk, qConvIn)
+        val q4 = rs(qConvolved, listOf(b, t, hk, dk))
+        val qn = op(OpKind.MUL, listOf(l2normLast(q4), const((1.0 / sqrt(dk.toDouble())).toFloat(), q4.type)), q4.type)
+        // k [b,t,nhh,hk,dk]: l2norm per head.
+        val (kConvolved, kPool) = convProj(DecoderLayerPart.GDP_K_PROJ, DecoderLayerPart.GDP_K_CONV1D, hk * nhh * dk, kConvIn)
+        val kn = l2normLast(rs(kConvolved, listOf(b, t, nhh, hk, dk)))
+        // v [b,t,nhh,hv,dv].
+        val (vConvolved, vPool) = convProj(DecoderLayerPart.GDP_V_PROJ, DecoderLayerPart.GDP_V_CONV1D, hv * nhh * dv, vConvIn)
+        val v5 = rs(vConvolved, listOf(b, t, nhh, hv, dv))
+        // beta [b,t,nhh,hv] = sigmoid(w_beta x).
+        val bProj = proj(hn, w(DecoderLayerPart.GDP_W_BETA), hv * nhh, F32)
+        val beta = op(OpKind.SIGMOID, listOf(rs(unpack(f32(bProj)), listOf(b, t, nhh, hv))), DxirType(F32, listOf(b, t, nhh, hv)))
+        // g [b,t,hv] = -exp(A_log) * softplus(w_decay x + dt_bias).
+        val tH = DxirType(F32, listOf(b, t, hv))
+        fun headRow(x: DxirNode): DxirNode = op(
+            OpKind.BROADCAST, listOf(rs(f32(x), listOf(1, 1, hv))), tH,
+            attrs = mapOf("broadcast_dimensions" to listOf(0, 1, 2)),
+        )
+        val aProj = proj(hn, w(DecoderLayerPart.GDP_W_DECAY), hv, F32)
+        val pre = op(OpKind.ADD, listOf(rs(unpack(f32(aProj)), listOf(b, t, hv)), headRow(w(DecoderLayerPart.GDP_DT_BIAS))), tH)
+        val softplus = op(
+            OpKind.ADD,
+            listOf(
+                op(OpKind.RELU, listOf(pre), tH),
+                op(OpKind.LOG, listOf(op(OpKind.ADD, listOf(const(1f, tH), op(OpKind.EXP, listOf(op(OpKind.NEG, listOf(op(OpKind.ABS, listOf(pre), tH)), tH)), tH)), tH)), tH),
+            ),
+            tH,
+        )
+        val rate = op(OpKind.EXP, listOf(headRow(w(DecoderLayerPart.GDP_A_LOG))), tH)
+        val g = op(OpKind.NEG, listOf(op(OpKind.MUL, listOf(rate, softplus), tH)), tH)
+
+        // The DeltaProduct recurrence: nhh sub-steps per token over the existing delta rule.
+        val (ruleOut, newState) = gatedDeltaProduct(qn, kn, v5, g, beta, stateIn, tokenSlots, positions, nhh)
+
+        // Gated RMSNorm per value head: o_norm(out) * silu(wo_gate x), then out_proj.
+        val o2 = rs(ruleOut, listOf(r * hv, dv))
+        val normed = rmsNorm(o2, w(DecoderLayerPart.GDP_O_NORM), listOf(r * hv, dv))
+        val gateProj = proj(hn, w(DecoderLayerPart.GDP_WO_GATE), hv * dv, F32)
+        val gateRows = rs(f32(gateProj), listOf(r * hv, dv))
+        val gated = op(OpKind.MUL, listOf(normed, op(OpKind.SILU, listOf(gateRows), gateRows.type)), gateRows.type)
+        val out = proj(rs(gated, listOf(r, hv * dv)), w(DecoderLayerPart.GDP_OUT_PROJ), config.hiddenSize, F32)
+        GdpMixerOut(out, qPool, kPool, vPool, newState)
+    }
+
+    /**
      * The logits of a tied head: `h @ E^T` for the final hidden state `h`
      * (`[rows, hidden]`, f32) and the embedding table `E` (`[vocab, hidden]`),
      * as one [OpKind.MATMUL] that contracts the hidden axis of both
@@ -3236,6 +3335,15 @@ private class DeltaNetOut(
     val convRecords: DxirNode?,
     val outScaleA: DxirNode? = null,
     val outScaleB: DxirNode? = null,
+)
+
+/** A NemoChonk GDP mixer's output and updated pools: three conv pools (q/k/v) + the recurrent state. */
+private class GdpMixerOut(
+    val out: DxirNode,
+    val qConv: DxirNode,
+    val kConv: DxirNode,
+    val vConv: DxirNode,
+    val state: DxirNode,
 )
 
 private data class PendingInject(
