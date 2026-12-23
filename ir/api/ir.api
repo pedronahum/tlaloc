@@ -2567,6 +2567,14 @@ public final class io/tlaloc/ir/inference/MtpPart$Companion {
 	public final fun of (Z)Ljava/util/List;
 }
 
+public final class io/tlaloc/ir/inference/Mxfp4 {
+	public static final field GROUP I
+	public static final field INSTANCE Lio/tlaloc/ir/inference/Mxfp4;
+	public final fun dequantize ([B[BII)[F
+	public final fun scale (I)F
+	public final fun toNvfp4 ([B[BII)Lio/tlaloc/ir/inference/Nvfp4Quantizer$Quantized;
+}
+
 public final class io/tlaloc/ir/inference/NemoChonkConfig {
 	public static final field Companion Lio/tlaloc/ir/inference/NemoChonkConfig$Companion;
 	public fun <init> (IIIIIIDDIZILjava/lang/String;DLjava/lang/String;Lio/tlaloc/ir/inference/NemoChonkConfig$Gdp;Lio/tlaloc/ir/inference/NemoChonkConfig$Dsa;Lio/tlaloc/ir/inference/NemoChonkConfig$Moe;Lio/tlaloc/ir/inference/NemoChonkConfig$WideResidual;Lio/tlaloc/ir/inference/NemoChonkConfig$Mtp;Lio/tlaloc/ir/inference/NemoChonkConfig$Quant;)V
