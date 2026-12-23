@@ -2314,6 +2314,9 @@ data class HfDecoderConfig(
                 val dim = indexer?.headDim ?: dsa?.headDim
                 if (layers.isEmpty() || dim == null) null else IndexerKeyPool(layers, dim, tokenLevel = tokenLevel)
             },
+            // A layer with no mixer and no recurrent state (NemoChonk's dense-FFN-only
+            // layers) keeps no pools.
+            poollessLayers = (0 until numLayers).filter { layer(it).mixer == TokenMixer.NONE && it !in linearLayers }.toSet(),
             residualStreams = gatedResidual?.streams ?: 1,
             cudaKernels = cudaKernels,
             prefillExpertActFp4 = prefillExpertActFp4,

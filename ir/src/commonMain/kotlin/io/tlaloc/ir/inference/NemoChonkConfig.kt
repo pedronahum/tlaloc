@@ -205,7 +205,9 @@ data class NemoChonkConfig(
                 numExperts = moe.numExperts,
                 topK = moe.numExpertsPerTok,
                 expertIntermediate = moe.expertHiddenDim,
-                sharedIntermediate = hiddenDim,
+                // The checkpoint's shared experts are [expertHiddenDim, dim] (4096),
+                // not the dense FFN's hiddenDim — verified against the real shards.
+                sharedIntermediate = moe.expertHiddenDim,
                 routing = MoeRouting.LOGIT_BIAS,
                 routedScale = moe.routedScale,
                 expertLatentDim = moe.expertLatentDim,

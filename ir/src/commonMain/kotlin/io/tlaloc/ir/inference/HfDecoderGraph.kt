@@ -201,6 +201,10 @@ object HfDecoderGraph {
         if (config.weightQuant == WeightQuant.NONE && config.moe?.routing == MoeRouting.SIGMOID_BIAS) {
             // No shared expert gate to stack with the router.
             mapOf(DecoderLayerPart.IN_PROJ_QKV to FUSED_AFTER_QKV)
+        } else if (config.weightQuant == WeightQuant.NONE && config.moe?.routing == MoeRouting.LOGIT_BIAS) {
+            // NemoChonk: a plain router [E, h] and a separate gate-less squared-ReLU
+            // shared expert — nothing to stack into the router's slot.
+            mapOf(DecoderLayerPart.IN_PROJ_QKV to FUSED_AFTER_QKV)
         } else if (config.weightQuant == WeightQuant.NONE) {
             mapOf(DecoderLayerPart.IN_PROJ_QKV to FUSED_AFTER_QKV, DecoderLayerPart.ROUTER to FUSED_AFTER_ROUTER)
         } else if (config.weightQuant == WeightQuant.NVFP4) {
@@ -626,10 +630,16 @@ object HfDecoderGraph {
             val samplingIn = if (m.sampling) param("sampling", spec.samplingType) else null
             val packIndex = spec.packedTokens?.let { param("packIndex", spec.packIndexType) }
             val unpackIndex = spec.packedTokens?.let { param("unpackIndex", spec.unpackIndexType) }
-            val pools = (0 until m.numLayers).map { l ->
-                val (a, bn) = spec.poolNames(l)
-                val (ta, tb) = spec.poolTypesOf(l)
-                param(a, ta) to param(bn, tb)
+            // A pool-less layer (a dense-FFN-only layer) has no entry; every layer that
+            // reads pools has one.
+            val pools: List<Pair<DxirNode, DxirNode>?> = (0 until m.numLayers).map { l ->
+                if (!spec.hasPools(l)) {
+                    null
+                } else {
+                    val (a, bn) = spec.poolNames(l)
+                    val (ta, tb) = spec.poolTypesOf(l)
+                    param(a, ta) to param(bn, tb)
+                }
             }
             val extraIn: Map<String, DxirNode> = spec.extraPools.associate { (name, ty, _) -> name to param(name, ty) }
             val extraOut = HashMap<String, DxirNode>()
@@ -2019,7 +2029,7 @@ object HfDecoderGraph {
                 }
 
                 fun stockLayer(l: Int) {
-                    h = runPlainLayer(l, pools[l].first, pools[l].second, h) { a, bb -> poolOuts += a; poolOuts += bb }
+                    h = runPlainLayer(l, pools[l]!!.first, pools[l]!!.second, h) { a, bb -> poolOuts += a; poolOuts += bb }
                 }
                 if (loopRes.loopStart == 0) bankInsert("pre", h)
                 for (l in 0 until loopRes.loopEnd) {
@@ -2054,15 +2064,23 @@ object HfDecoderGraph {
                     // with its own reader/writer. Mixer-only / mlp-only layers skip the absent one.
                     val maxForget = config.gatedResidual!!.retentionMaxForget!!.toFloat()
                     fun lw(part: DecoderLayerPart) = layerWeight(l, part)
+                    val s0 = streams!!
+                    // The routed MoE branch reads the BLOCK INPUT, before the mixer writes
+                    // back (the fork's ShortcutMoELayer: routing never observes the mixer
+                    // output); the shared branch reads after, from the FFN reader.
+                    val routedInput = if (layerSpec.mlp == MlpKind.MOE) {
+                        rmsNorm(wideResidualRead(s0, lw(DecoderLayerPart.SHORTCUT_MOE_READ)), lw(DecoderLayerPart.SHORTCUT_MOE_PRE_NORM), listOf(r, d), plusOne = plusOne)
+                    } else {
+                        null
+                    }
                     if (layerSpec.mixer != TokenMixer.NONE) {
-                        val s0 = streams!!
                         val x = wideResidualRead(s0, lw(DecoderLayerPart.WIDE_RES_ATTN_READ))
                         val xn = rmsNorm(x, lw(DecoderLayerPart.INPUT_LAYERNORM), listOf(r, d), plusOne = plusOne)
                         val mixed = when (layerSpec.mixer) {
                             TokenMixer.GATED_DELTA_NET -> {
                                 val la = config.linearAttention!!
                                 val nhh = la.numHouseholder
-                                val (convIn, stateIn) = pools[l]
+                                val (convIn, stateIn) = pools[l]!!
                                 // The one conv pool holds the q | k | v conv states as channel ranges.
                                 val slotsN = convIn.type.dims[0]
                                 val km1 = convIn.type.dims[1]
@@ -2101,7 +2119,7 @@ object HfDecoderGraph {
                                 // DSA (DeepSeek-V3.2 style): sparse MQA over the indexer's
                                 // token-level top-k selection. No RoPE (rope_dim = 0).
                                 val dsa = config.dsa!!
-                                val (keyIn, valIn) = pools[l]
+                                val (keyIn, valIn) = pools[l]!!
                                 val nh = config.numHeads
                                 val nkv = config.numKvHeads
                                 val hd = config.headDim
@@ -2172,10 +2190,49 @@ object HfDecoderGraph {
                         }
                         streams = wideResidualWrite(s0, mixed, lw(DecoderLayerPart.WIDE_RES_ATTN_WRITE), lw(DecoderLayerPart.WIDE_RES_ATTN_RETENTION), maxForget)
                     }
-                    if (layerSpec.mlp != MlpKind.NONE) {
-                        throw IllegalArgumentException(
-                            "HfDecoderGraph: layer $l's ${layerSpec.mlp} sublayer is not wired yet " +
-                                "(NemoChonk checklist item 3, latent-MoE / dense squared-ReLU emission); only mixer-only layers are",
+                    when (layerSpec.mlp) {
+                        MlpKind.NONE -> {}
+                        MlpKind.DENSE -> {
+                            // Squared-ReLU dense FFN: read → norm → up → relu(clamp·tanh(x/clamp))² → down → write.
+                            val x = rmsNorm(wideResidualRead(streams!!, lw(DecoderLayerPart.WIDE_RES_FFN_READ)), lw(DecoderLayerPart.POST_ATTENTION_LAYERNORM), listOf(r, d), plusOne = plusOne)
+                            val clamp = (config.moe?.clamp ?: io.tlaloc.ir.MoeExpertsAttrs.DEFAULT_CLAMP).toFloat()
+                            val up = proj(x, lw(DecoderLayerPart.UP_PROJ), config.intermediateSize, F32)
+                            val out = proj(squaredReluClamped(up, clamp), lw(DecoderLayerPart.DOWN_PROJ), d, F32)
+                            streams = wideResidualWrite(streams!!, out, lw(DecoderLayerPart.WIDE_RES_FFN_WRITE), lw(DecoderLayerPart.WIDE_RES_FFN_RETENTION), maxForget)
+                        }
+                        MlpKind.MOE -> {
+                            // Latent MoE: the router reads the full hidden routed input; the
+                            // experts run in the latent space (down → experts → norm → up);
+                            // the shared expert reads the post-mixer streams and sums in.
+                            val m = config.moe!!
+                            val latent = m.expertLatentDim!!
+                            val xin = routedInput!!
+                            val logits = proj(xin, lw(DecoderLayerPart.ROUTER), m.numExperts, F32)
+                            val z = proj(xin, lw(DecoderLayerPart.ROUTED_EXPERT_DOWN_PROJ), latent, F32)
+                            val routedLatent = op(
+                                OpKind.MOE_EXPERTS,
+                                listOf(z, logits, lw(DecoderLayerPart.EXPERTS_GATE_UP), lw(DecoderLayerPart.EXPERTS_DOWN), f32(lw(DecoderLayerPart.ROUTER_BIAS))),
+                                DxirType(F32, listOf(r, latent)),
+                                attrs = mapOf(
+                                    "top_k" to m.topK,
+                                    "routing" to io.tlaloc.ir.MoeExpertsAttrs.LOGIT_BIAS,
+                                    "routed_scale" to m.routedScale,
+                                    io.tlaloc.ir.MoeExpertsAttrs.ACTIVATION to io.tlaloc.ir.MoeExpertsAttrs.SQUARED_RELU_CLAMPED,
+                                    io.tlaloc.ir.MoeExpertsAttrs.CLAMP to m.clamp,
+                                ),
+                            )
+                            // The latent norm is on the expert OUTPUT (the fork's fc2_norm), before up.
+                            val zn = rmsNorm(routedLatent, lw(DecoderLayerPart.ROUTED_EXPERT_NORM), listOf(r, latent))
+                            val routedOut = proj(zn, lw(DecoderLayerPart.ROUTED_EXPERT_UP_PROJ), d, F32)
+                            val xs = rmsNorm(wideResidualRead(streams!!, lw(DecoderLayerPart.WIDE_RES_FFN_READ)), lw(DecoderLayerPart.POST_ATTENTION_LAYERNORM), listOf(r, d), plusOne = plusOne)
+                            val sup = proj(xs, lw(DecoderLayerPart.SHARED_UP_PROJ), m.sharedIntermediate, F32)
+                            val sharedOut = proj(squaredReluClamped(sup, m.clamp.toFloat()), lw(DecoderLayerPart.SHARED_DOWN_PROJ), d, F32)
+                            val out = op(OpKind.ADD, listOf(routedOut, sharedOut), DxirType(F32, listOf(r, d)))
+                            streams = wideResidualWrite(streams!!, out, lw(DecoderLayerPart.WIDE_RES_FFN_WRITE), lw(DecoderLayerPart.WIDE_RES_FFN_RETENTION), maxForget)
+                        }
+                        else -> throw IllegalArgumentException(
+                            "HfDecoderGraph: layer $l's ${layerSpec.mlp} sublayer is not a NemoChonk FFN " +
+                                "(the wide residual carries a dense squared-ReLU FFN or a latent MoE)",
                         )
                     }
                     continue
@@ -2219,7 +2276,7 @@ object HfDecoderGraph {
                     streams = s0
                     var rawSubOut: Triple<DxirNode, DxirNode, DxirNode>? = null
                     val mixed = if (layerSpec.mixer == TokenMixer.GATED_DELTA_NET) {
-                        val (convIn, stateIn) = pools[l]
+                        val (convIn, stateIn) = pools[l]!!
                         val net = gatedDeltaNet(
                             this, config, l, x, b, t, ::layerWeight, { xx, wt, out, dt -> proj(xx, wt, out, dt) },
                             convIn, stateIn, tokenSlots!!, positions2!!,
@@ -2241,7 +2298,7 @@ object HfDecoderGraph {
                         }
                         net.out
                     } else {
-                        val (keyIn, valIn) = pools[l]
+                        val (keyIn, valIn) = pools[l]!!
                         val keep = if (layerSpec.indexer) {
                             val (kp, keysOut, chunksOut) = indexerKeep(
                                 l, x, posFlat, slotMapping, rowTables, rowLens, t,
@@ -2300,7 +2357,7 @@ object HfDecoderGraph {
                 if (layerSpec.hyperConnections) {
                     require(layerSpec.mixer == TokenMixer.MLA) { "HfDecoderGraph: hyper-connections are implemented with MLA layers, layer $l is ${layerSpec.mixer}" }
                     val s0 = streams!!
-                    val (keyIn, valIn) = pools[l]
+                    val (keyIn, valIn) = pools[l]!!
                     val (col, post, comb) = hyperMix(s0, layerWeight(l, DecoderLayerPart.ATTN_HC_FN), layerWeight(l, DecoderLayerPart.ATTN_HC_BASE), layerWeight(l, DecoderLayerPart.ATTN_HC_SCALE))
                     val (attOut, kc) = mlaAttention(l, rmsNorm(col, layerWeight(l, DecoderLayerPart.INPUT_LAYERNORM), listOf(r, d)), keyIn, slotMapping, rowTables, rowLens)
                     poolOuts += kc
@@ -2311,7 +2368,7 @@ object HfDecoderGraph {
                     streams = hyperAdd(s1, ffn, post2, comb2)
                     continue
                 }
-                h = runPlainLayer(l, pools[l].first, pools[l].second, h) { a, bb -> poolOuts += a; poolOuts += bb }
+                h = runPlainLayer(l, pools[l]!!.first, pools[l]!!.second, h) { a, bb -> poolOuts += a; poolOuts += bb }
             }
             flushPendingInject()
             // The tail reads each sequence as a row of T.

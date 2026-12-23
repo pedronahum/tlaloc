@@ -255,6 +255,9 @@ data class DecodeGraphSpec(
         return if (isWindowed(l)) windowPoolType!! else poolType
     }
 
+    /** Whether layer [l] keeps pools at all ([DecodeModelShape.poollessLayers] keep none). */
+    fun hasPools(l: Int): Boolean = l !in model.poollessLayers
+
     /** The two pool types of layer [l]: key and value, or a linear layer's conv and recurrent state. */
     fun poolTypesOf(l: Int): Pair<DxirType, DxirType> {
         val ls = model.linearState
@@ -426,8 +429,8 @@ data class DecodeGraphSpec(
             }
         }
 
-    /** All pools in call order: two per layer, then [extraPools], then [mtpPools]. */
-    val numPools: Int get() = 2 * model.numLayers + extraPools.size + mtpPools.size
+    /** All pools in call order: two per layer with pools, then [extraPools], then [mtpPools]. */
+    val numPools: Int get() = 2 * (model.numLayers - model.poollessLayers.size) + extraPools.size + mtpPools.size
 
     /**
      * A speculative entry's inputs for the step after a verify step, by [DecodeSlotRole]:
@@ -511,6 +514,7 @@ data class DecodeGraphSpec(
             add(DecodeSlot("unpackIndex", unpackIndexType, DecodeSlotRole.UNPACK_INDEX))
         }
         for (l in 0 until model.numLayers) {
+            if (!hasPools(l)) continue
             val (a, b) = poolNames(l)
             val (ta, tb) = poolTypesOf(l)
             val role = when {
@@ -542,6 +546,7 @@ data class DecodeGraphSpec(
             add(DecodeSlot("logits", logitsType, DecodeSlotRole.LOGITS))
         }
         for (l in 0 until model.numLayers) {
+            if (!hasPools(l)) continue
             val (a, b) = poolNames(l)
             val (ta, tb) = poolTypesOf(l)
             val role = when {
@@ -879,6 +884,11 @@ data class DecodeModelShape(
     val pleState: PleStatePool? = null,
     /** The indexed attention layers' key pools, or null. */
     val indexerKeys: IndexerKeyPool? = null,
+    /**
+     * Layers with no token mixer and no recurrent state (NemoChonk's dense-FFN-only
+     * layers): they keep no KV or state pools, so the signature carries none for them.
+     */
+    val poollessLayers: Set<Int> = emptySet(),
     /** The residual streams a hidden state carries ([GatedResidualConfig.streams]), 1 for a plain residual. */
     val residualStreams: Int = 1,
     /**

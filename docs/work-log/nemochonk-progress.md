@@ -383,6 +383,41 @@ Two commits:
   + PjrtNemoChonkDsaTest (device parity). The DSA+MoE refusal moved to item 3 (the MoE
   sublayer); the DSA mixer itself is wired.
 
+## 2026-12-23 — Latent-MoE + dense squared-ReLU emission (checklist item 3)
+
+The fork's `ShortcutMoELayer` forward (model.py) settled the sublayer order — it is NOT
+"mixer then FFN": the routed MoE branch reads the BLOCK INPUT before the mixer writes
+back ("routing never observes the mixer output"), via its own read logits
+(`shortcut_moe_reader.read_logit` = SHORTCUT_MOE_READ) and norm (`shortcut_moe_pre_norm`
+= SHORTCUT_MOE_PRE_NORM). The mixer reads/writes through the attention connection. The
+SHARED branch reads AFTER the mixer write through the FFN connection
+(`ffn_connection.reader` = WIDE_RES_FFN_READ, `ffn_norm` = POST_ATTENTION_LAYERNORM),
+and the MoE output (routed + shared, a plain sum) writes through the FFN writer.
+
+The latent MoE (moe/layer.py): the router reads the full hidden routed input; the
+experts run in the latent space — `fc1_latent_proj` (down) → squared-ReLU clamped
+experts (`relu2_no_mul`, clamp 16, logit-bias routing: topk(logits+bias), weights
+sigmoid(logits) renormalized × routed_scale 3.16) → `fc2_norm` (RMSNorm on the expert
+OUTPUT, eps = rms_norm_eps) → `fc2_latent_proj` (up). The shared expert is a gate-less
+squared-ReLU MLP (mlp.py: `down(relu(clamp·tanh(up/clamp))²)`).
+
+Checkpoint corrections: the shared expert's intermediate is **4096 = expertHiddenDim**,
+not hiddenDim (the converter's `sharedIntermediate` fixed); the experts are MXFP4-packed
+(`w1 [4096, 384]` = 768/2 bytes, `w2 [768, 2048]`), the shared/dense MXFP8 — the graph
+emission takes dequantized f32 weights (the MXFP4→NVFP4 export conversion is item 5).
+
+Plumbing: NemoChonk's plain router is NOT fused with the shared expert (`fusedGroups`
+excludes LOGIT_BIAS routing — the Qwen3.5 moeIn fusion assumes a shared gate).
+Dense-only layers have no mixer and no recurrent state, so they keep NO pools:
+`DecodeModelShape.poollessLayers`, `DecodeGraphSpec.hasPools`, numPools/inputs/outputs
+skip them, the build's pools list is nullable per layer.
+
+Verified: the full 44-layer heterogeneous pattern builds (HfNemoChonkGraphTest);
+HfNemoChonkMoeGraphTest — the latent/shortcut parts and staged dims, GDP+MoE and
+GDP+dense prefill/decode consistency + batch equivalence; PjrtNemoChonkMoeGraphTest —
+both graphs on the GB10 (MoE decode 8.9e-8 / prefill 1.3e-4; dense 6e-8 / 1.1e-4).
+Batch incl. Qwen3.5 + maestro export: 48 green, skipped=0.
+
 ### Graph emission design (the next build)
 The graph reads weights via `weightSlotSources(config)` → `DecoderWeightRole.Layer(l, part)`
 → `family.leaf(part)`. For NemoChonk:

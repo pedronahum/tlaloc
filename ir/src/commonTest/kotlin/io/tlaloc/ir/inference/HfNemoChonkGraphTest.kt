@@ -9,7 +9,6 @@ import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -97,19 +96,21 @@ class HfNemoChonkGraphTest {
     }
 
     @Test
-    fun theUnwiredSublayersAreRefusedByName() {
-        // A GDP+MoE layer: the latent-MoE emission is checklist item 3.
-        val moe = NemoChonkConfig.parse(paramsJson("MME")).toHfDecoderConfig().copy(weightDType = F32)
-        val moeShape = moe.toDecodeModelShape(numBlocks = 9, blockSize = bs, stateSlots = 3)
-        assertTrue("item 3" in assertFailsWith<IllegalArgumentException> {
-            HfDecoderGraph.build(HfDecoderGraph.spec(moe, moeShape, DecodeBucket(1, context)), moe)
-        }.message!!)
-        // A DSA+MoE layer: the DSA mixer is wired, its MoE sublayer is still item 3.
-        val dsa = NemoChonkConfig.parse(paramsJson("M*E")).toHfDecoderConfig().copy(weightDType = F32)
-        val dsaShape = dsa.toDecodeModelShape(numBlocks = 9, blockSize = bs, stateSlots = 3)
-        assertTrue("item 3" in assertFailsWith<IllegalArgumentException> {
-            HfDecoderGraph.build(HfDecoderGraph.spec(dsa, dsaShape, DecodeBucket(1, context)), dsa)
-        }.message!!)
+    fun theFullHeterogeneousPatternBuilds() {
+        // The real 72-character pattern: 44 physical layers (GDP-only, GDP+MoE, DSA+MoE,
+        // dense), every mixer and FFN kind wired. Small dims, symbolic build.
+        val real = NemoChonkConfig.parse(
+            paramsJson("M-M-M*EMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEM*EMEM-M-"),
+        ).toHfDecoderConfig().copy(weightDType = F32)
+        assertEquals(44, real.numLayers)
+        val shape = real.toDecodeModelShape(numBlocks = 9, blockSize = bs, stateSlots = 3)
+        val spec = HfDecoderGraph.spec(real, shape, DecodeBucket(1, context))
+        val fn = HfDecoderGraph.build(spec, real)
+        assertEquals(spec.inputs.size, fn.params.size)
+        // The DSA layers keep indexer keys; the GDP layers their conv/state pools.
+        assertTrue(spec.extraPools.any { it.first == "indexKeys5" })
+        assertTrue(spec.extraPools.none { it.first == "chunkKeys5" })
+        assertTrue(spec.poolNames(0).first == "convState0")
     }
 
     private val weights: List<FloatArray> = run {

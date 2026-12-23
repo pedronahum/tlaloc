@@ -37,8 +37,16 @@
 >    relu), sparse MQA over the keep mask, no RoPE. `IndexerKeyPool.tokenLevel` (DSA keeps
 >    indexKeys, no chunkKeys). Host consistency + GB10 device parity green (decode 7e-8,
 >    prefill 1.1e-4). The fp8 indexer/KV quantization is items 4–5.
-> 3. **Latent-MoE + dense sublayer emission** — latent down/up/norm + squared-ReLU experts +
->    shared expert + shortcut MoE; dense squared-ReLU FFN.
+> 3. ~~**Latent-MoE + dense sublayer emission**~~ **DONE 2026-12-23**: the fork's
+>    `ShortcutMoELayer` order — the routed branch reads the BLOCK INPUT before the mixer
+>    write (SHORTCUT_MOE_READ + SHORTCUT_MOE_PRE_NORM), the experts run in the latent space
+>    (down → squared-ReLU/logit-bias MOE_EXPERTS → norm on the OUTPUT → up), the shared
+>    branch reads after the mixer write (WIDE_RES_FFN_READ + ffn_norm) and sums in; dense
+>    squared-ReLU FFN. The checkpoint corrected the shared intermediate (4096 =
+>    expertHiddenDim, not hiddenDim). Pool-less layers (dense-only) carry no pools
+>    (`DecodeModelShape.poollessLayers`); NemoChonk's plain router is not fused with the
+>    shared expert. The full 44-layer heterogeneous pattern builds; host consistency +
+>    GB10 device parity green (MoE 9e-8/1.3e-4, dense 6e-8/1.1e-4).
 > 4. **GPU lowering completion** — squared-ReLU **prefill** (while-loop/ragged paths; currently
 >    guarded to the gathered/decode form) + DSA StableHLO/CUDA.
 > 5. **MXFP4→NVFP4** expert conversion at export + **MTP** (MoE+DSA, depth 3) wiring.
@@ -49,9 +57,12 @@
 >    SERVING_ARCHITECTURE, generated MODELS.md, README, CHANGELOG, FOLLOWUPS) — only once
 >    actually servable.
 >
-> Open verification items: GDP projection/conv shapes vs the real checkpoint tensors; the
-> shared-expert intermediate (taken as `hiddenDim`); the wide-residual reader/writer exact
-> norm placement; vision is intentionally skipped (text-only, like Sabi).
+> Open verification items: ~~GDP projection/conv shapes vs the real checkpoint tensors~~
+> (verified 2026-12-23: conv `[C,K]`, o_norm `[Hv*Dv]` gate-then-norm); ~~the shared-expert
+> intermediate~~ (4096 = expertHiddenDim, checkpoint-verified); ~~the wide-residual
+> reader/writer exact norm placement~~ (fork `ShortcutMoELayer`: routed read before the
+> mixer write, shared read after, readout tail). Vision is intentionally skipped
+> (text-only, like Sabi). Remaining: the oracle's end-to-end agreement (item 7).
 
 Opened 2026-12-18 at the user's request: review
 `tonyd2wild/Mistral5-NemoChonk-Nano-DGX-Spark` and support the model it serves.
