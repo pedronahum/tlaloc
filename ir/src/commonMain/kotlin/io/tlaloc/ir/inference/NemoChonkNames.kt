@@ -15,6 +15,7 @@ object NemoChonkNames {
     const val EMBED_TOKENS: String = "tok_embeddings.weight"
     const val LM_HEAD: String = "output.weight"
     const val FINAL_NORM: String = "norm.weight"
+    const val READOUT: String = "wide_residual_readout.read_logit"
     const val MTP_LINEAR: String = "mtp_linear.weight"
     const val MTP_NORM: String = "mtp_norm.weight"
     const val MTP_NORM_E: String = "mtp_norm_e.weight"

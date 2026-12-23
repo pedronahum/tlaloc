@@ -43,11 +43,12 @@ fun DxirEmitter.squaredReluClamped(x: DxirNode, clamp: Float): DxirNode {
  * Inputs (q/k already head-wise L2-normed, q scaled by 1/sqrt(Dk); beta post-sigmoid):
  *  - [q] `[B, T, Hk, Dk]`, [k] `[B, T, nhh, Hk, Dk]`, [v] `[B, T, nhh, Hv, Dv]`
  *  - [g] `[B, T, Hv]` log-decay, [beta] `[B, T, nhh, Hv]`
- *  - [state] `[S, Hv, Dk, Dv]`, [slots]/[pos] `[B, T*nhh]` (the expanded sequence)
+ *  - [state] `[S, Hv, Dk, Dv]`, [slots]/[pos] `[B, T]` (the per-token sequence)
  *
  * Returns the per-token output `[B, T, Hv, Dv]` (the last sub-step's read) and the final
- * state. The caller expands slots/pos (each token's slot repeated [nhh] times, positions
- * consecutive) so speculation rollback spans a token's sub-steps.
+ * state. slots/pos are expanded to the sub-step sequence here (each token's slot repeated
+ * [nhh] times, positions `pos*nhh + j`, so only a position-0 token's first sub-step resets
+ * the state) — speculation rollback will span a token's sub-steps.
  */
 fun DxirEmitter.gatedDeltaProduct(
     q: DxirNode,
@@ -90,10 +91,29 @@ fun DxirEmitter.gatedDeltaProduct(
     qParts.add(reshape(q, listOf(b, t, 1, hk, dk)))
     val qExp = reshape(concat(qParts, 2), listOf(b, te, hk, dk))
 
+    // slots/pos [B, T] -> the sub-step sequence [B, T*nhh]: each token's slot nhh times,
+    // positions pos*nhh + j (consecutive; only a position-0 token's first sub-step is 0,
+    // which is the delta rule's state reset).
+    val idxT = slots.type.dtype
+    fun exp3(x: DxirNode): DxirNode {
+        val x3 = reshape(x, listOf(b, t, 1))
+        return op(OpKind.BROADCAST, listOf(x3), DxirType(idxT, listOf(b, t, nhh)), attrs = mapOf("broadcast_dimensions" to listOf(0, 1, 2)))
+    }
+    val tExp3 = DxirType(idxT, listOf(b, t, nhh))
+    val slotsExp = reshape(exp3(slots), listOf(b, te))
+    val jB = op(
+        OpKind.BROADCAST, listOf(const(FloatArray(nhh) { it.toFloat() }, DxirType(idxT, listOf(1, 1, nhh)))), tExp3,
+        attrs = mapOf("broadcast_dimensions" to listOf(0, 1, 2)),
+    )
+    val posExp = reshape(
+        op(OpKind.ADD, listOf(op(OpKind.MUL, listOf(exp3(pos), const(nhh, tExp3)), tExp3), jB), tExp3),
+        listOf(b, te),
+    )
+
     val tOut = DxirType(F32, listOf(b, te, hv, dv))
     val dr = opMulti(
         OpKind.GATED_DELTA_RULE,
-        listOf(qExp, kExp, vExp, gExp, betaExp, state, slots, pos),
+        listOf(qExp, kExp, vExp, gExp, betaExp, state, slotsExp, posExp),
         listOf(tOut, state.type),
     )
     val outExp = dr.result(0)

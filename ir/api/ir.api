@@ -1763,6 +1763,13 @@ public final class io/tlaloc/ir/inference/DecoderWeightRole$MtpLayer : io/tlaloc
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/tlaloc/ir/inference/DecoderWeightRole$WideResidualReadout : io/tlaloc/ir/inference/DecoderWeightRole {
+	public static final field INSTANCE Lio/tlaloc/ir/inference/DecoderWeightRole$WideResidualReadout;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/tlaloc/ir/inference/DraftPart : java/lang/Enum {
 	public static final field FC Lio/tlaloc/ir/inference/DraftPart;
 	public static final field HIDDEN_NORM Lio/tlaloc/ir/inference/DraftPart;
@@ -2764,6 +2771,7 @@ public final class io/tlaloc/ir/inference/NemoChonkNames {
 	public static final field MTP_NORM Ljava/lang/String;
 	public static final field MTP_NORM_E Ljava/lang/String;
 	public static final field MTP_NORM_H Ljava/lang/String;
+	public static final field READOUT Ljava/lang/String;
 	public final fun parse (Ljava/lang/String;)Lio/tlaloc/ir/inference/NemoChonkNames$Tensor;
 }
 

@@ -249,6 +249,59 @@ clean. The conv/gate activations confirmed vs the fork (silu conv, silu `RMSNorm
 Next: the commit/records (speculation) path + the build integration (reader→mixer→writer
 layer loop, state pools) + a full mixer parity test.
 
+## 2026-12-23 — Memory feasibility, disk cleanup, checkpoint download
+
+User asked whether the DGX Spark can load/use the model. Verified: repo is 63.33 GB /
+58.98 GiB (4 consolidated shards, HF API); ~93B of 95.2B params are MXFP4 routed experts
+(29 MoE layers × 512 × 2 × 768×4096). RAM fits ONLY with quantized experts: NVFP4 experts +
+FP8 trunk ≈ 60 GiB device-resident; 1M-ctx KV ≈ 3 GB/seq (8 DSA layers, fp8, 1 KV head) +
+fixed GDP state; the vLLM recipe serves it on one Spark (71.5 tok/s ×1). bf16 dequant of the
+experts = 180 GB, f32 = 360 GB — OOM. So checklist item 5 (MXFP4→NVFP4) is a HARD memory
+prerequisite, not just perf: the current squared-ReLU MoE lowering is gathered-f32-only.
+Per-layer expert stack 1.61G elements < PJRT 2.1G limit, but f32 staging = 6.4 GB/stack —
+stage packed bytes or chunk. Disk was the blocker (63 GiB free of 3.7 TB): cleared ~225 GB
+of regenerable/dormant caches (pip 32G, uv 42G, bazel 160G — dormant since Oct 25,
+showcase-sabi artifact 28G — page pushed at 0248ce1c); kept all dense-arc artifacts (recent),
+TwIL attnfp8 (kept variant), qwen4-dflash2-v17 (docs reference it), inkling-serving,
+tolteca, and the 937 GB shared HF dedup blob store (per-model blobs symlink into it, .refs
+refcounts — do not blind-delete). Downloaded the checkpoint to
+~/.cache/tlaloc-checkpoints/nemochonk/ (the tekken golden test's cache convention).
+
+## 2026-12-23 — Build integration: wide-residual reader → GDP mixer → writer (checklist item 1, plain path)
+
+`HfDecoderGraph.build` gained the wide-residual layer branch: reader (`sigmoid(read_logit)`
+stream mix) → `INPUT_LAYERNORM` → `gatedDeltaProductMixer` → writer (retention decay +
+`2·sigmoid(write_logit)` update); mixer-only layers skip the FFN sublayer. DSA mixers and
+MoE/dense sublayers are refused BY NAME (items 2–3). The tail reads the streams out through
+the checkpoint's `wide_residual_readout.read_logit` (found in the index — a dedicated
+top-level tensor) then `norm.weight`: new `DecoderWeightRole.WideResidualReadout` takes the
+Mixer roles' place when `GatedResidualConfig.hasRetention`. Streams stay F32 and FLAT
+`[rows, n*d]` for the wide residual (the Qwen4 gated path keeps rank-3 `[r, n, d]`); the
+reader/writer compute the stream width from the flat form.
+
+GDP state pools: the three convs (q `Hk·Dk`, k `nhh·Hk·Dk`, v `nhh·Hv·Dv` channels) share
+the ONE conv pool as consecutive channel ranges — `linearStatePool` sizes it
+`keyWidth + nhh·keyWidth + nhh·valueWidth`, the graph slices and re-concatenates, so the
+two-pool-per-layer signature (and the serving/export plumbing) is unchanged. The recurrent
+state is the GDN shape (sub-steps share one state). `gatedDeltaProduct` now expands
+slots/pos internally (`[B,T]` → `[B,T·nhh]`: slot repeated, positions `pos·nhh + j`, so only
+a position-0 token's first sub-step resets the state) — the mixer had passed them unexpanded.
+Staging helpers learned the GDP parts: conv kernels `[C,1,K]`→`[K,C]`, `GDP_O_NORM` /
+`DSA_*_NORM` / `ROUTED_EXPERT_NORM` / `SHORTCUT_MOE_PRE_NORM` are norms, the wide-res logits
+are vectors, `GDP_A_LOG`/`GDP_DT_BIAS`/`GDP_O_NORM` always f32. `unsupportedFeatures` accepts
+`hidden_act=squared_relu` for the NemoChonk family.
+
+Tests: `HfNemoChonkGraphTest` (ir commonTest, 5 green, skipped=0) — roles/slots/pool shapes,
+DSA/MoE refusal by name, and the tiny 2-layer random model's prefill/decode consistency
+(split prompt, token-by-token, batch equivalence, slot reuse) through the host interpreter.
+`PjrtNemoChonkGdpTest` (runtime-pjrt) — the same graph decode + prefill on the GB10 against
+the interpreter (logits + every pool, TF32 dot tolerance).
+
+STILL OPEN in item 1: the commit/records (speculation) path for the GDP mixer — the conv
+commit and the delta-rule commit over the expanded sub-steps (records must span `nhh`
+sub-steps per token; the serving-side record application lands with MTP, item 5). Then
+items 2–3 (DSA mixer, latent-MoE + dense emission).
+
 ### Graph emission design (the next build)
 The graph reads weights via `weightSlotSources(config)` → `DecoderWeightRole.Layer(l, part)`
 → `family.leaf(part)`. For NemoChonk:

@@ -289,6 +289,7 @@ object HfDecoderGraph {
     fun slotName(role: DecoderWeightRole): String = when (role) {
         DecoderWeightRole.EmbedTokens -> "embedTokens"
         DecoderWeightRole.FinalNorm -> "finalNorm"
+        DecoderWeightRole.WideResidualReadout -> "wideResReadout"
         DecoderWeightRole.LmHead -> "lmHead"
         DecoderWeightRole.DraftHead -> "draftHead"
         is DecoderWeightRole.Mtp -> when (role.part) {
@@ -1841,11 +1842,15 @@ object HfDecoderGraph {
             // During large prefill chunks with BF16 weights, keep gated residual streams in BF16
             // to halve [rows, 4, hidden] memory bandwidth across all layers.
             val numStreams = config.hyper?.streams ?: gr?.streams
-            val bf16Prefill = gr != null && spec.kind == DecodeGraphKind.PREFILL && r >= 512 && wdt == BF16
-            val bf16Streams = bf16Prefill || (gr != null && m.cudaKernels && spec.kind == DecodeGraphKind.DECODE && wdt == BF16)
+            // The wide residual's reader/writer compute in F32; its streams stay F32.
+            val wide = gr?.hasRetention == true
+            val bf16Prefill = gr != null && !wide && spec.kind == DecodeGraphKind.PREFILL && r >= 512 && wdt == BF16
+            val bf16Streams = bf16Prefill || (gr != null && !wide && m.cudaKernels && spec.kind == DecodeGraphKind.DECODE && wdt == BF16)
             var streams: DxirNode? = numStreams?.let { n ->
                 val hInit = if (bf16Streams) op(OpKind.CAST, listOf(h), DxirType(BF16, h.type.dims)) else h
-                bcast(hInit, listOf(r, n, d), listOf(0, 2))
+                val s3 = bcast(hInit, listOf(r, n, d), listOf(0, 2))
+                // The wide residual's reader/writer take the streams flat, [rows, n*d].
+                if (wide) op(OpKind.RESHAPE, listOf(s3), DxirType(s3.type.dtype, listOf(r, n * d))) else s3
             }
             var pendingInject: PendingInject? = null
             fun flushPendingInject() {
@@ -2041,6 +2046,59 @@ object HfDecoderGraph {
             // The stock single-pass layer loop; empty under LoopRes, whose schedule above ran the layers.
             for (l in 0 until (if (loopRes == null) m.numLayers else 0)) {
                 val layerSpec = config.layer(l)
+                if (layerSpec.wideResidual) {
+                    // NemoChonk: reader → norm → mixer → writer, then the optional FFN sublayer
+                    // with its own reader/writer. Mixer-only / mlp-only layers skip the absent one.
+                    val maxForget = config.gatedResidual!!.retentionMaxForget!!.toFloat()
+                    fun lw(part: DecoderLayerPart) = layerWeight(l, part)
+                    if (layerSpec.mixer != TokenMixer.NONE) {
+                        val s0 = streams!!
+                        val x = wideResidualRead(s0, lw(DecoderLayerPart.WIDE_RES_ATTN_READ))
+                        val xn = rmsNorm(x, lw(DecoderLayerPart.INPUT_LAYERNORM), listOf(r, d), plusOne = plusOne)
+                        val mixed = when (layerSpec.mixer) {
+                            TokenMixer.GATED_DELTA_NET -> {
+                                val la = config.linearAttention!!
+                                val nhh = la.numHouseholder
+                                val (convIn, stateIn) = pools[l]
+                                // The one conv pool holds the q | k | v conv states as channel ranges.
+                                val slotsN = convIn.type.dims[0]
+                                val km1 = convIn.type.dims[1]
+                                fun convSlice(from: Int, width: Int): DxirNode = op(
+                                    OpKind.SLICE, listOf(convIn), DxirType(convIn.type.dtype, listOf(slotsN, km1, width)),
+                                    attrs = mapOf(
+                                        "start_indices" to listOf(0, 0, from),
+                                        "limit_indices" to listOf(slotsN, km1, from + width),
+                                        "strides" to listOf(1, 1, 1),
+                                    ),
+                                )
+                                val qCh = la.keyWidth
+                                val kCh = nhh * la.keyWidth
+                                val net = gatedDeltaProductMixer(
+                                    this, config, l, xn, b, t, ::layerWeight, { xx, wt, out, dt -> proj(xx, wt, out, dt) },
+                                    convSlice(0, qCh), convSlice(qCh, kCh), convSlice(qCh + kCh, nhh * la.valueWidth),
+                                    stateIn, tokenSlots!!, positions2!!,
+                                    { xx, gain, dims -> rmsNorm(xx, gain, dims) },
+                                    cudaKernels = m.cudaKernels,
+                                )
+                                poolOuts += op(OpKind.CONCAT, listOf(net.qConv, net.kConv, net.vConv), convIn.type, attrs = mapOf("dimension" to 2))
+                                poolOuts += net.state
+                                net.out
+                            }
+                            else -> throw IllegalArgumentException(
+                                "HfDecoderGraph: layer $l's ${layerSpec.mixer} mixer is not wired yet " +
+                                    "(NemoChonk checklist item 2, DSA emission); only the GDP mixer is",
+                            )
+                        }
+                        streams = wideResidualWrite(s0, mixed, lw(DecoderLayerPart.WIDE_RES_ATTN_WRITE), lw(DecoderLayerPart.WIDE_RES_ATTN_RETENTION), maxForget)
+                    }
+                    if (layerSpec.mlp != MlpKind.NONE) {
+                        throw IllegalArgumentException(
+                            "HfDecoderGraph: layer $l's ${layerSpec.mlp} sublayer is not wired yet " +
+                                "(NemoChonk checklist item 3, latent-MoE / dense squared-ReLU emission); only mixer-only layers are",
+                        )
+                    }
+                    continue
+                }
                 if (layerSpec.gatedResidual) {
                     fun lw(part: DecoderLayerPart) = layerWeight(l, part)
                     if (layerSpec.ple || l in spec.tapLayers) flushPendingInject()
@@ -2733,7 +2791,10 @@ object HfDecoderGraph {
             // ---- a scoring entry: every row through the head, top-k -------
             spec.scoreTopK?.let { k ->
                 val rows = b * t
-                val hAll = if (gr != null) {
+                val hAll = if (gr != null && gr.hasRetention) {
+                    val read = wideResidualRead(f32(streams!!), weight(DecoderWeightRole.WideResidualReadout))
+                    rmsNorm(read, weight(DecoderWeightRole.FinalNorm), listOf(rows, d), plusOne = config.finalNormGainPlusOne)
+                } else if (gr != null) {
                     val s3 = op(OpKind.RESHAPE, listOf(f32(streams!!)), DxirType(F32, listOf(rows, gr.streams, d)))
                     gatedMix(
                         s3, weight(DecoderWeightRole.Mixer(MixerPart.NORM)), weight(DecoderWeightRole.Mixer(MixerPart.DOWN)),
@@ -2776,7 +2837,19 @@ object HfDecoderGraph {
             }
 
             // ---- final norm (or the streams' last mix) + head -------------
-            val hf = if (gr != null) {
+            val hf = if (gr != null && gr.hasRetention) {
+                // The wide residual's last row reads out through the learned readout logits,
+                // then the final norm (the checkpoint's wide_residual_readout.read_logit + norm.weight).
+                val sAll = streams!!
+                val lastS = if (t == 1) {
+                    sAll
+                } else {
+                    val s4 = op(OpKind.RESHAPE, listOf(sAll), DxirType(sAll.type.dtype, listOf(b, t, gr.streams, d)))
+                    op(OpKind.RESHAPE, listOf(sliceAt(s4, listOf(0, t - 1, 0, 0), listOf(b, t, gr.streams, d))), DxirType(sAll.type.dtype, listOf(b, gr.streams * d)))
+                }
+                val read = wideResidualRead(lastS, weight(DecoderWeightRole.WideResidualReadout))
+                rmsNorm(read, weight(DecoderWeightRole.FinalNorm), listOf(b, d), plusOne = config.finalNormGainPlusOne)
+            } else if (gr != null) {
                 val sAll = streams!!
                 val lastS = if (t == 1) {
                     sAll

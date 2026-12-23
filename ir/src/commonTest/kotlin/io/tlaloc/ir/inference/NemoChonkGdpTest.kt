@@ -84,15 +84,15 @@ class NemoChonkGdpTest {
             for (jj in 0 until dv) refOut[tt][h * dv + jj] = f32((0 until dk).sumOf { refState[base + it * dv + jj] * q[tt][kh * dk + it] })
         }
 
-        // Graph component.
-        val te = t * nhh
+        // Graph component. slots/pos are per-token [1, t]; the component expands them
+        // to the sub-step sequence (slot 1 repeated, positions 0..t*nhh-1).
         val tQ = DxirType(F32, listOf(1, t, hk, dk))
         val tK = DxirType(F32, listOf(1, t, nhh, hk, dk))
         val tV = DxirType(F32, listOf(1, t, nhh, hv, dv))
         val tG = DxirType(F32, listOf(1, t, hv))
         val tB = DxirType(F32, listOf(1, t, nhh, hv))
         val tS = DxirType(F32, listOf(slots, hv, dk, dv))
-        val tIdx = DxirType(I32, listOf(1, te))
+        val tIdx = DxirType(I32, listOf(1, t))
         val fn = DxirBuilder.function("gdp") {
             val ps = listOf(
                 param("q", tQ), param("k", tK), param("v", tV), param("g", tG), param("beta", tB),
@@ -108,8 +108,8 @@ class NemoChonkGdpTest {
         val gF = flat(g)
         val bF = FloatArray(t * nhh * hv).also { var i = 0; for (tt in 0 until t) for (j in 0 until nhh) for (x in beta[tt][j]) it[i++] = x.toFloat() }
         val sF = FloatArray(state0.size) { state0[it].toFloat() }
-        val slotsF = FloatArray(te) { 1f }
-        val posF = FloatArray(te) { it.toFloat() }
+        val slotsF = FloatArray(t) { 1f }
+        val posF = FloatArray(t) { it.toFloat() }
         val r = DxirInterpreter.evalFunction(fn, listOf(qF, kF, vF, gF, bF, sF, slotsF, posF))
         val out = r[0]
         val st = r[1]

@@ -76,6 +76,13 @@ sealed interface DecoderWeightRole {
      */
     data class Mixer(val part: MixerPart) : DecoderWeightRole
 
+    /**
+     * NemoChonk's final wide-residual readout (`wide_residual_readout.read_logit`,
+     * [GatedResidualConfig.hasRetention]): `Σ_k sigmoid(logit_k) · stream_k` mixes the
+     * streams down to the final norm's input. Takes [Mixer]'s place for the wide residual.
+     */
+    data object WideResidualReadout : DecoderWeightRole
+
     /** A tensor of a DFlash2 draft outside its layers ([DFlash2Config]), read from the draft's own checkpoint. */
     data class Draft(val part: DraftPart) : DecoderWeightRole
 
@@ -455,16 +462,24 @@ enum class DecoderLayerPart {
             this == Q_NORM || this == K_NORM || this == Q_A_NORM || this == KV_A_NORM ||
             this == ATTENTION_OUTPUT_NORM || this == FEEDFORWARD_OUTPUT_NORM || this == LINEAR_NORM ||
             this == ATTN_HC_NORM || this == MLP_HC_NORM || this == PLE_NORM_KEY || this == PLE_NORM_QUERY ||
-            this == PLE_NORM_CONV || this == INDEXER_Q_NORM || this == INDEXER_K_NORM
+            this == PLE_NORM_CONV || this == INDEXER_Q_NORM || this == INDEXER_K_NORM ||
+            this == GDP_O_NORM || this == DSA_Q_INPUT_NORM || this == DSA_K_NORM ||
+            this == ROUTED_EXPERT_NORM || this == SHORTCUT_MOE_PRE_NORM
 
     /** True for a DFlash2 layer's base kernels, staged as stored. */
     val isDraftConvBase: Boolean get() = this == ATTN_CONV_BASE || this == MLP_CONV_BASE
 
     /** True for the depthwise conv kernels, stored `[C, 1, K]` and staged `[K, C]`. */
-    val isConvKernel: Boolean get() = this == CONV1D || this == PLE_CONV1D
+    val isConvKernel: Boolean get() =
+        this == CONV1D || this == PLE_CONV1D ||
+            this == GDP_Q_CONV1D || this == GDP_K_CONV1D || this == GDP_V_CONV1D
 
     /** True for the rank-1 tensors: the norm gains, `dt_bias`, `A_log` and the router and mixing biases. Never transposed or quantized. */
-    val isVector: Boolean get() = isNorm || this == DT_BIAS || this == A_LOG || alwaysF32
+    val isVector: Boolean get() =
+        isNorm || this == DT_BIAS || this == A_LOG || alwaysF32 ||
+            this == WIDE_RES_ATTN_READ || this == WIDE_RES_ATTN_WRITE || this == WIDE_RES_ATTN_RETENTION ||
+            this == WIDE_RES_FFN_READ || this == WIDE_RES_FFN_WRITE || this == WIDE_RES_FFN_RETENTION ||
+            this == SHORTCUT_MOE_READ
 
     /**
      * True for the tensors staged f32 whatever the weight dtype: `A_log`
@@ -472,7 +487,8 @@ enum class DecoderLayerPart {
      * a bf16 copy would round, and `dt_bias`, which is added to them.
      */
     val alwaysF32: Boolean get() = this == A_LOG || this == LINEAR_NORM || this == DT_BIAS ||
-        this == VALUE_RES_LAMBDA || this == ROUTER_BIAS || this == ATTN_HC_BASE || this == ATTN_HC_SCALE || this == FFN_HC_BASE || this == FFN_HC_SCALE
+        this == VALUE_RES_LAMBDA || this == ROUTER_BIAS || this == ATTN_HC_BASE || this == ATTN_HC_SCALE || this == FFN_HC_BASE || this == FFN_HC_SCALE ||
+        this == GDP_A_LOG || this == GDP_DT_BIAS || this == GDP_O_NORM
 
     /**
      * True for the small projections that read the same input as a quantized
@@ -2083,15 +2099,21 @@ data class HfDecoderConfig(
      * The [LinearStatePool] of this config's Gated DeltaNet layers with
      * [numSlots] sequence slots and the recurrent state in [recurrentDtype],
      * or null when it has none.
+     *
+     * A Gated DeltaProduct layer ([LinearAttentionConfig.numHouseholder] > 1) keeps
+     * THREE causal convs (q, k, v) of different widths; they share the one conv pool
+     * as consecutive channel ranges (`q | k | v`), which the graph slices and
+     * re-concatenates, so the two-pool-per-layer signature is unchanged.
      */
     fun linearStatePool(numSlots: Int, recurrentDtype: DType = F32): LinearStatePool? {
         val la = linearAttention ?: return null
         val layers = linearLayers
         if (layers.isEmpty()) return null
+        val nhh = la.numHouseholder
         return LinearStatePool(
             layers = layers,
             numSlots = numSlots,
-            convChannels = la.convChannels,
+            convChannels = if (nhh > 1) la.keyWidth + nhh * la.keyWidth + nhh * la.valueWidth else la.convChannels,
             convKernel = la.convKernel,
             valueHeads = la.numValueHeads,
             keyDim = la.keyHeadDim,
@@ -2176,7 +2198,9 @@ data class HfDecoderConfig(
             )
         }
         if (mlpBias) add("mlp_bias=true (gate/up/down carry bias vectors)")
-        if (hiddenAct != "silu") add("hidden_act '$hiddenAct' (the MLP is SwiGLU with SiLU)")
+        if (hiddenAct != "silu" && !(family == HfModelFamily.NemoChonk && hiddenAct == "squared_relu")) {
+            add("hidden_act '$hiddenAct' (the MLP is SwiGLU with SiLU)")
+        }
         if (attnLogitSoftcap != null) add("attn_logit_softcapping $attnLogitSoftcap")
         if (moe == null && (0 until numLayers).any { layer(it).mlp == MlpKind.MOE }) {
             add("mixture-of-experts layers without the experts' config")
@@ -2546,6 +2570,8 @@ object HfDecoderNames {
             is DecoderWeightRole.Mtp -> "$MTP_PREFIX${role.part.leaf}"
             is DecoderWeightRole.MtpLayer -> "${MTP_PREFIX}layers.0.${family.leaf(role.part)}"
             is DecoderWeightRole.Mixer -> "${family.modelPrefix}$MIXER_PREFIX${role.part.leaf}"
+            // Megatron spelling; NemoChonk is the only family with a wide-residual readout.
+            DecoderWeightRole.WideResidualReadout -> NemoChonkNames.READOUT
             is DecoderWeightRole.Draft -> "$DRAFT_PREFIX${role.part.leaf}"
             is DecoderWeightRole.DraftLayer -> "${DRAFT_PREFIX}layers.${role.layer}.${HfModelFamily.Qwen3.leaf(role.part)}"
             is DecoderWeightRole.LoopRes -> "$LOOPRES_PREFIX${role.part.leaf}"
@@ -2574,6 +2600,7 @@ object HfDecoderNames {
             hfName(DecoderWeightRole.EmbedTokens, family) -> return DecoderWeightRole.EmbedTokens
             hfName(DecoderWeightRole.FinalNorm, family) -> return DecoderWeightRole.FinalNorm
             LM_HEAD -> return DecoderWeightRole.LmHead
+            NemoChonkNames.READOUT -> return DecoderWeightRole.WideResidualReadout
         }
         if (name.startsWith(MTP_PREFIX)) {
             val rest = name.removePrefix(MTP_PREFIX)
@@ -2615,7 +2642,11 @@ object HfDecoderNames {
         for (l in 0 until config.numLayers) {
             for (p in config.layer(l).parts) add(DecoderWeightRole.Layer(l, p))
         }
-        if (config.gatedResidual != null) {
+        if (config.gatedResidual?.hasRetention == true) {
+            // The wide residual reads its streams out through a learned readout, then norms.
+            add(DecoderWeightRole.WideResidualReadout)
+            add(DecoderWeightRole.FinalNorm)
+        } else if (config.gatedResidual != null) {
             addAll(MixerPart.entries.map { DecoderWeightRole.Mixer(it) })
         } else {
             add(DecoderWeightRole.FinalNorm)
@@ -2666,6 +2697,10 @@ object HfDecoderNames {
     fun expectedDims(role: DecoderWeightRole, config: HfDecoderConfig): IntArray = when (role) {
         DecoderWeightRole.EmbedTokens -> intArrayOf(config.vocabSize, config.hiddenSize)
         DecoderWeightRole.FinalNorm -> intArrayOf(config.hiddenSize)
+        DecoderWeightRole.WideResidualReadout -> {
+            val g = config.gatedResidual ?: throw JsonException("HfDecoderNames: $role needs the config's gated residual streams")
+            intArrayOf(g.streams)
+        }
         DecoderWeightRole.LmHead -> intArrayOf(config.vocabSize, config.hiddenSize)
         DecoderWeightRole.DraftHead -> intArrayOf(config.draftVocab, config.hiddenSize)
         is DecoderWeightRole.Mtp -> {
@@ -2795,7 +2830,7 @@ object HfDecoderNames {
      * transpose at ingestion. False for the embedding table and the norm gains.
      */
     fun isTransposedLinear(role: DecoderWeightRole): Boolean = when (role) {
-        DecoderWeightRole.EmbedTokens, DecoderWeightRole.FinalNorm -> false
+        DecoderWeightRole.EmbedTokens, DecoderWeightRole.FinalNorm, DecoderWeightRole.WideResidualReadout -> false
         DecoderWeightRole.LmHead, DecoderWeightRole.DraftHead -> true
         is DecoderWeightRole.Mtp -> role.part in setOf(MtpPart.FC, MtpPart.FC_EMBEDDING, MtpPart.FC_HIDDEN, MtpPart.MIXER_DOWN, MtpPart.MIXER_UP)
         is DecoderWeightRole.Draft -> role.part == DraftPart.FC || role.part == DraftPart.SELECTOR_HIDDEN
