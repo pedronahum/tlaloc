@@ -520,6 +520,29 @@ answers (Paris, H2O, Jupiter, "language…", "jumps over the lazy dog"). The
 prompt_ids carry the Mistral chat template — feed them verbatim to tlaloc.
 gate_fixture.json converts to the nemochonk_checks.py format. GPU freed after.
 
+### Numerical debugging (2026-12-23, ongoing)
+
+The full model SERVES end-to-end on the GB10 (READY ~160 s, generates tokens) but
+the output is gibberish vs the oracle's coherent reasoning. Localization:
+- host interpreter == serving EXACTLY (reduced-6 argmax 26903 @ 9.098 both) → the
+  GPU lowering is faithful; the bug is graph assembly vs the fork, not lowering.
+- GDP mixer matches a standalone PyTorch reference (fork semantics, real layer-0
+  weights, harness/python/nemochonk/gdp_ref_mine.py) to 5.7e-7 → GDP CORRECT.
+- a 5-layer GDP+dense PyTorch reference (nemo_full_ref.py) matches the host
+  interpreter (26903) → GDP+dense+wide-residual assembly CORRECT; reduced-model
+  gibberish is expected for a truncation.
+- bf16+fp8 quantization matches f32 (26903 @ 9.134 vs 9.098) → quantization NOT
+  the bug.
+- MoE routing (MoeWalk logit-bias: select logits+bias, weigh unbiased sigmoid,
+  renorm × routed_scale) and the latent norm placement (on the expert OUTPUT,
+  the fork's fc2_norm) match the fork → MoE CORRECT.
+=> the bug is in the DSA path (indexer + token-level top-k + sparse MQA), the
+only component not yet numerically verified against the fork; the full model has
+8 DSA layers (the reduced-6 has 1, whose contribution is small). NEXT: build a
+PyTorch DSA reference (moe_ref.py pattern) for layer 5 and diff the DSA emission;
+suspects are the indexer score scaling, the keep-mask→PAGED_ATTENTION wiring, or
+the MQA scale. Diagnostic tests: HfNemoChonkReducedLogitsTest, HfNemoChonkGdpRefTest.
+
 ### Full-model serving (in progress)
 
 The full 44-layer FP8 artifact (92.7 GB, 1232 weights, decode+prefill) exports
