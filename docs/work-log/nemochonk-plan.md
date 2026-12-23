@@ -55,7 +55,16 @@
 >    both scorers (f32 exact masks; bf16 99.2% overlap, exact counts); DSA runs with e4m3
 >    KV pools (device parity). REMAINING (item 5): the fp8 indexer quantization + the
 >    NVFP4 squared-ReLU kernel activation.
-> 5. **MXFP4→NVFP4** expert conversion at export + **MTP** (MoE+DSA, depth 3) wiring.
+> 5. **MXFP4→NVFP4** expert conversion + **MTP** (MoE+DSA, depth 3) wiring.
+>    **5a DONE 2026-12-23** (dd0d3dbe): `Mxfp4` unpack (even-low-nibble e2m1, ue8m0
+>    2^(b-127) per 32) + `toNvfp4` via Nvfp4Quantizer; verified vs the fork's torch
+>    dequant on a real expert. **5b scoped** (design in the progress doc): MTP is a
+>    plain-residual DSA+MoE layer (mtp_linear/norm_e/norm_h/norm), depth 3 = 3 passes
+>    (the draft loop already supports k>1); needs a mtpHead third path, the
+>    residual-style config flag, MTP DSA pools, the trunk readout under speculation,
+>    the converter/names, and the serving-side GDP record count (accepted+1)·nhh.
+>    MTP is a perf optimization (serves with mtpDraftTokens=0); the serving-critical
+>    remainder is the NVFP4 squared-ReLU kernel + export binding (item 8).
 > 6. **Mistral output parser** (reasoning `[THINK]` + `[TOOL_CALLS]` extraction).
 > 7. **Oracle** (mistral_common 2.0 / the Mistral fork) + **serving gate** (greedy agreement).
 > 8. **Perf/quality certificates** (decode sweep, GSM8K/MATH, 1M-context) + export/serving.

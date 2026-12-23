@@ -460,6 +460,63 @@ Verified: PjrtNemoChonkMoeTest prefill cases (64×4 = 256 pairs while-loop + rag
 regressions (MoeRaggedDotEmitTest, PjrtMoeExpertParallelTest, PjrtQwen4ExpOpsTest,
 MoeWalkTest) green.
 
+## 2026-12-23 — MXFP4→NVFP4 conversion (item 5a) + MTP design (item 5b, scoped)
+
+`Mxfp4` (ir/inference): the OCP MX unpack of the routed experts — two e2m1 codes
+per byte (EVEN element low nibble), ue8m0 scale `2^(b-127)` per group of 32 along
+the last axis; `toNvfp4` dequantizes to f32 and rounds through `Nvfp4Quantizer`
+(block-16 e4m3 + tensor scale). Verified against the fork's
+`dequantize_mxfp4_e8m0` in torch on a real expert (torch == pure python == the
+Kotlin independent reference, all 3.1M values). The expert scale tensors are
+`experts.N.w{1,2}.weight_scale` (NOT `.qscale_weight` — that suffix is the
+MXFP8 trunk/shared/dense scales).
+
+### MTP wiring design (item 5b — the next focused chunk)
+
+Checkpoint MTP (verified): `mtp_layers.0` is ONE full **DSA+MoE** layer (indexer,
+wq/wk/wv/wo, gate, latent down/norm/up, 512 experts, shared experts,
+shortcut_moe_pre_norm) with a **PLAIN residual** (the fork's
+`NemotronShortcutMoEAttentionLayer`: `h = h + attn(norm(h)); h = h + moe(norm(h))`,
+no wide streams, no shortcut_moe_reader/ffn_connection). Plus `mtp_linear`
+[hidden, 2·hidden] (concat of normed embedding + normed hidden → hidden),
+`mtp_norm_e`/`mtp_norm_h` (the two input RMSNorms), `mtp_norm` (output norm).
+`mtp.depth = 3` → 3 draft tokens via 3 autoregressive passes through the one layer.
+
+The machinery (HfDecoderGraph.speculativeTail) already loops `mtpHead` k times
+(the draft loop feeds `drafts.last()` back), so k=3 needs no loop change. The work:
+
+1. **Residual-style assumption**: `mtpRoles` uses `MtpPart.of(gated =
+   config.gatedResidual != null)` and `mtpLayerSpec` hardcodes Qwen3.5's
+   (qkNorm/queryGate, gated+indexer). NemoChonk breaks the assumption: wide-residual
+   TRUNK but plain-residual MTP. Add a config flag (e.g. `mtpPlainResidual`, set by
+   the converter) so `mtpRoles` uses `MtpPart.of(false)` (FC, PRE_FC_NORM_EMBEDDING,
+   PRE_FC_NORM_HIDDEN, NORM) and `mtpLayerSpec` = DSA+MOE, rope=false, plain.
+2. **mtpHead third path**: plain residual + DSA mixer (the item-2 emission: LayerNorm'd
+   indexer, weighted token-level top-k, sparse MQA) + latent MoE (the item-3 emission),
+   `h + update` writes. The existing gr==null path uses plain `attention()` + `mlp()`
+   (SwiGLU) — neither fits DSA/latent-MoE.
+3. **speculativeTail trunk readout**: the `hc`/final-mix for gr!=null uses
+   `gatedMix(streams, Mixer...)` — NemoChonk has no Mixer weights; use the
+   WideResidualReadout (item 1) instead.
+4. **MTP DSA pools**: the MTP layer keeps key/value + indexKeys (token-level, no
+   chunkKeys) — extend `mtpPools` (currently key/value + indexer keys/chunks for
+   Qwen4) with the DSA shape.
+5. **Converter + Megatron names**: mtpLayers=1; map mtp_linear→Mtp(FC),
+   mtp_norm_e/h→PRE_FC_NORM_*, mtp_norm→Mtp(NORM), mtp_layers.0.*→MtpLayer parts
+   (the DSA/MoE leaves already exist).
+6. **Serving-side GDP record count**: under speculation the trunk GDP layers'
+   `stateCommit.count` is `(accepted + 1) * numHouseholder` (the records span
+   sub-steps, item 1); the conv records stay `accepted + 1`. The serving loop
+   (maestro) computes this — graph-side commitOf is already wired.
+7. **Tests**: host + device speculative parity on a tiny NemoChonk fixture
+   (GDP trunk + DSA+MoE MTP), the Qwen3.5/Qwen4 speculation regressions
+   (HfQwen35MtpTest is hours-long — run targeted).
+
+NOTE: MTP is a serving PERF optimization, not a correctness blocker — the model
+serves with mtpDraftTokens=0. The serving-critical remainder of item 5 is the
+NVFP4 squared-ReLU kernel activation + wiring Mxfp4.toNvfp4 into the export
+binding (item 8); MTP is the speculation payoff on top.
+
 ### Graph emission design (the next build)
 The graph reads weights via `weightSlotSources(config)` → `DecoderWeightRole.Layer(l, part)`
 → `family.leaf(part)`. For NemoChonk:
