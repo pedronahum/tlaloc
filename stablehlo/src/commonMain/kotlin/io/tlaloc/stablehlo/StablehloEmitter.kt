@@ -6295,7 +6295,8 @@ internal class StablehloEmitter(
 
         val tRH = ty(r, h)
         val out0 = bc(fc("0.0"), ty(), emptyList(), tRH)
-        val guST = ty(e, 2 * inter)
+        // Squared-ReLU experts are up-only: the gateUp scale table is [E, I], not [E, 2I].
+        val guST = ty(e, if (p.squaredReluClamp != null) inter else 2 * inter)
         val dnST = ty(e, h)
         val carried = listOf(
             idxS, idxS, tRH.toMlir(), tPpi.toMlir(), tPp.toMlir(), tEi.toMlir(), tEi.toMlir(), tEi.toMlir(), tEi.toMlir(),
