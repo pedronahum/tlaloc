@@ -418,6 +418,30 @@ GDP+dense prefill/decode consistency + batch equivalence; PjrtNemoChonkMoeGraphT
 both graphs on the GB10 (MoE decode 8.9e-8 / prefill 1.3e-4; dense 6e-8 / 1.1e-4).
 Batch incl. Qwen3.5 + maestro export: 48 green, skipped=0.
 
+## 2026-12-23 — GPU lowering: squared-ReLU prefill (checklist item 4, StableHLO part)
+
+The squared-ReLU experts now lower in ALL three unquantized forms, not just the
+gathered decode form:
+- **while-loop expander** (pairs > MOE_GATHER_PAIRS = 160, the prefill path): the tile's
+  gateUp slice is up-only `[I, H]` (guWidth = I), the activation
+  `relu(clamp·tanh(gu/clamp))²`; the per-channel scale row (int8/fp8 codes) scales the
+  up projection as before.
+- **ragged-dot** (`lowering = "ragged_dot"`, XLA:TPU's grouped matmul): same up-only
+  width and activation over the padded sorted pairs.
+- the NVFP4 kernel still computes silu(g)*u — refused by name (the MXFP4→NVFP4
+  conversion + kernel activation is item 5).
+
+DSA: the plain StableHLO forms (weighted INDEXER_TOPK at chunk=1 + PAGED_ATTENTION with
+the per-token keep mask) verified at prefill scale — a 256-position context, top_k 16,
+a 128-token prefill chunk (PjrtNemoChonkDsaTest.theDsaLayerScalesToAPrefillChunk).
+STILL OPEN in item 4: the fused CUDA paths — the weighted INDEXER_TOPK kernel and the
+fp8 indexer/KV quantization (with item 5).
+
+Verified: PjrtNemoChonkMoeTest prefill cases (64×4 = 256 pairs while-loop + ragged-dot;
+128×2 the real model's chunk shape) on the GB10 against the interpreter; SwiGLU
+regressions (MoeRaggedDotEmitTest, PjrtMoeExpertParallelTest, PjrtQwen4ExpOpsTest,
+MoeWalkTest) green.
+
 ### Graph emission design (the next build)
 The graph reads weights via `weightSlotSources(config)` → `DecoderWeightRole.Layer(l, part)`
 → `family.leaf(part)`. For NemoChonk:

@@ -47,8 +47,12 @@
 >    (`DecodeModelShape.poollessLayers`); NemoChonk's plain router is not fused with the
 >    shared expert. The full 44-layer heterogeneous pattern builds; host consistency +
 >    GB10 device parity green (MoE 9e-8/1.3e-4, dense 6e-8/1.1e-4).
-> 4. **GPU lowering completion** — squared-ReLU **prefill** (while-loop/ragged paths; currently
->    guarded to the gathered/decode form) + DSA StableHLO/CUDA.
+> 4. **GPU lowering completion** — **StableHLO part DONE 2026-12-23**: squared-ReLU experts
+>    lower in the while-loop expander (prefill, pairs > 160) and the ragged-dot form, not
+>    just gathered (device parity ~2e-6); DSA's weighted token-level selection + keep-mask
+>    MQA verified at prefill scale (ctx 256, top_k 16, 128-token chunk; 7e-8/1.5e-4).
+>    REMAINING: the fused CUDA paths — the weighted INDEXER_TOPK kernel + fp8 indexer/KV
+>    (with item 5) — and the NVFP4 squared-ReLU kernel activation (item 5).
 > 5. **MXFP4→NVFP4** expert conversion at export + **MTP** (MoE+DSA, depth 3) wiring.
 > 6. **Mistral output parser** (reasoning `[THINK]` + `[TOOL_CALLS]` extraction).
 > 7. **Oracle** (mistral_common 2.0 / the Mistral fork) + **serving gate** (greedy agreement).

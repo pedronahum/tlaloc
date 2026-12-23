@@ -6057,6 +6057,9 @@ internal class StablehloEmitter(
      *   y    = (silu(g) * u) · down[e]ᵀ, times the weights [tile, H]
      *   out  = scatter-add y at the tile's rows
      * ```
+     * NemoChonk's squared-ReLU experts ([MoeExpertsAttrs.SQUARED_RELU_CLAMPED])
+     * are up-only (`gateUp [E, I, H]`, `gu [tile, I]`) and the activation is
+     * `relu(clamp·tanh(gu/clamp))²`.
      * so an expert's weights are read once per tile of its rows. The
      * counts and offsets per expert are exact sums of small integers, taken
      * as f32 dots against triangular matrices.
@@ -6207,14 +6210,14 @@ internal class StablehloEmitter(
         val expertOps = ops.dropLast(tail)
         val expertNodes = node.operands.dropLast(tail)
 
-        // NemoChonk's squared-ReLU experts lower only via the gathered form so far; the
-        // while-loop / ragged-dot / NVFP4-kernel paths still compute silu(g)*u. Refuse rather
-        // than emit the wrong activation (the prefill lowering is the next step).
-        if (p.squaredReluClamp != null && (p.nvfp4 || p.raggedDot || pairs > MOE_GATHER_PAIRS)) {
+        // NemoChonk's squared-ReLU experts lower via the gathered, while-loop and ragged-dot
+        // forms (up-only gateUp, relu(clamp·tanh(x/clamp))²); the NVFP4 kernel still computes
+        // silu(g)*u — refuse it rather than emit the wrong activation (the MXFP4→NVFP4
+        // conversion is NemoChonk checklist item 5).
+        if (p.squaredReluClamp != null && p.nvfp4) {
             throw IllegalArgumentException(
-                "MOE_EXPERTS activation=squared_relu_clamped lowers only via the gathered form " +
-                    "(pairs <= $MOE_GATHER_PAIRS, not ragged_dot or NVFP4); got pairs=$pairs, " +
-                    "ragged=${p.raggedDot}, nvfp4=${p.nvfp4}. The prefill while-loop/ragged lowering is pending.",
+                "MOE_EXPERTS activation=squared_relu_clamped does not lower via the NVFP4 kernel yet " +
+                    "(NemoChonk checklist item 5); got nvfp4=${p.nvfp4}.",
             )
         }
 
@@ -6359,18 +6362,32 @@ internal class StablehloEmitter(
                     ": (${xT.toMlir()}, ${tTi.toMlir()}) -> ${xsT.toMlir()}",
             )
             val z = iic(0)
-            val weC = ty(2 * inter, h, d = cdt)
-            val weT = ty(2 * inter, h, d = wdt)
-            var we = iv("stablehlo.reshape ${iv("stablehlo.dynamic_slice $gua, $ex, $z, $z, sizes = [1, ${2 * inter}, $h] : (${guT.toMlir()}, $idxS, $idxS, $idxS) -> ${ty(1, 2 * inter, h, d = cdt).toMlir()}")} : (${ty(1, 2 * inter, h, d = cdt).toMlir()}) -> ${weC.toMlir()}")
+            // NemoChonk's squared-ReLU experts are up-only [E, I, H]; SwiGLU's gateUp [E, 2I, H].
+            val guWidth = if (p.squaredReluClamp != null) inter else 2 * inter
+            val weC = ty(guWidth, h, d = cdt)
+            val weT = ty(guWidth, h, d = wdt)
+            var we = iv("stablehlo.reshape ${iv("stablehlo.dynamic_slice $gua, $ex, $z, $z, sizes = [1, $guWidth, $h] : (${guT.toMlir()}, $idxS, $idxS, $idxS) -> ${ty(1, guWidth, h, d = cdt).toMlir()}")} : (${ty(1, guWidth, h, d = cdt).toMlir()}) -> ${weC.toMlir()}")
             if (cdt != wdt) we = iv("stablehlo.convert $we : (${weC.toMlir()}) -> ${weT.toMlir()}")
-            val tGU = ty(tile, 2 * inter)
+            val tGU = ty(tile, guWidth)
             var gu = iv("stablehlo.dot_general $xs, $we, contracting_dims = [1] x [1]$dotAlg : (${xsT.toMlir()}, ${weT.toMlir()}) -> ${tGU.toMlir()}")
-            if (q) gu = iv("stablehlo.multiply $gu, ${scaleRow(gusa!!, 2 * inter, ex)} : ${tGU.toMlir()}")
+            if (q) gu = iv("stablehlo.multiply $gu, ${scaleRow(gusa!!, guWidth, ex)} : ${tGU.toMlir()}")
             val tI = ty(tile, inter)
-            val g = iv("stablehlo.slice $gu [0:$tile, 0:$inter] : (${tGU.toMlir()}) -> ${tI.toMlir()}")
-            val u = iv("stablehlo.slice $gu [0:$tile, $inter:${2 * inter}] : (${tGU.toMlir()}) -> ${tI.toMlir()}")
-            val silu = iv("stablehlo.multiply $g, ${iv("stablehlo.logistic $g : ${tI.toMlir()}")} : ${tI.toMlir()}")
-            var act = iv("stablehlo.multiply $silu, $u : ${tI.toMlir()}")
+            var act = if (p.squaredReluClamp != null) {
+                // relu(clamp·tanh(gu/clamp))² (gu is the up projection, [tile, I]).
+                fun splat(lit: String): String =
+                    iv("stablehlo.broadcast_in_dim ${iv("stablehlo.constant dense<$lit> : $fS")}, dims = [] : ($fS) -> ${tI.toMlir()}")
+                val cB = splat(p.squaredReluClamp!!.toFloat().toString())
+                val scaled = iv("stablehlo.divide $gu, $cB : ${tI.toMlir()}")
+                val th = iv("stablehlo.tanh $scaled : ${tI.toMlir()}")
+                val clamped = iv("stablehlo.multiply $cB, $th : ${tI.toMlir()}")
+                val relu = iv("stablehlo.maximum $clamped, ${splat("0.0")} : ${tI.toMlir()}")
+                iv("stablehlo.multiply $relu, $relu : ${tI.toMlir()}")
+            } else {
+                val g = iv("stablehlo.slice $gu [0:$tile, 0:$inter] : (${tGU.toMlir()}) -> ${tI.toMlir()}")
+                val u = iv("stablehlo.slice $gu [0:$tile, $inter:${2 * inter}] : (${tGU.toMlir()}) -> ${tI.toMlir()}")
+                val silu = iv("stablehlo.multiply $g, ${iv("stablehlo.logistic $g : ${tI.toMlir()}")} : ${tI.toMlir()}")
+                iv("stablehlo.multiply $silu, $u : ${tI.toMlir()}")
+            }
             val actT = ty(tile, inter, d = wdt)
             if (wdt != f32) act = iv("stablehlo.convert $act : (${tI.toMlir()}) -> ${actT.toMlir()}")
             val wdC = ty(h, inter, d = cdt)
@@ -6508,13 +6525,27 @@ internal class StablehloEmitter(
                 "lhs_ragged_dimensions = [0], rhs_group_dimensions = [0]>}> : " +
                 "(${lhsT.toMlir()}, ${rhsT.toMlir()}, ${tEi.toMlir()}) -> ${outT.toMlir()}",
         )
-        val tGU = ty(padded, 2 * inter)
+        // NemoChonk's squared-ReLU experts are up-only [E, I, H]; SwiGLU's gateUp [E, 2I, H].
+        val guWidth = if (p.squaredReluClamp != null) inter else 2 * inter
+        val tGU = ty(padded, guWidth)
         val gu = raggedDot(xs, xsT, ops[2], node.operands[2].type, tGU)
         val tI = ty(padded, inter)
-        val g = v("stablehlo.slice $gu [0:$padded, 0:$inter] : (${tGU.toMlir()}) -> ${tI.toMlir()}")
-        val u = v("stablehlo.slice $gu [0:$padded, $inter:${2 * inter}] : (${tGU.toMlir()}) -> ${tI.toMlir()}")
-        val silu = v("stablehlo.multiply $g, ${v("stablehlo.logistic $g : ${tI.toMlir()}")} : ${tI.toMlir()}")
-        var act = v("stablehlo.multiply $silu, $u : ${tI.toMlir()}")
+        var act = if (p.squaredReluClamp != null) {
+            // relu(clamp·tanh(gu/clamp))² (gu is the up projection, [padded, I]).
+            fun splat(lit: String): String =
+                v("stablehlo.broadcast_in_dim ${v("stablehlo.constant dense<$lit> : $fS")}, dims = [] : ($fS) -> ${tI.toMlir()}")
+            val cB = splat(p.squaredReluClamp!!.toFloat().toString())
+            val scaled = v("stablehlo.divide $gu, $cB : ${tI.toMlir()}")
+            val th = v("stablehlo.tanh $scaled : ${tI.toMlir()}")
+            val clamped = v("stablehlo.multiply $cB, $th : ${tI.toMlir()}")
+            val relu = v("stablehlo.maximum $clamped, ${splat("0.0")} : ${tI.toMlir()}")
+            v("stablehlo.multiply $relu, $relu : ${tI.toMlir()}")
+        } else {
+            val g = v("stablehlo.slice $gu [0:$padded, 0:$inter] : (${tGU.toMlir()}) -> ${tI.toMlir()}")
+            val u = v("stablehlo.slice $gu [0:$padded, $inter:${2 * inter}] : (${tGU.toMlir()}) -> ${tI.toMlir()}")
+            val silu = v("stablehlo.multiply $g, ${v("stablehlo.logistic $g : ${tI.toMlir()}")} : ${tI.toMlir()}")
+            v("stablehlo.multiply $silu, $u : ${tI.toMlir()}")
+        }
         val actT = ty(padded, inter, d = wdt)
         if (wdt != f32) act = v("stablehlo.convert $act : (${tI.toMlir()}) -> ${actT.toMlir()}")
         val dnIdx = MoeExpertsAttrs.downIndex(p)

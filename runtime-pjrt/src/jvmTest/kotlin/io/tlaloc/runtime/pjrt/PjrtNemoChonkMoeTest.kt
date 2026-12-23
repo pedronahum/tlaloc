@@ -14,12 +14,12 @@ import kotlin.test.assertTrue
 
 /**
  * NemoChonk's squared-ReLU no-gate experts + logit-bias routing ([MoeExpertsAttrs]) on the
- * device against the interpreter: the gathered StableHLO lowering (up-only `[E,I,H]`
- * gateUp, `relu(clamp·tanh(x/clamp))²`, select by logits+bias / weight unbiased sigmoid).
- * Decode-sized so the gathered form runs (the prefill while-loop lowering is pending).
+ * device against the interpreter: up-only `[E,I,H]` gateUp, `relu(clamp·tanh(x/clamp))²`,
+ * select by logits+bias / weight unbiased sigmoid. Decode-sized runs the gathered form;
+ * prefill-sized (pairs > 160) runs the while-loop expander and the ragged-dot form.
  */
 class PjrtNemoChonkMoeTest {
-    private fun case(rows: Int, h: Int, e: Int, inter: Int, k: Int, tol: Float) {
+    private fun case(rows: Int, h: Int, e: Int, inter: Int, k: Int, tol: Float, ragged: Boolean = false) {
         val fn = DxirBuilder.function("moe") {
             val x = param("x", DxirType(F32, listOf(rows, h)))
             val l = param("logits", DxirType(F32, listOf(rows, e)))
@@ -29,13 +29,14 @@ class PjrtNemoChonkMoeTest {
             listOf(
                 op(
                     OpKind.MOE_EXPERTS, listOf(x, l, gu, dn, bias), DxirType(F32, listOf(rows, h)),
-                    mapOf(
-                        "top_k" to k,
-                        MoeExpertsAttrs.ACTIVATION to MoeExpertsAttrs.SQUARED_RELU_CLAMPED,
-                        MoeExpertsAttrs.CLAMP to 16.0,
-                        "routing" to MoeExpertsAttrs.LOGIT_BIAS,
-                        "routed_scale" to 3.16,
-                    ),
+                    buildMap {
+                        put("top_k", k)
+                        put(MoeExpertsAttrs.ACTIVATION, MoeExpertsAttrs.SQUARED_RELU_CLAMPED)
+                        put(MoeExpertsAttrs.CLAMP, 16.0)
+                        put("routing", MoeExpertsAttrs.LOGIT_BIAS)
+                        put("routed_scale", 3.16)
+                        if (ragged) put(MoeExpertsAttrs.LOWERING, MoeExpertsAttrs.RAGGED_DOT)
+                    },
                 ),
             )
         }
@@ -52,7 +53,8 @@ class PjrtNemoChonkMoeTest {
             val got = s.runOn(fn, ins)[0]
             var worst = 0f
             for (j in want.indices) worst = maxOf(worst, abs(got[j] - want[j]) / maxOf(0.05f, abs(want[j])))
-            println("[pjrt-nemochonk-moe] R=$rows E=$e k=$k H=$h I=$inter squared-ReLU+logit-bias: worst relative error $worst")
+            val form = if (ragged) "ragged-dot" else if (rows * k > 160) "while-loop" else "gathered"
+            println("[pjrt-nemochonk-moe] R=$rows E=$e k=$k H=$h I=$inter $form squared-ReLU+logit-bias: worst relative error $worst")
             assertTrue(worst <= tol, "worst relative error $worst > $tol")
         }
     }
@@ -62,5 +64,16 @@ class PjrtNemoChonkMoeTest {
         assumeTrue(TestBackend.deviceAvailable, TestBackend.noDevice)
         case(rows = 4, h = 64, e = 16, inter = 32, k = 4, tol = 1e-4f)
         case(rows = 1, h = 64, e = 16, inter = 32, k = 10, tol = 1e-4f)
+    }
+
+    @Test
+    fun thePrefillLoweringsMatchTheInterpreterOnTheDevice() {
+        assumeTrue(TestBackend.deviceAvailable, TestBackend.noDevice)
+        // 64 rows x top_k 4 = 256 pairs > 160: the while-loop expander.
+        case(rows = 64, h = 64, e = 16, inter = 32, k = 4, tol = 1e-4f)
+        // The ragged-dot form (XLA:TPU's grouped matmul), same size.
+        case(rows = 64, h = 64, e = 16, inter = 32, k = 4, tol = 1e-4f, ragged = true)
+        // A prefill chunk of the real model's shape: 128 tokens x top_k 2 = 256 pairs.
+        case(rows = 128, h = 64, e = 32, inter = 32, k = 2, tol = 1e-4f)
     }
 }
