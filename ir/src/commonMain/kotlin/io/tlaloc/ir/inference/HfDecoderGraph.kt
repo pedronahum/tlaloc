@@ -3440,7 +3440,7 @@ object HfDecoderGraph {
      * `out_proj`. q is read once per token; k/v/beta carry the sub-step factor. The plain
      * (non-speculative) path; the commit/records path follows with the build integration.
      */
-    private fun gatedDeltaProductMixer(
+    internal fun gatedDeltaProductMixer(
         bld: DxirBuilder,
         config: HfDecoderConfig,
         l: Int,
@@ -3578,7 +3578,7 @@ object HfDecoderGraph {
 }
 
 /** A speculative entry's state commit ([io.tlaloc.ir.GatedDeltaRuleAttrs.Commit]): the `stateCommit` rows and a state's records pool. */
-private class StateCommit(val rows: DxirNode, val records: DxirNode, val mode: io.tlaloc.ir.GatedDeltaRuleAttrs.Commit)
+internal class StateCommit(val rows: DxirNode, val records: DxirNode, val mode: io.tlaloc.ir.GatedDeltaRuleAttrs.Commit)
 
 /** A Gated DeltaNet layer's output and updated pools (its records with a [StateCommit]). */
 private class DeltaNetOut(
@@ -3596,7 +3596,7 @@ private class DeltaNetOut(
  * recurrent state; with a commit, the conv records (per token) and the recurrent
  * records (per sub-step, [gatedDeltaProductCommitted]).
  */
-private class GdpMixerOut(
+internal class GdpMixerOut(
     val out: DxirNode,
     val qConv: DxirNode,
     val kConv: DxirNode,
