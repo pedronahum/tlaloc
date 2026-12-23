@@ -77,6 +77,21 @@ class NemoChonkConfigTest {
     }
 
     @Test
+    fun theCheckpointLayerIndicesAreThePatternPositions() {
+        val c = load()
+        val indices = c.checkpointLayerIndices()
+        assertEquals(44, indices.size)
+        // The checkpoint's layers.N sit at the M/*/- character positions (the E sublayer
+        // shares its mixer's index): verified against the real tensor index 2026-12-23.
+        val positions = c.hybridLayerPattern.withIndex().filter { it.value in "M*-" }.map { it.index }
+        assertContentEquals(positions, indices)
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 7, 9, 11, 12), indices.take(10))
+        // DSA layers land on the '*' positions, as in the checkpoint (5, 12, 21, ...).
+        val dsaIndices = c.layers().withIndex().filter { it.value == NemoChonkConfig.LayerKind.DSA_MOE }.map { indices[it.index] }
+        assertEquals(listOf(5, 12, 21, 30, 39, 48, 57, 64), dsaIndices)
+    }
+
+    @Test
     fun convertsToHfDecoderConfig() {
         val cfg = load().toHfDecoderConfig()
         assertEquals(HfModelFamily.NemoChonk, cfg.family)
@@ -143,6 +158,12 @@ class NemoChonkConfigTest {
         assertContentEquals(intArrayOf(24 * 3, 3072), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.GDP_W_BETA), cfg))
         assertContentEquals(intArrayOf(24, 3072), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.GDP_W_DECAY), cfg))
         assertContentEquals(intArrayOf(24), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.GDP_A_LOG), cfg))
+        // Conv kernels [C, K] and the gated-norm gain [Hv*Dv], as the checkpoint stores
+        // them (verified against the real shards 2026-12-23).
+        assertContentEquals(intArrayOf(24 * 128, 4), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.GDP_Q_CONV1D), cfg))
+        assertContentEquals(intArrayOf(24 * 3 * 128, 4), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.GDP_K_CONV1D), cfg))
+        assertContentEquals(intArrayOf(24 * 3 * 64, 4), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.GDP_V_CONV1D), cfg))
+        assertContentEquals(intArrayOf(24 * 64), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.GDP_O_NORM), cfg))
         assertContentEquals(intArrayOf(3), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(0, DecoderLayerPart.WIDE_RES_ATTN_READ), cfg))
         assertContentEquals(intArrayOf(768, 3072), HfDecoderNames.expectedDims(DecoderWeightRole.Layer(5, DecoderLayerPart.ROUTED_EXPERT_DOWN_PROJ), cfg))
     }

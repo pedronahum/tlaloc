@@ -2866,8 +2866,8 @@ object HfDecoderNames {
 
     /**
      * The dims of NemoChonk's wide-residual / GDP / DSA / latent-MoE parts, else null.
-     * The GDP projection/conv shapes follow the linear-attention config; verify against the
-     * checkpoint's tensor shapes when wiring the emission (the Megatron layout).
+     * The GDP projection/conv/norm shapes were verified against the real checkpoint's
+     * tensor headers 2026-12-23 (conv kernels [C, K]; the gated-norm gain [Hv*Dv]).
      */
     private fun nemoChonkDims(part: DecoderLayerPart, spec: DecoderLayerSpec, config: HfDecoderConfig): IntArray? {
         val h = config.hiddenSize
@@ -2887,13 +2887,17 @@ object HfDecoderNames {
             DecoderLayerPart.GDP_Q_PROJ -> intArrayOf(la!!.numKeyHeads * la!!.keyHeadDim, h)
             DecoderLayerPart.GDP_K_PROJ -> intArrayOf(la!!.numKeyHeads * la!!.numHouseholder * la!!.keyHeadDim, h)
             DecoderLayerPart.GDP_V_PROJ -> intArrayOf(la!!.numValueHeads * la!!.numHouseholder * la!!.valueHeadDim, h)
-            DecoderLayerPart.GDP_Q_CONV1D -> intArrayOf(la!!.numKeyHeads * la!!.keyHeadDim, 1, la!!.convKernel)
-            DecoderLayerPart.GDP_K_CONV1D -> intArrayOf(la!!.numKeyHeads * la!!.numHouseholder * la!!.keyHeadDim, 1, la!!.convKernel)
-            DecoderLayerPart.GDP_V_CONV1D -> intArrayOf(la!!.numValueHeads * la!!.numHouseholder * la!!.valueHeadDim, 1, la!!.convKernel)
+            // The checkpoint stores the GDP conv kernels [C, K] (verified against the
+            // real shards 2026-12-23; the fork's fused front checks (D, 4) too).
+            DecoderLayerPart.GDP_Q_CONV1D -> intArrayOf(la!!.numKeyHeads * la!!.keyHeadDim, la!!.convKernel)
+            DecoderLayerPart.GDP_K_CONV1D -> intArrayOf(la!!.numKeyHeads * la!!.numHouseholder * la!!.keyHeadDim, la!!.convKernel)
+            DecoderLayerPart.GDP_V_CONV1D -> intArrayOf(la!!.numValueHeads * la!!.numHouseholder * la!!.valueHeadDim, la!!.convKernel)
             DecoderLayerPart.GDP_W_BETA -> intArrayOf(la!!.numValueHeads * la!!.numHouseholder, h)
             DecoderLayerPart.GDP_W_DECAY -> intArrayOf(la!!.numValueHeads, h)
             DecoderLayerPart.GDP_WO_GATE -> intArrayOf(la!!.numValueHeads * la!!.valueHeadDim, h)
-            DecoderLayerPart.GDP_O_NORM -> intArrayOf(la!!.valueHeadDim)
+            // The fork's RMSNormGated gain: one value per head-channel [Hv*Dv], the
+            // reduction per head over Dv (checkpoint-verified: o_norm is [1536]).
+            DecoderLayerPart.GDP_O_NORM -> intArrayOf(la!!.numValueHeads * la!!.valueHeadDim)
             DecoderLayerPart.GDP_A_LOG, DecoderLayerPart.GDP_DT_BIAS -> intArrayOf(la!!.numValueHeads)
             DecoderLayerPart.GDP_OUT_PROJ -> intArrayOf(h, la!!.numValueHeads * la!!.valueHeadDim)
             DecoderLayerPart.DSA_Q_INPUT_NORM -> intArrayOf(h)

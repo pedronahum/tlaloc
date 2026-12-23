@@ -302,6 +302,35 @@ commit and the delta-rule commit over the expanded sub-steps (records must span 
 sub-steps per token; the serving-side record application lands with MTP, item 5). Then
 items 2–3 (DSA mixer, latent-MoE + dense emission).
 
+### Checkpoint-verified corrections (same day, after the download)
+
+The real checkpoint (all 60,861 tensors present, shard sizes byte-exact vs the HF API)
+corrected three things the fork-source-only study had guessed:
+
+1. **GDP conv kernels are `[C, K]`**, not `[C, 1, K]` (q [3072,4], k [9216,4], v [4608,4];
+   the fork's fused front checks `(D, 4)` too). `nemoChonkDims` fixed; staging transposes
+   the 2-D form to `[K, C]` (the 3-D GDN/PLE form keeps its own path).
+2. **`o_norm` is `[Hv*Dv]` = [1536]**, not per-head `[Dv]`: the fork's `RMSNormGated`
+   (`gdp.py`, `group_size = value_dim // num_groups = Dv`, `num_groups == num_heads`
+   enforced) with **`norm_before_gate=False` → GATE THEN NORM**:
+   `rmsnorm(out * silu(wo_gate x))`, gain one value per head-channel, reduction per head
+   over Dv. The mixer had norm-then-gate with a `[Dv]` gain — both fixed.
+3. **Checkpoint `layers.N` indices are pattern character positions**, not contiguous
+   physical indices: 44 physical layers at the M/*/- positions of the 72-char pattern
+   (DSA at 5, 12, 21, 30, 39, 48, 57, 64; the E sublayer shares its mixer's index —
+   layers.6/8 do not exist, layers.7 carries attention AND experts).
+   `NemoChonkConfig.checkpointLayerIndices()` exposes the mapping for weight binding.
+
+Fork sources fetched from `mistral/Mistral5-NemoChonk-Preview` (`vllm/models/
+nemotron_shortcut/nvidia/gdp.py`, `gdp_front.py`) — the local checkout was gone. Also
+confirmed there: per-head l2norm over the head width, conv SiLU, the checkpoint's fused
+in_proj packing [gate, v, k, q, beta, decay] (our Megatron separate-tensor map is the
+`converted` layout), no decay clamp when `lower_bound` is null.
+
+Tests updated: NemoChonkConfigTest gains the index-mapping test (DSA indices match the
+checkpoint) and the corrected conv/o_norm dim assertions; the graph + device parity tests
+re-run green with the gate-then-norm arithmetic.
+
 ### Graph emission design (the next build)
 The graph reads weights via `weightSlotSources(config)` → `DecoderWeightRole.Layer(l, part)`
 → `family.leaf(part)`. For NemoChonk:

@@ -2558,6 +2558,7 @@ public final class io/tlaloc/ir/inference/MtpPart$Companion {
 public final class io/tlaloc/ir/inference/NemoChonkConfig {
 	public static final field Companion Lio/tlaloc/ir/inference/NemoChonkConfig$Companion;
 	public fun <init> (IIIIIIDDIZILjava/lang/String;DLjava/lang/String;Lio/tlaloc/ir/inference/NemoChonkConfig$Gdp;Lio/tlaloc/ir/inference/NemoChonkConfig$Dsa;Lio/tlaloc/ir/inference/NemoChonkConfig$Moe;Lio/tlaloc/ir/inference/NemoChonkConfig$WideResidual;Lio/tlaloc/ir/inference/NemoChonkConfig$Mtp;Lio/tlaloc/ir/inference/NemoChonkConfig$Quant;)V
+	public final fun checkpointLayerIndices ()Ljava/util/List;
 	public final fun component1 ()I
 	public final fun component10 ()Z
 	public final fun component11 ()I

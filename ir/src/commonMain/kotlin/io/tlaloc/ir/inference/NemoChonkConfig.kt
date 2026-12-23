@@ -109,6 +109,29 @@ data class NemoChonkConfig(
     enum class LayerKind { GDP_ONLY, GDP_MOE, DSA_MOE, DENSE }
 
     /**
+     * The checkpoint's `layers.N` index of each physical layer (in [layers] order): N is
+     * the position of the layer's first character in [hybridLayerPattern]. The `E` (MoE)
+     * sublayer shares its mixer's index — it has no layer of its own — so the 44 physical
+     * layers of the 72-character pattern sit at non-contiguous indices (verified against
+     * the real checkpoint 2026-12-23: DSA at the `*` positions 5, 12, 21, ...; experts
+     * co-located with their mixer). Weight binding maps physical layer -> this index.
+     */
+    fun checkpointLayerIndices(): List<Int> {
+        val out = ArrayList<Int>()
+        var i = 0
+        val p = hybridLayerPattern
+        while (i < p.length) {
+            out.add(i)
+            i += when {
+                p[i] == 'M' && i + 1 < p.length && p[i + 1] == 'E' -> 2
+                p[i] == '*' -> 2
+                else -> 1
+            }
+        }
+        return out
+    }
+
+    /**
      * Decode [hybridLayerPattern] into the physical layer sequence. Each physical layer is
      * one or two characters: `M` (GDP-only), `-` (dense), `ME` (GDP+MoE), `*E` (DSA+MoE).
      */

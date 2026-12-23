@@ -134,8 +134,9 @@ object HfDecoderGraph {
             }
             val dims = when {
                 HfDecoderNames.isTransposedLinear(role) -> fileDims.reversed()
-                // The conv kernel [C, 1, K] is staged [K, C], as CAUSAL_CONV1D reads it.
-                part?.isConvKernel == true -> listOf(fileDims[2], fileDims[0])
+                // The conv kernel is staged [K, C], as CAUSAL_CONV1D reads it:
+                // [C, 1, K] (GDN/PLE) or [C, K] (NemoChonk's GDP convs).
+                part?.isConvKernel == true -> if (fileDims.size == 3) listOf(fileDims[2], fileDims[0]) else fileDims.reversed()
                 else -> fileDims
             }
             when {
@@ -3366,13 +3367,30 @@ object HfDecoderGraph {
         // The DeltaProduct recurrence: nhh sub-steps per token over the existing delta rule.
         val (ruleOut, newState) = gatedDeltaProduct(qn, kn, v5, g, beta, stateIn, tokenSlots, positions, nhh)
 
-        // Gated RMSNorm per value head: o_norm(out) * silu(wo_gate x), then out_proj.
+        // Gated RMSNorm per value head, GATE BEFORE NORM (the fork's RMSNormGated with
+        // norm_before_gate=False): rmsnorm(out * silu(wo_gate x)), the gain [Hv*Dv] one
+        // value per head-channel, the reduction per head over Dv. Then out_proj.
         val o2 = rs(ruleOut, listOf(r * hv, dv))
-        val normed = rmsNorm(o2, w(DecoderLayerPart.GDP_O_NORM), listOf(r * hv, dv))
         val gateProj = proj(hn, w(DecoderLayerPart.GDP_WO_GATE), hv * dv, F32)
         val gateRows = rs(f32(gateProj), listOf(r * hv, dv))
-        val gated = op(OpKind.MUL, listOf(normed, op(OpKind.SILU, listOf(gateRows), gateRows.type)), gateRows.type)
-        val out = proj(rs(gated, listOf(r, hv * dv)), w(DecoderLayerPart.GDP_OUT_PROJ), config.hiddenSize, F32)
+        val gated = op(OpKind.MUL, listOf(o2, op(OpKind.SILU, listOf(gateRows), gateRows.type)), gateRows.type)
+        val tHead = DxirType(F32, listOf(r * hv, dv))
+        val tRow1 = DxirType(F32, listOf(r * hv, 1))
+        val sq = op(OpKind.MUL, listOf(gated, gated), tHead)
+        val mean = op(OpKind.MEAN, listOf(sq), tRow1, attrs = mapOf("reduction_dims" to listOf(1)))
+        val rsq = op(
+            OpKind.RSQRT,
+            listOf(op(OpKind.ADD, listOf(mean, const(config.rmsNormEps.toFloat(), tRow1)), tRow1)),
+            tRow1,
+        )
+        val scaled = op(OpKind.MUL, listOf(gated, rsq), tHead)
+        val gain3 = rs(f32(w(DecoderLayerPart.GDP_O_NORM)), listOf(1, hv, dv))
+        val gainB = op(
+            OpKind.BROADCAST, listOf(gain3), DxirType(F32, listOf(r, hv, dv)),
+            attrs = mapOf("broadcast_dimensions" to listOf(0, 1, 2)),
+        )
+        val normed = op(OpKind.MUL, listOf(scaled, rs(gainB, listOf(r * hv, dv))), tHead)
+        val out = proj(rs(normed, listOf(r, hv * dv)), w(DecoderLayerPart.GDP_OUT_PROJ), config.hiddenSize, F32)
         GdpMixerOut(out, qPool, kPool, vPool, newState)
     }
 
