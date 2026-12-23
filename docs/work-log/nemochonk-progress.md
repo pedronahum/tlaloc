@@ -487,6 +487,29 @@ squared-ReLU; NVFP4 (~50 GB) needs the squared-ReLU activation in the
 tlaloc_moe_fp4 kernel (currently GLU-only). The latent-MoE emission must pass the
 quantized operands (codes + scales) like moeMlp does.
 
+RESOLVED (77c14fc6): FP8 experts work through the existing squared-ReLU lowering
+(no new CUDA kernel). The latent-MoE emission passes codes+scales; fusedGroups
+keeps the gate-less shared up standalone for LOGIT_BIAS; the quantized gateUp
+scale is [E,I] (up-only). PjrtNemoChonkMoeFp8Test: device parity 6e-8 / 1.2e-4.
+The full model exports with weightQuant=fp8, weightDType=bf16, kvDtype=fp8.
+
+### Oracle path (item 7, researched)
+
+The unpatched Mistral fork gates its MoE on SM10x (CuTe-DSL tcgen05) — fails on
+GB10 sm_121. transformers 5.17 has no NemoChonk modeling and the checkpoint ships
+no config.json/remote code. The viable oracle is the community recipe
+**tonyd2wild/Mistral5-NemoChonk-Nano-DGX-Spark**, which patches sm_121 onto the
+Hopper/Humming route and is validated on this exact hardware (stock 58.1 GiB,
+GSM8K-300 291/300, 1M needle PASS, 71.5 tok/s). It serves the experts MXFP4-packed
+via Humming SM12x MoE (no NVFP4 requant), trunk MXFP8, pinned precompiled aarch64
+cu132 wheels (sm_120 SASS runs on sm_121). `VARIANT=stock MTP=0` +
+`eval/kl.py gen` (temperature 0, reasoning_effort low, return_token_ids) produces
+reference greedy token ids. Gate tlaloc serving on identical ids (near-tie
+divergences allowed, as qwen4_reduced_checks). Setup: clone + install.sh
+(NEMO_HOME, MODEL_DIR → the existing checkpoint; image pull ~25 GB, 30-60 min);
+the GPU must be idle (never co-run with tlaloc serving). Driver 580.126 vs the
+recipe's 580.178 (same branch, low risk).
+
 ## 2026-12-23 — MXFP4→NVFP4 conversion (item 5a) + MTP design (item 5b, scoped)
 
 `Mxfp4` (ir/inference): the OCP MX unpack of the routed experts — two e2m1 codes
