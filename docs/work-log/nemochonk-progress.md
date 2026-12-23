@@ -510,6 +510,28 @@ divergences allowed, as qwen4_reduced_checks). Setup: clone + install.sh
 the GPU must be idle (never co-run with tlaloc serving). Driver 580.126 vs the
 recipe's 580.178 (same branch, low risk).
 
+CONFIRMED WORKING: the recipe (VARIANT=stock MTP=0) loaded on the GB10 in ~4.5 min
+(58.1 GiB, no SM121/driver/PTX errors; sm121a JIT cache). eval/kl.py gen produced
+greedy reference ids for 5 chat-template prompts (reasoning_effort low, temp 0):
+~/nemochonk-recipe/ref_tokens.json — [{prompt_ids, out_ids}], lengths
+[20/62, 19/105, 23/44, 19/149, 19/88]. out_ids include reasoning tokens (the
+model reasons; cannot be disabled); sanity-decoded coherent reasoning → correct
+answers (Paris, H2O, Jupiter, "language…", "jumps over the lazy dog"). The
+prompt_ids carry the Mistral chat template — feed them verbatim to tlaloc.
+gate_fixture.json converts to the nemochonk_checks.py format. GPU freed after.
+
+### Full-model serving (in progress)
+
+The full 44-layer FP8 artifact (92.7 GB, 1232 weights, decode+prefill) exports
+via the generic pipeline. First serve hit a bf16/f32 StableHLO type mismatch on
+the wide-residual [3] logits (weightDType=bf16 stages them bf16; the ops compute
+f32) — fixed by widening the logits (wideF32, 0ff125fe). Serving on port 8010
+(the oracle recipe's host-network container holds 8000). Disk filled once (the
+stale Triton repository's hard-links kept the deleted artifact's blocks alive);
+cleared. Memory: ~93 GB weights + a small PJRT pool (fraction 0.06) on the 128 GB
+GB10; the recipe's MXFP4 form is lighter (58 GiB) — NVFP4 experts (~50 GB) are the
+fallback if FP8 is too tight, needing the squared-ReLU NVFP4 kernel (item 5).
+
 ## 2026-12-23 — MXFP4→NVFP4 conversion (item 5a) + MTP design (item 5b, scoped)
 
 `Mxfp4` (ir/inference): the OCP MX unpack of the routed experts — two e2m1 codes
