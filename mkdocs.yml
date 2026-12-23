@@ -93,6 +93,7 @@ nav:
     - Analyze:
       - Numerical precision: NUMERICAL_PRECISION.md
       - Measuring and profiling: PERFORMANCE.md
+      - MetalHLO vs MLX benchmark: METALHLO_VS_MLX.md
       - Model kernel visualizer: KERNEL_VISUALIZER.md
       - Qwen4 performance status: QWEN4_PERFORMANCE.md
     - Serve:

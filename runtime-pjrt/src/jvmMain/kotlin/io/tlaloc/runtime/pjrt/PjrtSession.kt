@@ -183,10 +183,21 @@ class PjrtSession(
         diskCache?.let { io.tlaloc.runtime.pjrt.ffm.PjrtExecutableCache.Identity.of(resolvedPlugin, client, device) }
     }
 
-    /** [mlir] compiled with [compileOptions] (on CUDA with [io.tlaloc.runtime.pjrt.ffm.CompileOptions.withXlaGpuFixes]),
-     * through [diskCache] when there is one. */
+    /** [mlir] compiled with [compileOptions] (on CUDA with [io.tlaloc.runtime.pjrt.ffm.CompileOptions.withXlaGpuFixes];
+     * on Metal defaulting `metalhlo_device_policy` to `gpu_only` unless overridden), through [diskCache] when there is one. */
     private fun compileProgram(mlir: String): PjrtLoadedExecutable {
-        val options = if (target == PjrtTarget.Cuda) compileOptions.withXlaGpuFixes(mlir) else compileOptions
+        val options = when (target) {
+            PjrtTarget.Cuda -> compileOptions.withXlaGpuFixes(mlir)
+            PjrtTarget.Metal -> if ("metalhlo_device_policy" in compileOptions.overrides) {
+                compileOptions
+            } else {
+                compileOptions.copy(
+                    overrides = compileOptions.overrides +
+                        ("metalhlo_device_policy" to io.tlaloc.runtime.pjrt.ffm.CompileOptions.OptionValue.Text("gpu_only")),
+                )
+            }
+            else -> compileOptions
+        }
         val cache = diskCache ?: return client.compile(mlir, options)
         return cache.getOrCompile(client, cacheIdentity!!, mlir, options)
     }

@@ -103,3 +103,29 @@ tasks.register<JavaExec>("dumpHarnessResults") {
     System.getenv("TLALOC_HARNESS_WARMUP")?.let { environment("TLALOC_HARNESS_WARMUP", it) }
     System.getenv("TLALOC_HARNESS_MEASURED")?.let { environment("TLALOC_HARNESS_MEASURED", it) }
 }
+
+// Comprehensive 65-op Tlaloc (MetalHLO) vs MLX benchmark suite mirroring
+// MetalHLO's MLXComparison benchmark categories and exact tensor shapes.
+tasks.register<JavaExec>("mlxComparison") {
+    group = "verification"
+    description = "Run the 65-op Tlaloc (MetalHLO) vs MLX comparison benchmark suite"
+    dependsOn("jvmTestClasses")
+    val jvmTest = kotlin.targets.getByName("jvm").compilations.getByName("test")
+    classpath = files(jvmTest.runtimeDependencyFiles) +
+        files(jvmTest.output.allOutputs) +
+        files(jvmTest.compileDependencyFiles)
+    mainClass.set("io.tlaloc.benchmarks.TlalocMlxBenchSuiteKt")
+    jvmArgs("--enable-native-access=ALL-UNNAMED", "-Xmx6g")
+    for (envKey in listOf(
+        "TLALOC_MLX_OPT",
+        "TLALOC_MLX_QUICK",
+        "TLALOC_MLX_CATEGORY",
+        "TLALOC_MLX_FILTER",
+        "TLALOC_MLX_BASELINE",
+        "TLALOC_MLX_OUT",
+        "METALHLO_PLUGIN_PATH",
+        "METALHLO_OPT_LEVEL",
+    )) {
+        System.getenv(envKey)?.let { environment(envKey, it) }
+    }
+}

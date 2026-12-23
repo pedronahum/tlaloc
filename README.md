@@ -370,6 +370,10 @@ Measured on Apple M5 Pro with MetalHLO's release PJRT plugin (`-O2` default, Met
 - `BenchRegistry` (`-O2` custom Metal/MPP pipeline vs `-O0` MPSGraph): **1.94× faster** on
   `log_softmax_cross_entropy_grad_256x32k` (`3.18 ms` vs `6.18 ms`) and **1.76× faster** on
   `causal_lm_device_adamw_step` (`1.28 ms` vs `2.25 ms`), with 33.5 MB lower peak device memory.
+- **65-op Tlaloc vs MLX benchmark** ([`docs/METALHLO_VS_MLX.md`](docs/METALHLO_VS_MLX.md),
+  `scripts/mlx-comparison.sh`, 100% 1:1 shape parity): **1.21× geomean faster than MLX**
+  at `-O3` (**56/65 wins**, winning all 8/8 categories; **1.15×** / 55/65 wins at `-O2`),
+  reaching **99.3%** of native Swift MetalHLO speed (**+2.1 µs** median JVM/FFM/PJRT overhead).
 
 ```bash
 git clone https://github.com/pedronahum/MetalHLO.git   # next to your tlaloc checkout
@@ -549,7 +553,7 @@ examples, the case studies and the changelog, with search. The same pages, as fi
 | [HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) | where derivatives are taken, when programs compile, buffers and device memory |
 | [CAPABILITIES.md](docs/CAPABILITIES.md) | every capability, its status, and the test behind it |
 | [NUMERICAL_PRECISION.md](docs/NUMERICAL_PRECISION.md) | what each backend computes in f32, f64 and bf16, and the tolerances the tests use |
-| [PERFORMANCE.md](docs/PERFORMANCE.md) · [QWEN4_PERFORMANCE.md](docs/QWEN4_PERFORMANCE.md) · [KERNEL_VISUALIZER.md](docs/KERNEL_VISUALIZER.md) | timing, profiling, interactive multi-accelerator kernel visualizer, and Qwen4-35B-A3B GB10 status |
+| [PERFORMANCE.md](docs/PERFORMANCE.md) · [METALHLO_VS_MLX.md](docs/METALHLO_VS_MLX.md) · [QWEN4_PERFORMANCE.md](docs/QWEN4_PERFORMANCE.md) · [KERNEL_VISUALIZER.md](docs/KERNEL_VISUALIZER.md) | timing, profiling, 65-op Apple Silicon vs MLX benchmark, interactive multi-accelerator kernel visualizer, and Qwen4-35B-A3B GB10 status |
 | [SHAPE_CHECKS.md](docs/SHAPE_CHECKS.md) · [DYNAMIC_SHAPES.md](docs/DYNAMIC_SHAPES.md) · [DISTRIBUTED.md](docs/DISTRIBUTED.md) · [CUSTOM_KERNELS.md](docs/CUSTOM_KERNELS.md) | compile-time vs. runtime shape checks; bounded axes; sharding and collectives; custom derivatives and kernels |
 | [SERVING_ARCHITECTURE.md](docs/SERVING_ARCHITECTURE.md) | how serving works, and where the time goes |
 | [FAQ.md](docs/FAQ.md) · [COMPATIBILITY.md](docs/COMPATIBILITY.md) · [CHANGELOG.md](CHANGELOG.md) | short answers; what may change, and what did |
