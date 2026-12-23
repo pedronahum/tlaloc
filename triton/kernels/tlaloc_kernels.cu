@@ -572,7 +572,8 @@ XLA_FFI_Error* SampleHandler(XLA_FFI_CallFrame* frame)
 }
 
 // tlaloc_indexer_topk (INDEXER_TOPK)
-//   operands  query f32 [R, H, D], chunkKeys f32 [P, bs, 1, D], blockTables i32 [Tb, M], seqLens i32 [R]
+//   operands  query f32 [R, H, D], chunkKeys f32 [P, bs, 1, D], blockTables i32 [Tb, M], seqLens i32 [R],
+//             weights f32 [R, H] (optional, NemoChonk's DSA: per-head, applied after the relu)
 //   results   keep i32 [R, C], scores f32 [R, C] (scratch)
 //   attrs     chunk s32, top_k s32, scale f32
 XLA_FFI_Error* IndexerTopkHandler(XLA_FFI_CallFrame* frame)
@@ -593,7 +594,9 @@ XLA_FFI_Error* IndexerTopkHandler(XLA_FFI_CallFrame* frame)
   }
   if (frame->stage != XLA_FFI_ExecutionStage_EXECUTE) return nullptr;
   auto invalid = [&](const std::string& m) { return Fail(api, XLA_FFI_Error_Code_INVALID_ARGUMENT, "tlaloc_indexer_topk: " + m); };
-  if (frame->args.size != 4 || frame->rets.size != 2) return invalid("takes 4 operands and returns 2 results");
+  if ((frame->args.size != 4 && frame->args.size != 5) || frame->rets.size != 2) {
+    return invalid("takes 4 operands (or 5 with the per-head weights) and returns 2 results");
+  }
   indexer::Shape sh;
   bool hasChunk = false, hasTopK = false, hasScale = false;
   for (int64_t i = 0; i < frame->attrs.size; ++i) {
@@ -639,6 +642,13 @@ XLA_FFI_Error* IndexerTopkHandler(XLA_FFI_CallFrame* frame)
       static_cast<int64_t>(sh.C) * sh.chunk != static_cast<int64_t>(sh.M) * sh.bs || sh.topK < 1 ||
       sh.H > indexer::kMaxHeads || sh.D > indexer::kMaxDim || indexer::ScoreSharedBytes(sh) > 96 * 1024) {
     return invalid("unsupported shape");
+  }
+  if (frame->args.size == 5) {
+    const XLA_FFI_Buffer* w = arg(4);
+    if (w->rank != 2 || w->dtype != XLA_FFI_DataType_F32 || w->dims[0] != sh.R || w->dims[1] != sh.H) {
+      return invalid("weights must be f32 [R, H]");
+    }
+    sh.weights = static_cast<const float*>(w->data);
   }
   XLA_FFI_Stream_Get_Args sa;
   std::memset(&sa, 0, sizeof(sa));

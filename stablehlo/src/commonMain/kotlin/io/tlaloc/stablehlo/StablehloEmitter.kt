@@ -4056,10 +4056,11 @@ internal class StablehloEmitter(
      * Its second result is the scores, scratch. False when left to the XLA form.
      */
     private fun fusedIndexerTopk(step: String, name: String, ops: List<String>, node: DxirOp, p: IndexerTopkAttrs.Parsed): Boolean {
-        // The kernel sums the heads uniformly; the per-head weights (NemoChonk's DSA) stay in the XLA form.
-        if (p.hasWeights) return false
         val (q, k, t, l) = node.operands.map { it.type.dtype }
         if (q != F32 || k != F32 || t != io.tlaloc.core.I32 || l != io.tlaloc.core.I32) return false
+        // The optional per-head weights (NemoChonk's DSA) are f32 [R, H]; the kernel
+        // applies them after the relu.
+        if (p.hasWeights && node.operands[4].type.dtype != F32) return false
         if (p.heads > IndexerTopkAttrs.KERNEL_MAX_HEADS || p.dim > IndexerTopkAttrs.KERNEL_MAX_DIM ||
             4L * (32L * (p.dim + 1) + 8L * p.heads * p.dim) > 96 * 1024
         ) {

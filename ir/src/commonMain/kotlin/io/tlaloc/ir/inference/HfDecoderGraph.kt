@@ -2170,10 +2170,12 @@ object HfDecoderGraph {
                                     op(
                                         OpKind.INDEXER_TOPK, listOf(qIdx, ik, rowTables, rowLens, weights),
                                         DxirType(io.tlaloc.core.I32, listOf(r, ctx)),
-                                        attrs = mapOf(
-                                            "chunk" to 1, "top_k" to dsa.topk,
-                                            "scale" to (1.0 / sqrt(dsa.headDim.toDouble())) * (1.0 / sqrt(dsa.heads.toDouble())),
-                                        ),
+                                        attrs = buildMap {
+                                            put("chunk", 1)
+                                            put("top_k", dsa.topk)
+                                            put("scale", (1.0 / sqrt(dsa.headDim.toDouble())) * (1.0 / sqrt(dsa.heads.toDouble())))
+                                            if (m.cudaKernels) put(io.tlaloc.ir.IndexerTopkAttrs.FUSED_KERNEL, true)
+                                        },
                                     )
                                 }
                                 val att = op(

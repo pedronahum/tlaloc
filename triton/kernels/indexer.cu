@@ -5,7 +5,8 @@
 //   ScoreKernel   grid (ceil(C / kTile), Tb): a block reads the pooled keys of kTile chunks
 //                 of one table (the key at each chunk's last position) into shared memory,
 //                 and for each row of the table lane j scores chunk j of the tile:
-//                 scale * sum over heads of relu(q[h] . key), f32 products and sums.
+//                 scale * sum over heads of w[h] * relu(q[h] . key), f32 products and sums
+//                 (w = 1 without the optional per-head weights, NemoChonk's DSA).
 //                 Chunks not complete (past seqLens / chunk) score -inf.
 //   SelectKernel  a block per row: the top_k largest of the row's complete chunks by a
 //                 radix select over the scores' order-preserving 32-bit keys (four passes
@@ -37,6 +38,9 @@ struct Shape {
   int R = 0, H = 0, D = 0, bs = 0, Tb = 0, M = 0, C = 0, chunk = 0, topK = 0;
   float scale = 1.f;
   bool bitpacked = false;
+  // NemoChonk's DSA: per-head score weights [R, H] f32, applied AFTER the relu
+  // (score = scale * sum_h w[r,h] * relu(q[r,h] . key)); null = the uniform Qwen4 sum.
+  const float* weights = nullptr;
 };
 
 // Grid (ceil(C / kTile), ceil(Qr / kRowTile), Tb), kThreads threads. Shared memory: the tile's
@@ -89,6 +93,13 @@ __global__ void __launch_bounds__(kThreads) ScoreKernel(
     const int row = t * Qr + i;
     const int complete = lens[row] / sh.chunk;
     if (complete <= sh.topK || c0 >= complete) continue;
+    // The row's per-head weights (DSA), applied after the relu; uniform otherwise.
+    float wreg[kMaxHeads];
+#pragma unroll
+    for (int h = 0; h < kMaxHeads; ++h) wreg[h] = 1.f;
+    if (sh.weights != nullptr) {
+      for (int h = 0; h < sh.H; ++h) wreg[h] = __ldg(&sh.weights[static_cast<size_t>(row) * sh.H + h]);
+    }
     for (int e = lane; e < sh.H * D; e += 32) qs[e] = q[static_cast<size_t>(row) * sh.H * D + e];
     __syncwarp();
     if (c < sh.C && c < complete) {
@@ -107,14 +118,14 @@ __global__ void __launch_bounds__(kThreads) ScoreKernel(
             dot = fmaf(qv.z, kp[base + 2 * kStride], dot);
             dot = fmaf(qv.w, kp[base + 3 * kStride], dot);
           }
-          total += fmaxf(dot, 0.f);
+          total += wreg[h] * fmaxf(dot, 0.f);
         }
       } else {
         for (int h = 0; h < sh.H; ++h) {
           float dot = 0.f;
           const float* qh = qs + h * D;
           for (int d = 0; d < D; ++d) dot = fmaf(qh[d], ks[d * kStride + lane], dot);
-          total += fmaxf(dot, 0.f);
+          total += wreg[h] * fmaxf(dot, 0.f);
         }
       }
       scores[static_cast<size_t>(row) * sh.C + c] = total * sh.scale;
@@ -751,6 +762,16 @@ __global__ void __launch_bounds__(kThreads) ScoreKernelBf16(
   const int row0 = t * Qr + i0, row1 = t * Qr + i1;
   const int comp0 = i0 < rEnd ? lens[row0] / sh.chunk : 0;
   const int comp1 = i1 < rEnd ? lens[row1] / sh.chunk : 0;
+  // The two rows' per-head weights (DSA), applied after the relu; uniform otherwise.
+  float w0[kMaxHeads], w1[kMaxHeads];
+#pragma unroll
+  for (int h = 0; h < kMaxHeads; ++h) { w0[h] = 1.f; w1[h] = 1.f; }
+  if (sh.weights != nullptr) {
+    for (int h = 0; h < sh.H; ++h) {
+      w0[h] = i0 < rEnd ? __ldg(&sh.weights[static_cast<size_t>(row0) * sh.H + h]) : 0.f;
+      w1[h] = i1 < rEnd ? __ldg(&sh.weights[static_cast<size_t>(row1) * sh.H + h]) : 0.f;
+    }
+  }
 
   for (int cb = 0; cb < kBf16ChunkTiles; ++cb) {
     const int c0 = groupC0 + cb * kTile;
@@ -782,10 +803,10 @@ __global__ void __launch_bounds__(kThreads) ScoreKernelBf16(
         const uint32_t b1 = k32[(n0 + r) * s32 + k2 + lc + 4];
         IdxMmaBf16(dot, a0, a1, a2, a3, b0, b1);
       }
-      total[0] += fmaxf(dot[0], 0.f);
-      total[1] += fmaxf(dot[1], 0.f);
-      total[2] += fmaxf(dot[2], 0.f);
-      total[3] += fmaxf(dot[3], 0.f);
+      total[0] += w0[h] * fmaxf(dot[0], 0.f);
+      total[1] += w0[h] * fmaxf(dot[1], 0.f);
+      total[2] += w1[h] * fmaxf(dot[2], 0.f);
+      total[3] += w1[h] * fmaxf(dot[3], 0.f);
     }
 
     const int j0 = n0 + 2 * lc, j1 = j0 + 1;

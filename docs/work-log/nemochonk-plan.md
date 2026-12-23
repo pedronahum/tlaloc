@@ -51,8 +51,10 @@
 >    lower in the while-loop expander (prefill, pairs > 160) and the ragged-dot form, not
 >    just gathered (device parity ~2e-6); DSA's weighted token-level selection + keep-mask
 >    MQA verified at prefill scale (ctx 256, top_k 16, 128-token chunk; 7e-8/1.5e-4).
->    REMAINING: the fused CUDA paths — the weighted INDEXER_TOPK kernel + fp8 indexer/KV
->    (with item 5) — and the NVFP4 squared-ReLU kernel activation (item 5).
+>    **Fused CUDA DONE 2026-12-23**: `tlaloc_indexer_topk` carries the per-head weights in
+>    both scorers (f32 exact masks; bf16 99.2% overlap, exact counts); DSA runs with e4m3
+>    KV pools (device parity). REMAINING (item 5): the fp8 indexer quantization + the
+>    NVFP4 squared-ReLU kernel activation.
 > 5. **MXFP4→NVFP4** expert conversion at export + **MTP** (MoE+DSA, depth 3) wiring.
 > 6. **Mistral output parser** (reasoning `[THINK]` + `[TOOL_CALLS]` extraction).
 > 7. **Oracle** (mistral_common 2.0 / the Mistral fork) + **serving gate** (greedy agreement).

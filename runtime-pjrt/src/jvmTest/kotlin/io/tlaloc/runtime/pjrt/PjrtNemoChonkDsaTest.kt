@@ -52,10 +52,10 @@ class PjrtNemoChonkDsaTest {
 
     private val bs = 4
 
-    private fun runCase(context: Int, topk: Int, nTokPrefill: Int, label: String) {
+    private fun runCase(context: Int, topk: Int, nTokPrefill: Int, label: String, kvDtype: io.tlaloc.core.DType = F32) {
         val cfg = config(topk)
         val width = context / bs
-        val model = cfg.toDecodeModelShape(numBlocks = 1 + width, blockSize = bs)
+        val model = cfg.toDecodeModelShape(numBlocks = 1 + width, blockSize = bs, kvDtype = kvDtype)
         val weights: List<FloatArray> = run {
             val rng = Random(20261223)
             HfDecoderGraph.weightSlots(cfg).map { slot ->
@@ -75,30 +75,40 @@ class PjrtNemoChonkDsaTest {
             val nTok = if (kind == DecodeGraphKind.DECODE) 1 else nTokPrefill
             val rnd = Random(7)
             val toks = IntArray(nTok) { rnd.nextInt(31) }
-            fun rows(f: (Int) -> Int, pad: Int) = FloatArray(t) { j ->
+            fun rowsI(f: (Int) -> Int, pad: Int) = IntArray(t) { j ->
                 val off = j - (t - nTok)
-                if (off < 0) pad.toFloat() else f(off).toFloat()
+                if (off < 0) pad else f(off)
             }
-            val scheduler = listOf(
-                rows({ toks[it] }, 0),
-                rows({ it }, 0),
-                FloatArray(width) { table[it].toFloat() },
-                floatArrayOf(nTok.toFloat()),
-                rows({ table[it / bs] * bs + it % bs }, -1),
+            // The interpreter float-encodes integers; runOnHost stages them typed.
+            val schedHost = listOf<Any>(
+                rowsI({ toks[it] }, 0),
+                rowsI({ it }, 0),
+                table,
+                intArrayOf(nTok),
+                rowsI({ table[it / bs] * bs + it % bs }, -1),
             )
-            val pools = listOf(
-                FloatArray((1 + width) * bs * 1 * 8),
-                FloatArray((1 + width) * bs * 1 * 8),
-                FloatArray((1 + width) * bs * 1 * 4),
-            )
-            val ins = scheduler + pools + weights
-            val want = DxirInterpreter.evalFunction(fn, ins)
+            val schedInterp = schedHost.map { a -> FloatArray((a as IntArray).size) { a[it].toFloat() } }
+            val poolSizes = listOf((1 + width) * bs * 1 * 8, (1 + width) * bs * 1 * 8, (1 + width) * bs * 1 * 4)
+            // The interpreter reads widened values; the device stages the fp8 KV pools as
+            // codes (the indexer keys stay f32).
+            val poolsInterp = poolSizes.map { FloatArray(it) }
+            val poolsHost: List<Any> = if (kvDtype == F32) {
+                poolsInterp
+            } else {
+                listOf(ByteArray(poolSizes[0]), ByteArray(poolSizes[1]), poolsInterp[2])
+            }
+            val want = DxirInterpreter.evalFunction(fn, schedInterp + poolsInterp + weights)
             TestBackend.session().use { s ->
-                val got = s.runOn(fn, ins)
+                val got = s.runOnHost(fn, schedHost + poolsHost + weights)
                 var worst = 0f
                 for ((i, w) in want.withIndex()) {
+                    val g = when (val gi = got[i]) {
+                        is FloatArray -> gi
+                        is ByteArray -> FloatArray(gi.size) { io.tlaloc.core.f8e4m3fnToFloat(gi[it]) }
+                        else -> error("unexpected output ${gi::class}")
+                    }
                     val scale = maxOf(1f, w.maxOf { abs(it) })
-                    for (j in w.indices) worst = maxOf(worst, abs(got[i][j] - w[j]) / scale)
+                    for (j in w.indices) worst = maxOf(worst, abs(g[j] - w[j]) / scale)
                 }
                 println("[pjrt-nemochonk-dsa] $label $kind: worst relative error $worst over logits and ${want.size - 1} pools")
                 assertTrue(worst <= tol, "$label $kind: worst relative error $worst > $tol")
@@ -117,5 +127,13 @@ class PjrtNemoChonkDsaTest {
         assumeTrue(TestBackend.deviceAvailable, TestBackend.noDevice)
         // 256 positions, top_k 16, a 128-token prefill: the keep mask and MQA at scale.
         runCase(context = 256, topk = 16, nTokPrefill = 128, label = "ctx256")
+    }
+
+    @Test
+    fun theDsaLayerRunsWithFp8KvPools() {
+        assumeTrue(TestBackend.deviceAvailable, TestBackend.noDevice)
+        // The KV pools in e4m3 (the fork's fp8 KV cache): writes clamp+round, attention
+        // widens; device and interpreter round identically.
+        runCase(context = 32, topk = 4, nTokPrefill = 10, label = "fp8kv", kvDtype = io.tlaloc.core.F8E4M3FN)
     }
 }

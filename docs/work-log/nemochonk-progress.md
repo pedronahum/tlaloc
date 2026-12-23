@@ -434,8 +434,26 @@ gathered decode form:
 DSA: the plain StableHLO forms (weighted INDEXER_TOPK at chunk=1 + PAGED_ATTENTION with
 the per-token keep mask) verified at prefill scale — a 256-position context, top_k 16,
 a 128-token prefill chunk (PjrtNemoChonkDsaTest.theDsaLayerScalesToAPrefillChunk).
-STILL OPEN in item 4: the fused CUDA paths — the weighted INDEXER_TOPK kernel and the
-fp8 indexer/KV quantization (with item 5).
+
+### Fused CUDA paths (item 4 complete)
+
+`tlaloc_indexer_topk` (triton/kernels/indexer.cu) carries the optional per-head weights
+(`Shape.weights [R,H]`, applied AFTER the relu) in BOTH scorers — the f32 CUDA-core
+ScoreKernel and the bf16 tensor-core ScoreKernelBf16 (the two rows' weights per warp).
+The FFI handler accepts the 5th operand; the emitter's fused guard lifted (weights f32);
+the DSA emission marks FUSED_KERNEL under cudaKernels. Rebuilt libtlaloc_kernels.so
+(nvcc in the Triton container, sm_121a).
+
+fp8 KV: the DSA layer runs with e4m3 KV pools (kvDtype = F8E4M3FN) — KV_CACHE_WRITE
+clamps+rounds, PAGED_ATTENTION widens; device parity vs the interpreter. The indexer
+keys stay f32 (the fp8 indexer quantization is item 5).
+
+Verified: PjrtDsaIndexerTopkTest — the fused kernel's keep masks EXACT vs the reference
+on the f32 scorer (mixed lengths, ties, negative weights, C=4096 fast select); the bf16
+scorer (128 query rows) keeps the exact count and 99.2% mask overlap (bf16 rounds q/k,
+so only near-ties at the threshold flip — a wrong weight order would flip most).
+PjrtNemoChonkDsaTest fp8-KV case green; PjrtFusedSparseAttentionTest (Qwen4) regression
+green. REMAINING (item 5): the fp8 indexer quantization + MXFP4→NVFP4 + MTP.
 
 Verified: PjrtNemoChonkMoeTest prefill cases (64×4 = 256 pairs while-loop + ragged-dot;
 128×2 the real model's chunk shape) on the GB10 against the interpreter; SwiGLU
