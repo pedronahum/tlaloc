@@ -192,6 +192,7 @@ data class NemoChonkConfig(
             family = HfModelFamily.NemoChonk,
             hiddenAct = ffnType,
             layers = specs,
+            checkpointLayerIndices = checkpointLayerIndices(),
             weightDType = io.tlaloc.core.BF16,
             linearAttention = LinearAttentionConfig(
                 numKeyHeads = gdp.nQkHeads,

@@ -100,12 +100,20 @@ class HfCheckpoint private constructor(
      * That is sound because both are `[vocab, hidden]` (the head is `x @ E^T`,
      * the lookup is `E[token]`).
      */
-    fun resolveName(role: DecoderWeightRole): String =
-        if ((role == DecoderWeightRole.LmHead || role == DecoderWeightRole.DraftHead) && tiedEmbeddings) {
+    fun resolveName(role: DecoderWeightRole): String {
+        val name = if ((role == DecoderWeightRole.LmHead || role == DecoderWeightRole.DraftHead) && tiedEmbeddings) {
             HfDecoderNames.hfName(DecoderWeightRole.EmbedTokens, config.family)
         } else {
             HfDecoderNames.hfName(role, config.family)
         }
+        // NemoChonk's layers.N indices are the hybrid pattern's character positions, not the
+        // physical layer index (the MoE sublayer shares its mixer's index).
+        if (config.family == HfModelFamily.NemoChonk && role is DecoderWeightRole.Layer && config.checkpointLayerIndices.isNotEmpty()) {
+            val ci = config.checkpointLayerIndices[role.layer]
+            return "layers.$ci." + name.substringAfter("layers.${role.layer}.")
+        }
+        return name
+    }
 
     /**
      * The file tensors of a stacked expert role ([DecoderLayerPart.isExperts])
@@ -124,6 +132,12 @@ class HfCheckpoint private constructor(
         val m = config.moe ?: return null
         // `...mlp.experts.gate_up_proj` -> `...mlp.experts.`, for a layer of the model or of the MTP head.
         val base = stacked.substringBeforeLast("experts.") + "experts."
+        // NemoChonk stores one up-only w1 (squared-ReLU, no gate) and w2 per expert.
+        if (config.family == HfModelFamily.NemoChonk) {
+            return (0 until m.numExperts).map { e ->
+                if (part == DecoderLayerPart.EXPERTS_GATE_UP) "$base$e.w1.weight" else "$base$e.w2.weight"
+            }
+        }
         return (0 until m.numExperts).flatMap { e ->
             if (part == DecoderLayerPart.EXPERTS_GATE_UP) {
                 listOf("$base$e.gate_proj.weight", "$base$e.up_proj.weight")
@@ -223,16 +237,26 @@ class HfCheckpoint private constructor(
 
     /** [nvfp4] for one file tensor by name (an expert part of [expertParts]). */
     fun nvfp4Named(name: String): Nvfp4Quantizer.Quantized? {
-        if (name !in weights.names || quantFormat(name) != QuantFormat.NVFP4) return null
+        if (name !in weights.names) return null
         val base = name.removeSuffix(".weight")
-        return Nvfp4Quantizer.Quantized(
-            weights.load(name).bytes(),
-            weights.load("$base.weight_scale").bytes(),
-            weights.load("$base.weight_scale_2").toF32Array()[0],
-        )
+        return when (quantFormat(name)) {
+            QuantFormat.NVFP4 -> Nvfp4Quantizer.Quantized(
+                weights.load(name).bytes(),
+                weights.load("$base.weight_scale").bytes(),
+                weights.load("$base.weight_scale_2").toF32Array()[0],
+            )
+            // NemoChonk's MXFP4 experts convert to NVFP4 for the fused experts (item 5).
+            QuantFormat.MXFP4 -> {
+                val codes = weights.load(name)
+                val rows = codes.dims[0]
+                val cols = 2 * codes.dims[1]
+                Mxfp4.toNvfp4(codes.bytes(), weights.load("$base.weight_scale").bytes(), rows, cols)
+            }
+            else -> null
+        }
     }
 
-    private enum class QuantFormat { FP8_TENSOR, FP8_BLOCK, NVFP4 }
+    private enum class QuantFormat { FP8_TENSOR, FP8_BLOCK, NVFP4, MXFP4, MXFP8 }
 
     private fun quantFormat(name: String): QuantFormat? {
         if (!name.endsWith(".weight")) return null
@@ -241,12 +265,15 @@ class HfCheckpoint private constructor(
             "F8_E4M3" -> when {
                 "$base.weight_scale" in weights.names -> QuantFormat.FP8_TENSOR
                 "$base.weight_scale_inv" in weights.names -> QuantFormat.FP8_BLOCK
-                else -> throw JsonException("HfCheckpoint: '$name' is fp8 with no weight_scale or weight_scale_inv beside it")
+                // NemoChonk's MXFP8 trunk: e4m3 codes with a ue8m0 scale per 32 (qscale_weight).
+                "$base.qscale_weight" in weights.names -> QuantFormat.MXFP8
+                else -> throw JsonException("HfCheckpoint: '$name' is fp8 with no weight_scale, weight_scale_inv or qscale_weight beside it")
             }
-            "U8" -> if ("$base.weight_scale" in weights.names && "$base.weight_scale_2" in weights.names) {
-                QuantFormat.NVFP4
-            } else {
-                throw JsonException("HfCheckpoint: '$name' is U8 without NVFP4's weight_scale and weight_scale_2 beside it")
+            "U8" -> when {
+                "$base.weight_scale" in weights.names && "$base.weight_scale_2" in weights.names -> QuantFormat.NVFP4
+                // NemoChonk's MXFP4 experts: packed e2m1 with a ue8m0 scale per 32, no tensor scale.
+                "$base.weight_scale" in weights.names -> QuantFormat.MXFP4
+                else -> throw JsonException("HfCheckpoint: '$name' is U8 without NVFP4's weight_scale and weight_scale_2, or MXFP4's weight_scale, beside it")
             }
             else -> null
         }
@@ -304,6 +331,31 @@ class HfCheckpoint private constructor(
                     val b = c[o * (cols / 2) + i / 2].toInt()
                     val code = if (i % 2 == 0) b and 0xF else (b ushr 4) and 0xF
                     io.tlaloc.core.f4e2m1ToFloat(code) * io.tlaloc.core.f8e4m3fnToFloat(sb[o * groups + i / 16]) * g
+                }
+            }
+            QuantFormat.MXFP4 -> {
+                // NemoChonk's routed experts: packed e2m1 (even element low nibble) + ue8m0 per 32.
+                cols = 2 * codes.dims[1]
+                val s = weights.load("$base.weight_scale")
+                require(s.dims[1] * Mxfp4.GROUP == cols) {
+                    "HfCheckpoint: '$base.weight_scale' has ${s.dims[1]} groups for $cols columns (MXFP4 scales per ${Mxfp4.GROUP})"
+                }
+                out = Mxfp4.dequantize(codes.bytes(), s.bytes(), rows, cols)
+            }
+            QuantFormat.MXFP8 -> {
+                // NemoChonk's MXFP8 trunk/shared/dense: e4m3 codes + ue8m0 per 32 (qscale_weight).
+                cols = codes.dims[1]
+                val c = codes.bytes()
+                val s = weights.load("$base.qscale_weight")
+                val groups = s.dims[1]
+                require(groups * Mxfp4.GROUP == cols) {
+                    "HfCheckpoint: '$base.qscale_weight' has $groups groups for $cols columns (MXFP8 scales per ${Mxfp4.GROUP})"
+                }
+                val sb = s.bytes()
+                out = FloatArray(rows * cols) { k ->
+                    val o = k / cols
+                    val i = k % cols
+                    io.tlaloc.core.f8e4m3fnToFloat(c[k]) * Mxfp4.scale(sb[o * groups + i / Mxfp4.GROUP].toInt() and 0xFF)
                 }
             }
         }
@@ -398,7 +450,7 @@ class HfCheckpoint private constructor(
                 // dynamic-activation quantization the graph runs.
                 for (p in parts) {
                     val base = p.removeSuffix(".weight")
-                    expected += listOf("$base.weight_scale", "$base.weight_scale_2", "$base.weight_scale_inv", "$base.input_scale").filter { it in weights.names }
+                    expected += listOf("$base.weight_scale", "$base.weight_scale_2", "$base.weight_scale_inv", "$base.input_scale", "$base.qscale_weight").filter { it in weights.names }
                 }
                 continue
             }
@@ -417,7 +469,7 @@ class HfCheckpoint private constructor(
             }
             // A quantized weight's scales are read with it; input_scale is inert (above).
             val base = name.removeSuffix(".weight")
-            expected += listOf("$base.weight_scale", "$base.weight_scale_2", "$base.weight_scale_inv", "$base.input_scale").filter { it in weights.names }
+            expected += listOf("$base.weight_scale", "$base.weight_scale_2", "$base.weight_scale_inv", "$base.input_scale", "$base.qscale_weight").filter { it in weights.names }
         }
         // A tied checkpoint's stored copy of the head is accounted for by
         // verifyTiedHead, not left over.

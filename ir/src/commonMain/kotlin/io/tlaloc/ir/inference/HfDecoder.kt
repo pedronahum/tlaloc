@@ -882,6 +882,12 @@ sealed class HfModelFamily(
     open val modelPrefix: String = "model."
 
     /**
+     * The checkpoint spelling of a global (non-layer) role, or null for the HF default
+     * ([HfDecoderNames.hfName]). NemoChonk's Megatron globals (tok_embeddings / output).
+     */
+    open fun globalName(role: DecoderWeightRole): String? = null
+
+    /**
      * The dtype the decode graph stages this family's weights in. F32 for
      * the families small enough to widen; BF16 where the f32 copy would not
      * fit the device.
@@ -1596,6 +1602,14 @@ sealed class HfModelFamily(
      */
     data object NemoChonk : HfModelFamily("nemochonk", setOf("NemoChonkForCausalLM"), setOf("nemochonk")) {
         override val defaultWeightDType: DType = BF16
+        // Megatron layout: no `model.` prefix, and the globals are tok_embeddings / norm / output.
+        override val modelPrefix: String = ""
+        override fun globalName(role: DecoderWeightRole): String? = when (role) {
+            DecoderWeightRole.EmbedTokens -> NemoChonkNames.EMBED_TOKENS
+            DecoderWeightRole.FinalNorm -> NemoChonkNames.FINAL_NORM
+            DecoderWeightRole.LmHead, DecoderWeightRole.DraftHead -> NemoChonkNames.LM_HEAD
+            else -> null
+        }
         override val defaultLayer: DecoderLayerSpec =
             DecoderLayerSpec(mixer = TokenMixer.GATED_DELTA_NET, mlp = MlpKind.MOE, gatedResidual = true)
         override val extraKeys: Set<String> = setOf(
@@ -1646,6 +1660,13 @@ sealed class HfModelFamily(
             DecoderLayerPart.SHARED_GATE_PROJ -> "shared_experts.gate_proj.weight"
             DecoderLayerPart.SHARED_UP_PROJ -> "shared_experts.w1.weight"
             DecoderLayerPart.SHARED_DOWN_PROJ -> "shared_experts.w2.weight"
+            // The routed experts are stored per expert (experts.N.w1/w2); these stacked
+            // names are absent from the file, so expertParts resolves the per-expert tensors.
+            DecoderLayerPart.EXPERTS_GATE_UP -> "experts.gate_up_proj"
+            DecoderLayerPart.EXPERTS_DOWN -> "experts.down_proj"
+            // The dense squared-ReLU FFN (no gate): ffn.ffn.w1 (up) / w2 (down).
+            DecoderLayerPart.UP_PROJ -> "ffn.ffn.w1.weight"
+            DecoderLayerPart.DOWN_PROJ -> "ffn.ffn.w2.weight"
             else -> super.leaf(part)
         }
     }
@@ -1883,6 +1904,12 @@ data class HfDecoderConfig(
      * first [numLayers] entries, which is how a reduced model is made.
      */
     val layers: List<DecoderLayerSpec>? = null,
+    /**
+     * The checkpoint's `layers.N` index of each physical layer, when it differs from the
+     * physical index (NemoChonk: the indices are the hybrid pattern's character positions,
+     * the MoE sublayer sharing its mixer's index). Empty = contiguous (the physical index).
+     */
+    val checkpointLayerIndices: List<Int> = emptyList(),
     /**
      * `final_logit_softcapping`: the logits become `cap * tanh(z / cap)`,
      * where `z` is the head's output times [logitMultiplier].
@@ -2575,8 +2602,10 @@ object HfDecoderNames {
         family.leaf(part)
 
     /** The full HF tensor name for a role. */
-    fun hfName(role: DecoderWeightRole, family: HfModelFamily = HfModelFamily.Llama): String =
-        when (role) {
+    fun hfName(role: DecoderWeightRole, family: HfModelFamily = HfModelFamily.Llama): String {
+        // A family with its own spelling of the global tensors (NemoChonk's Megatron names).
+        family.globalName(role)?.let { return it }
+        return when (role) {
             DecoderWeightRole.EmbedTokens -> "${family.modelPrefix}embed_tokens.weight"
             DecoderWeightRole.FinalNorm -> "${family.modelPrefix}norm.weight"
             DecoderWeightRole.LmHead, DecoderWeightRole.DraftHead -> LM_HEAD
@@ -2591,6 +2620,7 @@ object HfDecoderNames {
             is DecoderWeightRole.LoopRes -> "$LOOPRES_PREFIX${role.part.leaf}"
             is DecoderWeightRole.LoopResQuery -> "$LOOPRES_PREFIX${if (role.up) "B_q" else "A_q"}.${role.site}"
         }
+    }
 
     /** How [HfCheckpoint] names a DFlash2 draft's tensors, which sit in a checkpoint of their own. */
     const val DRAFT_PREFIX: String = "draft/"

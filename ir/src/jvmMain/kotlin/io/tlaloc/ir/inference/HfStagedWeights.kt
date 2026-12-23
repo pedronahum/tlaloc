@@ -134,8 +134,8 @@ object HfStagedWeights {
                 }
                 transpose(data, fileDims[0], fileDims[1])
             } else if (isConvKernel(role)) {
-                // [C, 1, K] -> [K, C]: the middle axis is 1, so this is a transpose of [C, K].
-                transpose(data, fileDims[0], fileDims[2])
+                // [C, 1, K] (GDN/PLE) or [C, K] (NemoChonk) -> [K, C].
+                transpose(data, fileDims[0], fileDims.last())
             } else {
                 data
             }
