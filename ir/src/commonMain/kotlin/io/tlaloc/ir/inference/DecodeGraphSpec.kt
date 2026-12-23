@@ -300,6 +300,10 @@ data class DecodeGraphSpec(
      * records from there (base = this step's target, count = accepted + 1). A prefill
      * call applies them at the base and leaves its last states there. A sequence holds
      * two state slots; `stateSlots` is its base.
+     *
+     * A Gated DeltaProduct layer's recurrent records span its sub-steps
+     * ([LinearStatePool.numHouseholder]): its `count` is `(accepted + 1) * numHouseholder`
+     * (the conv records stay per token, their count `accepted + 1`).
      */
     val stateCommitType: DxirType get() = DxirType(I32, listOf(bucket.batch, 3))
 
@@ -316,10 +320,15 @@ data class DecodeGraphSpec(
     val mtpHiddenRecordsType: DxirType
         get() = DxirType(F32, listOf(model.linearState!!.numSlots, recordTokens, 1, model.residualStreams * model.hiddenSize))
 
-    /** `[numSlots, 1 + mtpDraftTokens, valueHeads, keyDim + valueDim + 4]` f32: each slot's Gated DeltaNet records. */
+    /**
+     * `[numSlots, (1 + mtpDraftTokens) * numHouseholder, valueHeads, keyDim + valueDim + 4]`
+     * f32: each slot's Gated DeltaNet records. A Gated DeltaProduct layer
+     * ([LinearStatePool.numHouseholder] > 1) runs the rule per sub-step, so its records
+     * span `numHouseholder` rows per verified token; the commit `count` is in sub-steps.
+     */
     val recurrentRecordsType: DxirType
         get() = model.linearState!!.let { ls ->
-            DxirType(F32, listOf(ls.numSlots, recordTokens, ls.valueHeads, io.tlaloc.ir.GatedDeltaRuleAttrs.recordWidth(ls.keyDim, ls.valueDim)))
+            DxirType(F32, listOf(ls.numSlots, recordTokens * ls.numHouseholder, ls.valueHeads, io.tlaloc.ir.GatedDeltaRuleAttrs.recordWidth(ls.keyDim, ls.valueDim)))
         }
 
     /**

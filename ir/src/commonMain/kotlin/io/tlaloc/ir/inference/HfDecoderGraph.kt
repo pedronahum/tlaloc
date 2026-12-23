@@ -2080,9 +2080,19 @@ object HfDecoderGraph {
                                     stateIn, tokenSlots!!, positions2!!,
                                     { xx, gain, dims -> rmsNorm(xx, gain, dims) },
                                     cudaKernels = m.cudaKernels,
+                                    commit = commitOf("recurrentRecords$l"),
+                                    convCommit = commitOf("convRecords$l"),
                                 )
                                 poolOuts += op(OpKind.CONCAT, listOf(net.qConv, net.kConv, net.vConv), convIn.type, attrs = mapOf("dimension" to 2))
                                 poolOuts += net.state
+                                // The three convs share one records pool as channel ranges, as the conv pool does.
+                                if (net.qConvRecords != null) {
+                                    extraOut["convRecords$l"] = op(
+                                        OpKind.CONCAT, listOf(net.qConvRecords!!, net.kConvRecords!!, net.vConvRecords!!),
+                                        extraIn.getValue("convRecords$l").type, attrs = mapOf("dimension" to 2),
+                                    )
+                                }
+                                net.stateRecords?.let { extraOut["recurrentRecords$l"] = it }
                                 net.out
                             }
                             else -> throw IllegalArgumentException(
@@ -3303,6 +3313,8 @@ object HfDecoderGraph {
         rmsNorm: (DxirNode, DxirNode?, List<Int>) -> DxirNode,
         cudaKernels: Boolean = false,
         unpack: (DxirNode) -> DxirNode = { it },
+        commit: StateCommit? = null,
+        convCommit: StateCommit? = null,
     ): GdpMixerOut = with(bld) {
         val la = config.linearAttention!!
         val nhh = la.numHouseholder
@@ -3325,22 +3337,22 @@ object HfDecoderGraph {
             val invB = op(OpKind.BROADCAST, listOf(inv), x.type, attrs = mapOf("broadcast_dimensions" to dims.indices.toList()))
             return op(OpKind.MUL, listOf(x, invB), x.type)
         }
-        fun convProj(part: DecoderLayerPart, convPart: DecoderLayerPart, width: Int, convIn: DxirNode): Pair<DxirNode, DxirNode> {
+        fun convProj(part: DecoderLayerPart, convPart: DecoderLayerPart, width: Int, convIn: DxirNode): Triple<DxirNode, DxirNode, DxirNode?> {
             val p = proj(hn, w(part), width, F32)
             val x3 = rs(unpack(p), listOf(b, t, width))
-            val c = causalConv(bld, x3, f32(w(convPart)), convIn, tokenSlots, positions, null, cudaKernels, silu = true)
-            return c.result(0) to c.result(1)
+            val c = causalConv(bld, x3, f32(w(convPart)), convIn, tokenSlots, positions, convCommit, cudaKernels, silu = true)
+            return Triple(c.result(0), c.result(1), if (convCommit != null) c.result(2) else null)
         }
 
         // q [b,t,hk,dk]: l2norm + 1/sqrt(dk) scale.
-        val (qConvolved, qPool) = convProj(DecoderLayerPart.GDP_Q_PROJ, DecoderLayerPart.GDP_Q_CONV1D, hk * dk, qConvIn)
+        val (qConvolved, qPool, qConvRec) = convProj(DecoderLayerPart.GDP_Q_PROJ, DecoderLayerPart.GDP_Q_CONV1D, hk * dk, qConvIn)
         val q4 = rs(qConvolved, listOf(b, t, hk, dk))
         val qn = op(OpKind.MUL, listOf(l2normLast(q4), const((1.0 / sqrt(dk.toDouble())).toFloat(), q4.type)), q4.type)
         // k [b,t,nhh,hk,dk]: l2norm per head.
-        val (kConvolved, kPool) = convProj(DecoderLayerPart.GDP_K_PROJ, DecoderLayerPart.GDP_K_CONV1D, hk * nhh * dk, kConvIn)
+        val (kConvolved, kPool, kConvRec) = convProj(DecoderLayerPart.GDP_K_PROJ, DecoderLayerPart.GDP_K_CONV1D, hk * nhh * dk, kConvIn)
         val kn = l2normLast(rs(kConvolved, listOf(b, t, nhh, hk, dk)))
         // v [b,t,nhh,hv,dv].
-        val (vConvolved, vPool) = convProj(DecoderLayerPart.GDP_V_PROJ, DecoderLayerPart.GDP_V_CONV1D, hv * nhh * dv, vConvIn)
+        val (vConvolved, vPool, vConvRec) = convProj(DecoderLayerPart.GDP_V_PROJ, DecoderLayerPart.GDP_V_CONV1D, hv * nhh * dv, vConvIn)
         val v5 = rs(vConvolved, listOf(b, t, nhh, hv, dv))
         // beta [b,t,nhh,hv] = sigmoid(w_beta x).
         val bProj = proj(hn, w(DecoderLayerPart.GDP_W_BETA), hv * nhh, F32)
@@ -3365,7 +3377,13 @@ object HfDecoderGraph {
         val g = op(OpKind.NEG, listOf(op(OpKind.MUL, listOf(rate, softplus), tH)), tH)
 
         // The DeltaProduct recurrence: nhh sub-steps per token over the existing delta rule.
-        val (ruleOut, newState) = gatedDeltaProduct(qn, kn, v5, g, beta, stateIn, tokenSlots, positions, nhh)
+        // With a commit, the records span the sub-steps (nhh rows per verified token).
+        val (ruleOut, newState, stateRec) = if (commit != null) {
+            gatedDeltaProductCommitted(qn, kn, v5, g, beta, stateIn, tokenSlots, positions, nhh, commit.rows, commit.records, commit.mode)
+        } else {
+            val (o, s) = gatedDeltaProduct(qn, kn, v5, g, beta, stateIn, tokenSlots, positions, nhh)
+            Triple(o, s, null)
+        }
 
         // Gated RMSNorm per value head, GATE BEFORE NORM (the fork's RMSNormGated with
         // norm_before_gate=False): rmsnorm(out * silu(wo_gate x)), the gain [Hv*Dv] one
@@ -3391,7 +3409,7 @@ object HfDecoderGraph {
         )
         val normed = op(OpKind.MUL, listOf(scaled, rs(gainB, listOf(r * hv, dv))), tHead)
         val out = proj(rs(normed, listOf(r, hv * dv)), w(DecoderLayerPart.GDP_OUT_PROJ), config.hiddenSize, F32)
-        GdpMixerOut(out, qPool, kPool, vPool, newState)
+        GdpMixerOut(out, qPool, kPool, vPool, newState, qConvRec, kConvRec, vConvRec, stateRec)
     }
 
     /**
@@ -3428,13 +3446,21 @@ private class DeltaNetOut(
     val outScaleB: DxirNode? = null,
 )
 
-/** A NemoChonk GDP mixer's output and updated pools: three conv pools (q/k/v) + the recurrent state. */
+/**
+ * A NemoChonk GDP mixer's output and updated pools: three conv pools (q/k/v) + the
+ * recurrent state; with a commit, the conv records (per token) and the recurrent
+ * records (per sub-step, [gatedDeltaProductCommitted]).
+ */
 private class GdpMixerOut(
     val out: DxirNode,
     val qConv: DxirNode,
     val kConv: DxirNode,
     val vConv: DxirNode,
     val state: DxirNode,
+    val qConvRecords: DxirNode? = null,
+    val kConvRecords: DxirNode? = null,
+    val vConvRecords: DxirNode? = null,
+    val stateRecords: DxirNode? = null,
 )
 
 private data class PendingInject(

@@ -33,6 +33,13 @@ data class LinearStatePool(
     val keyDim: Int,
     val valueDim: Int,
     val recurrentDtype: DType = F32,
+    /**
+     * NemoChonk's Gated DeltaProduct sub-steps per token ([LinearAttentionConfig.numHouseholder]):
+     * the delta rule runs this many times per token, so a speculative entry's recurrent
+     * records span [numHouseholder] rows per verified token (the conv records stay per token).
+     * 1 = a plain Gated DeltaNet.
+     */
+    val numHouseholder: Int = 1,
 ) {
     init {
         require(layers.isNotEmpty() && layers == layers.sorted().distinct() && layers.first() >= 0) {
@@ -48,6 +55,7 @@ data class LinearStatePool(
         require(recurrentDtype == F32 || recurrentDtype == BF16) {
             "LinearStatePool: the recurrent state is f32 or bf16, got $recurrentDtype"
         }
+        require(numHouseholder >= 1) { "LinearStatePool: numHouseholder >= 1, got $numHouseholder" }
     }
 
     val convStateType: DxirType get() = DxirType(F32, listOf(numSlots, convKernel - 1, convChannels))

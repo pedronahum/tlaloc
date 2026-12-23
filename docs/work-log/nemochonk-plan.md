@@ -3,9 +3,10 @@
 > ## ⚠️ STATUS: WORK IN PROGRESS — NOT YET SERVABLE
 >
 > This branch is a **work in progress**. NemoChonk does **not** yet run end-to-end in
-> tlaloc; the graph is not wired into the decode build and there is no serving artifact,
-> gate, or quality certificate. Do **not** treat it as a supported model. It is pushed
-> for safekeeping (2026-12-19); resume from the checklist below.
+> tlaloc: the wide-residual GDP layers are wired into the decode build (2026-12-23), but
+> the DSA mixers and MoE/dense sublayers are refused by name, and there is no serving
+> artifact, gate, or quality certificate. Do **not** treat it as a supported model.
+> Resume from the checklist below.
 >
 > **Done & verified** (tests green; see `nemochonk-progress.md` for commits):
 > - Feasibility + ground-truth inventory; GDP Householder study **resolved** (it is the
@@ -21,10 +22,15 @@
 >   (host + **GB10 device parity**, decode path); `gatedDeltaProductMixer` function (compiles).
 >
 > **Required to finish (in order):**
-> 1. **Build integration** — wire `gatedDeltaProductMixer` + the wide-residual reader/writer
->    into the `HfDecoderGraph.build` layer loop (reader→mixer→writer per heterogeneous layer),
->    the GDP/DSA **state pools**, and the **commit/records (speculation)** path; a full GDP
->    mixer parity test (host + device).
+> 1. ~~**Build integration**~~ **DONE 2026-12-23** (a99abd9e, cccdfbf8 + the commit/records
+>    commit): wide-residual reader→norm→GDP mixer→writer in the layer loop, the readout
+>    tail (`WideResidualReadout`), the GDP conv/state pools (three convs in one wide pool),
+>    the sub-step expansion, and the committed recurrence (`gatedDeltaProductCommitted`,
+>    records span `nhh`/token; serving-side count application lands with MTP, item 5).
+>    Host + GB10 device parity green. DSA state pools land with item 2. The checkpoint is
+>    downloaded + verified (`~/.cache/tlaloc-checkpoints/nemochonk`); it corrected the conv
+>    layout `[C,K]`, the gated-norm gain `[Hv*Dv]` (gate-then-norm), and the layer-index
+>    scheme (`checkpointLayerIndices()`).
 > 2. **DSA mixer emission** — indexer projections + top-2048 selection + sparse-MQA attention.
 > 3. **Latent-MoE + dense sublayer emission** — latent down/up/norm + squared-ReLU experts +
 >    shared expert + shortcut MoE; dense squared-ReLU FFN.

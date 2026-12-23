@@ -331,6 +331,28 @@ Tests updated: NemoChonkConfigTest gains the index-mapping test (DSA indices mat
 checkpoint) and the corrected conv/o_norm dim assertions; the graph + device parity tests
 re-run green with the gate-then-norm arithmetic.
 
+### Commit/records (speculation) path — item 1 complete
+
+`gatedDeltaProductCommitted` (NemoChonkOps): the committed delta rule over the expanded
+sub-steps — records `[S, R, Hv, Dk+Dv+4]` span `nhh` rows per verified token, the commit
+`count` is in sub-steps. The expansion is shared with the plain form
+(`gdpExpandedOperands`/`gdpLastSubstep`). The mixer takes `commit`/`convCommit`
+(`StateCommit`), the three conv record slices re-concatenate into the one conv records
+pool (as the conv pool does), and `GdpMixerOut` carries the records; the build branch
+passes `commitOf(...)` and writes `extraOut` under the spec's record-pool names.
+`LinearStatePool.numHouseholder` sizes the spec's `recurrentRecordsType`
+(`recordTokens * nhh`; conv records stay per token); `stateCommitType` documents the
+serving-side count `(accepted + 1) * nhh` (the application itself lands with MTP, item 5).
+
+Verified: `NemoChonkGdpCommittedTest` against a Double reference of the fork loop —
+RECORDS writes the starting state at the target + one (k, kv, g) record per sub-step;
+applying c records reproduces the state after c sub-steps (rollback to any boundary,
+c = 1, nhh, te-1, te); a FINAL continuation with count = nhh resumes after one accepted
+token. `PjrtNemoChonkGdpTest` committed case: device vs interpreter worst rel error
+1.5e-8 over out/state/records. `HfNemoChonkGraphTest` gains the speculative record-sizing
+assertion ((1+2 drafts)×3 = 9 rows). Snapshot ordering matters: the expanded op runs
+(token, sub-step, head), so record idx = (t·nhh + j)·Hv + h.
+
 ### Graph emission design (the next build)
 The graph reads weights via `weightSlotSources(config)` → `DecoderWeightRole.Layer(l, part)`
 → `family.leaf(part)`. For NemoChonk:

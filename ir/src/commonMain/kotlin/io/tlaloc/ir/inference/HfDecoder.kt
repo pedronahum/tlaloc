@@ -2119,6 +2119,7 @@ data class HfDecoderConfig(
             keyDim = la.keyHeadDim,
             valueDim = la.valueHeadDim,
             recurrentDtype = recurrentDtype,
+            numHouseholder = nhh,
         )
     }
 

@@ -1,12 +1,17 @@
 package io.tlaloc.runtime.pjrt
 
 import io.tlaloc.core.F32
+import io.tlaloc.core.I32
+import io.tlaloc.ir.DxirBuilder
 import io.tlaloc.ir.DxirFunction
+import io.tlaloc.ir.DxirType
+import io.tlaloc.ir.GatedDeltaRuleAttrs
 import io.tlaloc.ir.inference.DecodeBucket
 import io.tlaloc.ir.inference.DecodeGraphKind
 import io.tlaloc.ir.inference.HfDecoderConfig
 import io.tlaloc.ir.inference.HfDecoderGraph
 import io.tlaloc.ir.inference.NemoChonkConfig
+import io.tlaloc.ir.inference.gatedDeltaProductCommitted
 import io.tlaloc.ir.passes.DxirInterpreter
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.math.abs
@@ -87,6 +92,52 @@ class PjrtNemoChonkGdpTest {
             FloatArray(p.type.dims.fold(1) { a, b -> a * b })
         }
         return scheduler + pools + weights
+    }
+
+    /** The committed recurrence (records span the sub-steps) on the device against the interpreter. */
+    @Test
+    fun theCommittedGdpRecurrenceRunsOnTheDeviceAsTheInterpreter() {
+        assumeTrue(TestBackend.deviceAvailable, TestBackend.noDevice)
+        val hk = 2; val hv = 2; val dk = 8; val dv = 4; val t = 2; val nhh = 3
+        val s = 3; val te = t * nhh; val width = dk + dv + 4
+        val fn = DxirBuilder.function("gdpCommit") {
+            val ps = listOf(
+                param("q", DxirType(F32, listOf(1, t, hk, dk))),
+                param("k", DxirType(F32, listOf(1, t, nhh, hk, dk))),
+                param("v", DxirType(F32, listOf(1, t, nhh, hv, dv))),
+                param("g", DxirType(F32, listOf(1, t, hv))),
+                param("beta", DxirType(F32, listOf(1, t, nhh, hv))),
+                param("state", DxirType(F32, listOf(s, hv, dk, dv))),
+                param("slots", DxirType(I32, listOf(1, t))),
+                param("pos", DxirType(I32, listOf(1, t))),
+                param("commit", DxirType(I32, listOf(1, 3))),
+                param("records", DxirType(F32, listOf(s, te, hv, width))),
+            )
+            val (out, st, rec) = gatedDeltaProductCommitted(
+                ps[0], ps[1], ps[2], ps[3], ps[4], ps[5], ps[6], ps[7], nhh, ps[8], ps[9],
+                GatedDeltaRuleAttrs.Commit.RECORDS,
+            )
+            listOf(out, st, rec)
+        }
+        val rnd = Random(11)
+        fun f(n: Int, scale: Float) = FloatArray(n) { scale * (rnd.nextFloat() - 0.5f) }
+        val ins = listOf(
+            f(t * hk * dk, 0.4f), f(t * nhh * hk * dk, 0.4f), f(t * nhh * hv * dv, 1f),
+            f(t * hv, 0.1f), f(t * nhh * hv, 0.8f), f(s * hv * dk * dv, 0.5f),
+            FloatArray(t) { 1f }, FloatArray(t) { it.toFloat() },
+            floatArrayOf(1f, 2f, 0f), FloatArray(s * te * hv * width),
+        )
+        val want = DxirInterpreter.evalFunction(fn, ins)
+        TestBackend.session().use { sess ->
+            val got = sess.runOn(fn, ins)
+            var worst = 0f
+            for ((i, w) in want.withIndex()) {
+                val scale = maxOf(1f, w.maxOf { abs(it) })
+                for (j in w.indices) worst = maxOf(worst, abs(got[i][j] - w[j]) / scale)
+            }
+            println("[pjrt-nemochonk-gdp] committed RECORDS: worst relative error $worst over out/state/records")
+            assertTrue(worst <= TestBackend.defaultDotRelTolerance, "committed: worst relative error $worst")
+        }
     }
 
     @Test

@@ -85,6 +85,18 @@ class HfNemoChonkGraphTest {
     }
 
     @Test
+    fun speculativeRecurrentRecordsSpanTheSubSteps() {
+        val specCfg = config.copy(mtpDraftTokens = 2, mtpLayers = 1)
+        val shape = specCfg.toDecodeModelShape(numBlocks = 9, blockSize = bs, stateSlots = 3)
+        val spec = HfDecoderGraph.spec(specCfg, shape, DecodeBucket(1, context))
+        // (1 + 2 drafts) * nhh=3 sub-step rows; the conv records stay per token.
+        val rec = spec.extraPools.first { it.first == "recurrentRecords0" }.second
+        assertEquals(DxirType(F32, listOf(3, 9, 2, 4 + 4 + 4)), rec)
+        val convRec = spec.extraPools.first { it.first == "convRecords0" }.second
+        assertEquals(DxirType(F32, listOf(3, 3, 56)), convRec)
+    }
+
+    @Test
     fun theUnwiredSublayersAreRefusedByName() {
         // A GDP+MoE layer: the latent-MoE emission is checklist item 3.
         val moe = NemoChonkConfig.parse(paramsJson("MME")).toHfDecoderConfig().copy(weightDType = F32)

@@ -64,6 +64,61 @@ fun DxirEmitter.gatedDeltaProduct(
     val (b, t, hk, dk) = q.type.dims
     val hv = v.type.dims[3]
     val dv = v.type.dims[4]
+    val dr = opMulti(
+        OpKind.GATED_DELTA_RULE,
+        gdpExpandedOperands(q, k, v, g, beta, state, slots, pos, nhh),
+        listOf(DxirType(F32, listOf(b, t * nhh, hv, dv)), state.type),
+    )
+    return gdpLastSubstep(dr.result(0), b, t, nhh, hv, dv) to dr.result(1)
+}
+
+/**
+ * The committed [gatedDeltaProduct] ([io.tlaloc.ir.GatedDeltaRuleAttrs.Commit]): returns
+ * `(out, state', records')`. The records span the SUB-STEPS — `records [S, R, Hv, Dk+Dv+4]`
+ * with `R >= T*nhh`, one record per sub-step, and the commit `count` is in sub-steps
+ * (a whole accepted token is [nhh] records). [commit] is `[B, 3]` (base, target, count).
+ */
+fun DxirEmitter.gatedDeltaProductCommitted(
+    q: DxirNode,
+    k: DxirNode,
+    v: DxirNode,
+    g: DxirNode,
+    beta: DxirNode,
+    state: DxirNode,
+    slots: DxirNode,
+    pos: DxirNode,
+    nhh: Int,
+    commit: DxirNode,
+    records: DxirNode,
+    mode: io.tlaloc.ir.GatedDeltaRuleAttrs.Commit,
+): Triple<DxirNode, DxirNode, DxirNode> {
+    val (b, t, hk, dk) = q.type.dims
+    val hv = v.type.dims[3]
+    val dv = v.type.dims[4]
+    val dr = opMulti(
+        OpKind.GATED_DELTA_RULE,
+        gdpExpandedOperands(q, k, v, g, beta, state, slots, pos, nhh) + listOf(commit, records),
+        listOf(DxirType(F32, listOf(b, t * nhh, hv, dv)), state.type, records.type),
+        mapOf(io.tlaloc.ir.GatedDeltaRuleAttrs.COMMIT to mode.attr),
+    )
+    return Triple(gdpLastSubstep(dr.result(0), b, t, nhh, hv, dv), dr.result(1), dr.result(2))
+}
+
+/** The eight GATED_DELTA_RULE operands over the GDP sub-step sequence ([gatedDeltaProduct]). */
+private fun DxirEmitter.gdpExpandedOperands(
+    q: DxirNode,
+    k: DxirNode,
+    v: DxirNode,
+    g: DxirNode,
+    beta: DxirNode,
+    state: DxirNode,
+    slots: DxirNode,
+    pos: DxirNode,
+    nhh: Int,
+): List<DxirNode> {
+    val (b, t, hk, dk) = q.type.dims
+    val hv = v.type.dims[3]
+    val dv = v.type.dims[4]
     val te = t * nhh
     fun reshape(x: DxirNode, dims: List<Int>): DxirNode =
         op(OpKind.RESHAPE, listOf(x), DxirType(x.type.dtype, dims))
@@ -109,15 +164,13 @@ fun DxirEmitter.gatedDeltaProduct(
         op(OpKind.ADD, listOf(op(OpKind.MUL, listOf(exp3(pos), const(nhh, tExp3)), tExp3), jB), tExp3),
         listOf(b, te),
     )
+    return listOf(qExp, kExp, vExp, gExp, betaExp, state, slotsExp, posExp)
+}
 
-    val tOut = DxirType(F32, listOf(b, te, hv, dv))
-    val dr = opMulti(
-        OpKind.GATED_DELTA_RULE,
-        listOf(qExp, kExp, vExp, gExp, betaExp, state, slotsExp, posExp),
-        listOf(tOut, state.type),
-    )
-    val outExp = dr.result(0)
-    // Gather the last sub-step of each token: [B, T, nhh, Hv, Dv] -> [B, T, Hv, Dv].
+/** Gather the last sub-step of each token: `[B, T*nhh, Hv, Dv]` -> `[B, T, Hv, Dv]`. */
+private fun DxirEmitter.gdpLastSubstep(outExp: DxirNode, b: Int, t: Int, nhh: Int, hv: Int, dv: Int): DxirNode {
+    fun reshape(x: DxirNode, dims: List<Int>): DxirNode =
+        op(OpKind.RESHAPE, listOf(x), DxirType(x.type.dtype, dims))
     val out5 = reshape(outExp, listOf(b, t, nhh, hv, dv))
     val last = op(
         OpKind.SLICE, listOf(out5), DxirType(F32, listOf(b, t, 1, hv, dv)),
@@ -127,7 +180,7 @@ fun DxirEmitter.gatedDeltaProduct(
             "strides" to listOf(1, 1, 1, 1, 1),
         ),
     )
-    return reshape(last, listOf(b, t, hv, dv)) to dr.result(1)
+    return reshape(last, listOf(b, t, hv, dv))
 }
 
 /**
