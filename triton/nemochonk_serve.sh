@@ -27,7 +27,9 @@ if [[ ! -f "$REPO/$NAME/config.pbtxt" ]]; then
 fi
 
 export CONTAINER_NAME="$CONTAINER" MODEL_REPOSITORY="$REPO"
-export TLALOC_PJRT_MEMORY_FRACTION="${TLALOC_PJRT_MEMORY_FRACTION:-0.8}"
+# The full model's ~98 GB of weights sit in device memory outside the PJRT pool;
+# the pool (KV + activation scratch) must leave room for them on the 128 GB GB10.
+export TLALOC_PJRT_MEMORY_FRACTION="${TLALOC_PJRT_MEMORY_FRACTION:-0.12}"
 export TLALOC_PJRT_CACHE_DIR="${TLALOC_PJRT_CACHE_DIR:-$(dirname "$ARTIFACT")/pjrt-cache}"
 export TLALOC_COMPILE_THREADS="${TLALOC_COMPILE_THREADS:-2}"
 "$HERE/run_server.sh" --detach >"$LOG" 2>&1
