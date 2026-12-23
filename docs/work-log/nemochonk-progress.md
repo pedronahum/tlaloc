@@ -460,6 +460,33 @@ Verified: PjrtNemoChonkMoeTest prefill cases (64×4 = 256 pairs while-loop + rag
 regressions (MoeRaggedDotEmitTest, PjrtMoeExpertParallelTest, PjrtQwen4ExpOpsTest,
 MoeWalkTest) green.
 
+## 2026-12-23 — WEIGHT BINDING + FIRST SERVING (reduced model runs end to end)
+
+The checkpoint binds to the graph (1318dc45): Megatron global names
+(globalName hook + modelPrefix=""), the layer leaves (GDP/DSA incl. LayerNorm
+biases/latent-MoE/dense ffn.ffn.w1/w2/wide-residual), resolveName remaps the
+physical layer to the checkpoint's pattern-position index
+(HfDecoderConfig.checkpointLayerIndices), quantFormat/dequantized recognize
+MXFP4 (U8 e2m1 + ue8m0 weight_scale/32) and MXFP8 (e4m3 + ue8m0 qscale_weight/32),
+nvfp4Named converts MXFP4 experts to NVFP4, expertParts resolves w1/w2,
+verifyInventory accounts for qscale_weight, the 2-D GDP conv stages [K,C].
+HfNemoChonkBindingTest: the real checkpoint's inventory maps every trunk role,
+MXFP8 trunk + MXFP4 expert dequantize finite, conv stages, expert converts.
+
+**FIRST SERVING**: a reduced 4-layer f32 export (HfServingExport, the generic
+pipeline) → Triton repository → run_server.sh on the GB10 → READY in ~30 s →
+triton/nemochonk_probe.py greedy-decodes 16 tokens: prefill 32.5 ms, decode
+24.0 ms/step (41.7 tok/s), logits over the full 262144 vocab. The wide-residual
++ GDP + dense graphs compile and run; the KV/state pools and decode loop work.
+(The 4-layer reduced output is not meaningful text — this validates the path.)
+
+NEXT: the FULL 44-layer model needs quantized experts for memory (f32 experts
+= 360 GB, bf16 = 180 GB — OOM; the ~60 GiB quantized form fits). FP8 per-channel
+experts (~95 GB) reuse the existing quantized MOE_EXPERTS lowering IF it supports
+squared-ReLU; NVFP4 (~50 GB) needs the squared-ReLU activation in the
+tlaloc_moe_fp4 kernel (currently GLU-only). The latent-MoE emission must pass the
+quantized operands (codes + scales) like moeMlp does.
+
 ## 2026-12-23 — MXFP4→NVFP4 conversion (item 5a) + MTP design (item 5b, scoped)
 
 `Mxfp4` (ir/inference): the OCP MX unpack of the routed experts — two e2m1 codes
