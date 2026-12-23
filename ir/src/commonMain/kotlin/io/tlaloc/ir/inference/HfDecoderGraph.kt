@@ -411,10 +411,12 @@ object HfDecoderGraph {
             DecoderLayerPart.GDP_DT_BIAS -> "gdpDtBias"
             DecoderLayerPart.GDP_OUT_PROJ -> "gdpOutProj"
             DecoderLayerPart.DSA_Q_INPUT_NORM -> "dsaQInputNorm"
+            DecoderLayerPart.DSA_Q_INPUT_NORM_BIAS -> "dsaQInputNormBias"
             DecoderLayerPart.DSA_WQ_B -> "dsaWqB"
             DecoderLayerPart.DSA_WK -> "dsaWk"
             DecoderLayerPart.DSA_WEIGHTS_PROJ -> "dsaWeightsProj"
             DecoderLayerPart.DSA_K_NORM -> "dsaKNorm"
+            DecoderLayerPart.DSA_K_NORM_BIAS -> "dsaKNormBias"
             DecoderLayerPart.DSA_Q_PROJ -> "dsaQProj"
             DecoderLayerPart.DSA_K_PROJ -> "dsaKProj"
             DecoderLayerPart.DSA_V_PROJ -> "dsaVProj"
@@ -2095,9 +2097,77 @@ object HfDecoderGraph {
                                 net.stateRecords?.let { extraOut["recurrentRecords$l"] = it }
                                 net.out
                             }
+                            TokenMixer.DSA -> {
+                                // DSA (DeepSeek-V3.2 style): sparse MQA over the indexer's
+                                // token-level top-k selection. No RoPE (rope_dim = 0).
+                                val dsa = config.dsa!!
+                                val (keyIn, valIn) = pools[l]
+                                val nh = config.numHeads
+                                val nkv = config.numKvHeads
+                                val hd = config.headDim
+                                val q3 = op(OpKind.RESHAPE, listOf(proj(xn, lw(DecoderLayerPart.DSA_Q_PROJ), nh * hd, F32)), DxirType(F32, listOf(r, nh, hd)))
+                                val k3 = op(OpKind.RESHAPE, listOf(proj(xn, lw(DecoderLayerPart.DSA_K_PROJ), nkv * hd, F32)), DxirType(F32, listOf(r, nkv, hd)))
+                                val v3 = op(OpKind.RESHAPE, listOf(proj(xn, lw(DecoderLayerPart.DSA_V_PROJ), nkv * hd, F32)), DxirType(F32, listOf(r, nkv, hd)))
+                                val kc = op(OpKind.KV_CACHE_WRITE, listOf(keyIn, k3, slotMapping), keyIn.type)
+                                val vc = op(OpKind.KV_CACHE_WRITE, listOf(valIn, v3, slotMapping), valIn.type)
+                                poolOuts += kc
+                                poolOuts += vc
+                                // The indexer's norms are LayerNorms (weight + bias, mean-subtracting).
+                                fun layerNorm(x: DxirNode, gain: DxirNode, bias: DxirNode, eps: Float): DxirNode {
+                                    val rows = x.type.dims[0]
+                                    val n = x.type.dims[1]
+                                    val tX = DxirType(F32, listOf(rows, n))
+                                    val tRow = DxirType(F32, listOf(rows, 1))
+                                    val mean = op(OpKind.MEAN, listOf(x), tRow, attrs = mapOf("reduction_dims" to listOf(1)))
+                                    val xc = op(OpKind.SUB, listOf(x, mean), tX)
+                                    val varr = op(OpKind.MEAN, listOf(op(OpKind.MUL, listOf(xc, xc), tX)), tRow, attrs = mapOf("reduction_dims" to listOf(1)))
+                                    val rsq = op(OpKind.RSQRT, listOf(op(OpKind.ADD, listOf(varr, const(eps, tRow)), tRow)), tRow)
+                                    val normed = op(OpKind.MUL, listOf(xc, rsq), tX)
+                                    val g = op(OpKind.RESHAPE, listOf(f32(gain)), DxirType(F32, listOf(1, n)))
+                                    val bb = op(OpKind.RESHAPE, listOf(f32(bias)), DxirType(F32, listOf(1, n)))
+                                    return op(OpKind.ADD, listOf(op(OpKind.MUL, listOf(normed, g), tX), bb), tX)
+                                }
+                                val eps = dsa.normEps.toFloat()
+                                val xLn = layerNorm(xn, lw(DecoderLayerPart.DSA_Q_INPUT_NORM), lw(DecoderLayerPart.DSA_Q_INPUT_NORM_BIAS), eps)
+                                val qIdx = op(
+                                    OpKind.RESHAPE, listOf(proj(xLn, lw(DecoderLayerPart.DSA_WQ_B), dsa.heads * dsa.headDim, F32)),
+                                    DxirType(F32, listOf(r, dsa.heads, dsa.headDim)),
+                                )
+                                val kIdx = layerNorm(
+                                    proj(xn, lw(DecoderLayerPart.DSA_WK), dsa.headDim, F32),
+                                    lw(DecoderLayerPart.DSA_K_NORM), lw(DecoderLayerPart.DSA_K_NORM_BIAS), eps,
+                                )
+                                val weights = proj(xn, lw(DecoderLayerPart.DSA_WEIGHTS_PROJ), dsa.heads, F32)
+                                val indexKeysIn = extraIn.getValue("indexKeys$l")
+                                val kIdx3 = op(OpKind.RESHAPE, listOf(kIdx), DxirType(F32, listOf(r, 1, dsa.headDim)))
+                                val ik = op(OpKind.KV_CACHE_WRITE, listOf(indexKeysIn, kIdx3, slotMapping), indexKeysIn.type)
+                                extraOut["indexKeys$l"] = ik
+                                // Token-level top-k with the per-head weights (the weights_proj
+                                // output, scaled by softmax_scale * n_head_scale as the fork's
+                                // Indexer does); dense while the whole context fits top_k.
+                                val ctx = maxBlocks * m.blockSize
+                                val keep = if (ctx <= dsa.topk) {
+                                    null
+                                } else {
+                                    op(
+                                        OpKind.INDEXER_TOPK, listOf(qIdx, ik, rowTables, rowLens, weights),
+                                        DxirType(io.tlaloc.core.I32, listOf(r, ctx)),
+                                        attrs = mapOf(
+                                            "chunk" to 1, "top_k" to dsa.topk,
+                                            "scale" to (1.0 / sqrt(dsa.headDim.toDouble())) * (1.0 / sqrt(dsa.heads.toDouble())),
+                                        ),
+                                    )
+                                }
+                                val att = op(
+                                    OpKind.PAGED_ATTENTION, listOfNotNull(q3, kc, vc, rowTables, rowLens, keep),
+                                    DxirType(F32, listOf(r, nh, hd)),
+                                    attrs = mapOf("scale" to 1.0 / sqrt(hd.toDouble())),
+                                )
+                                proj(op(OpKind.RESHAPE, listOf(att), DxirType(F32, listOf(r, nh * hd))), lw(DecoderLayerPart.DSA_O_PROJ), config.hiddenSize, F32)
+                            }
                             else -> throw IllegalArgumentException(
-                                "HfDecoderGraph: layer $l's ${layerSpec.mixer} mixer is not wired yet " +
-                                    "(NemoChonk checklist item 2, DSA emission); only the GDP mixer is",
+                                "HfDecoderGraph: layer $l's ${layerSpec.mixer} mixer is not a NemoChonk mixer " +
+                                    "(the wide residual carries GDP or DSA)",
                             )
                         }
                         streams = wideResidualWrite(s0, mixed, lw(DecoderLayerPart.WIDE_RES_ATTN_WRITE), lw(DecoderLayerPart.WIDE_RES_ATTN_RETENTION), maxForget)

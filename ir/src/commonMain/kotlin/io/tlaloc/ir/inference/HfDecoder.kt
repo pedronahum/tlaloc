@@ -439,8 +439,10 @@ enum class DecoderLayerPart {
     GDP_A_LOG, GDP_DT_BIAS, GDP_OUT_PROJ,
 
     // DSA: the indexer (q_input_norm, wq_b, wk, weights_proj, k_norm) and the sparse MQA
-    // attention's q/k/v/o projections.
-    DSA_Q_INPUT_NORM, DSA_WQ_B, DSA_WK, DSA_WEIGHTS_PROJ, DSA_K_NORM,
+    // attention's q/k/v/o projections. The indexer's norms are LayerNorms (the checkpoint
+    // stores their biases), not RMSNorms.
+    DSA_Q_INPUT_NORM, DSA_Q_INPUT_NORM_BIAS, DSA_WQ_B, DSA_WK, DSA_WEIGHTS_PROJ,
+    DSA_K_NORM, DSA_K_NORM_BIAS,
     DSA_Q_PROJ, DSA_K_PROJ, DSA_V_PROJ, DSA_O_PROJ,
 
     // Latent MoE: the routed experts' latent down/up projections + latent norm; the
@@ -477,6 +479,7 @@ enum class DecoderLayerPart {
     /** True for the rank-1 tensors: the norm gains, `dt_bias`, `A_log` and the router and mixing biases. Never transposed or quantized. */
     val isVector: Boolean get() =
         isNorm || this == DT_BIAS || this == A_LOG || alwaysF32 ||
+            this == DSA_Q_INPUT_NORM_BIAS || this == DSA_K_NORM_BIAS ||
             this == WIDE_RES_ATTN_READ || this == WIDE_RES_ATTN_WRITE || this == WIDE_RES_ATTN_RETENTION ||
             this == WIDE_RES_FFN_READ || this == WIDE_RES_FFN_WRITE || this == WIDE_RES_FFN_RETENTION ||
             this == SHORTCUT_MOE_READ
@@ -799,8 +802,9 @@ data class DecoderLayerSpec(
                     )
                     TokenMixer.DSA -> addAll(
                         listOf(
-                            DecoderLayerPart.DSA_Q_INPUT_NORM, DecoderLayerPart.DSA_WQ_B, DecoderLayerPart.DSA_WK,
-                            DecoderLayerPart.DSA_WEIGHTS_PROJ, DecoderLayerPart.DSA_K_NORM,
+                            DecoderLayerPart.DSA_Q_INPUT_NORM, DecoderLayerPart.DSA_Q_INPUT_NORM_BIAS,
+                            DecoderLayerPart.DSA_WQ_B, DecoderLayerPart.DSA_WK,
+                            DecoderLayerPart.DSA_WEIGHTS_PROJ, DecoderLayerPart.DSA_K_NORM, DecoderLayerPart.DSA_K_NORM_BIAS,
                             DecoderLayerPart.DSA_Q_PROJ, DecoderLayerPart.DSA_K_PROJ, DecoderLayerPart.DSA_V_PROJ,
                             DecoderLayerPart.DSA_O_PROJ,
                         ),
@@ -1620,10 +1624,12 @@ sealed class HfModelFamily(
             DecoderLayerPart.GDP_A_LOG -> "attention.decay.A_log"
             DecoderLayerPart.GDP_DT_BIAS -> "attention.decay.dt_bias"
             DecoderLayerPart.DSA_Q_INPUT_NORM -> "attention.indexer.q_input_norm.weight"
+            DecoderLayerPart.DSA_Q_INPUT_NORM_BIAS -> "attention.indexer.q_input_norm.bias"
             DecoderLayerPart.DSA_WQ_B -> "attention.indexer.wq_b.weight"
             DecoderLayerPart.DSA_WK -> "attention.indexer.wk.weight"
             DecoderLayerPart.DSA_WEIGHTS_PROJ -> "attention.indexer.weights_proj.weight"
             DecoderLayerPart.DSA_K_NORM -> "attention.indexer.k_norm.weight"
+            DecoderLayerPart.DSA_K_NORM_BIAS -> "attention.indexer.k_norm.bias"
             DecoderLayerPart.ROUTER -> "gate.weight"
             DecoderLayerPart.ROUTER_BIAS -> "router_biases"
             DecoderLayerPart.ROUTED_EXPERT_DOWN_PROJ -> "routed_expert_down_proj.weight"
@@ -2301,8 +2307,12 @@ data class HfDecoderConfig(
                     PleStatePool(layers, stateSlots!!, p.ngramSize, gatedResidual!!.streams * hiddenSize, p.denseConvKernel)
                 }
             },
-            indexerKeys = indexer?.let { ix ->
-                (0 until numLayers).filter { layer(it).indexer }.takeIf { it.isNotEmpty() }?.let { IndexerKeyPool(it, ix.headDim) }
+            indexerKeys = run {
+                val chunked = indexer?.let { ix -> (0 until numLayers).filter { layer(it).indexer } } ?: emptyList()
+                val tokenLevel = if (dsa != null) (0 until numLayers).filter { layer(it).mixer == TokenMixer.DSA } else emptyList()
+                val layers = (chunked + tokenLevel).sorted().distinct()
+                val dim = indexer?.headDim ?: dsa?.headDim
+                if (layers.isEmpty() || dim == null) null else IndexerKeyPool(layers, dim, tokenLevel = tokenLevel)
             },
             residualStreams = gatedResidual?.streams ?: 1,
             cudaKernels = cudaKernels,
@@ -2901,11 +2911,11 @@ object HfDecoderNames {
             DecoderLayerPart.GDP_O_NORM -> intArrayOf(la!!.numValueHeads * la!!.valueHeadDim)
             DecoderLayerPart.GDP_A_LOG, DecoderLayerPart.GDP_DT_BIAS -> intArrayOf(la!!.numValueHeads)
             DecoderLayerPart.GDP_OUT_PROJ -> intArrayOf(h, la!!.numValueHeads * la!!.valueHeadDim)
-            DecoderLayerPart.DSA_Q_INPUT_NORM -> intArrayOf(h)
+            DecoderLayerPart.DSA_Q_INPUT_NORM, DecoderLayerPart.DSA_Q_INPUT_NORM_BIAS -> intArrayOf(h)
             DecoderLayerPart.DSA_WQ_B -> intArrayOf(dsa!!.heads * dsa!!.headDim, h)
             DecoderLayerPart.DSA_WK -> intArrayOf(dsa!!.headDim, h)
             DecoderLayerPart.DSA_WEIGHTS_PROJ -> intArrayOf(dsa!!.heads, h)
-            DecoderLayerPart.DSA_K_NORM -> intArrayOf(dsa!!.headDim)
+            DecoderLayerPart.DSA_K_NORM, DecoderLayerPart.DSA_K_NORM_BIAS -> intArrayOf(dsa!!.headDim)
             DecoderLayerPart.DSA_Q_PROJ -> intArrayOf(config.numHeads * config.headDim, h)
             DecoderLayerPart.DSA_K_PROJ, DecoderLayerPart.DSA_V_PROJ -> intArrayOf(config.numKvHeads * config.headDim, h)
             DecoderLayerPart.DSA_O_PROJ -> intArrayOf(h, config.numHeads * config.headDim)

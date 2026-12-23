@@ -31,7 +31,12 @@
 >    downloaded + verified (`~/.cache/tlaloc-checkpoints/nemochonk`); it corrected the conv
 >    layout `[C,K]`, the gated-norm gain `[Hv*Dv]` (gate-then-norm), and the layer-index
 >    scheme (`checkpointLayerIndices()`).
-> 2. **DSA mixer emission** — indexer projections + top-2048 selection + sparse-MQA attention.
+> 2. ~~**DSA mixer emission**~~ **DONE 2026-12-23** (91a94782 + the DSA emission commit):
+>    LayerNorm'd indexer projections (the biases are new parts), per-token indexer keys,
+>    INDEXER_TOPK's optional per-head weights at chunk=1 (token-level top-k, weight after
+>    relu), sparse MQA over the keep mask, no RoPE. `IndexerKeyPool.tokenLevel` (DSA keeps
+>    indexKeys, no chunkKeys). Host consistency + GB10 device parity green (decode 7e-8,
+>    prefill 1.1e-4). The fp8 indexer/KV quantization is items 4–5.
 > 3. **Latent-MoE + dense sublayer emission** — latent down/up/norm + squared-ReLU experts +
 >    shared expert + shortcut MoE; dense squared-ReLU FFN.
 > 4. **GPU lowering completion** — squared-ReLU **prefill** (while-loop/ragged paths; currently

@@ -353,6 +353,36 @@ token. `PjrtNemoChonkGdpTest` committed case: device vs interpreter worst rel er
 assertion ((1+2 drafts)×3 = 9 rows). Snapshot ordering matters: the expanded op runs
 (token, sub-step, head), so record idx = (t·nhh + j)·Hv + h.
 
+## 2026-12-23 — DSA mixer emission (checklist item 2)
+
+Semantics confirmed against the fork (`deepseek_v2.Indexer`, which the NemoChonk fork
+reuses; `sdsa/attention.py`, `sdsa/prefill.py`): `q = wq_b(q_input_norm(x))` [4 heads ×
+128], `k = k_norm(wk(x))` [128], `weights = weights_proj(x)` [4]; both norms are
+**LayerNorms** (the checkpoint stores `.bias`; eps = dsa.norm_eps = 1e-6), no RoPE
+(rope_dim = 0); score = Σ_h w·relu(q·k) with the weights scaled by
+`softmax_scale·n_head_scale` = 128^-0.5 · 4^-0.5; token-level top-2048; sparse MQA
+(1 KV head, scale = head_dim^-0.5) over the selected keys; o_proj. The fork's fused
+paths quantize q/k to fp8/NVFP4 — the f32 host emission is the unquantized form (the
+fp8 indexer/KV are items 4–5).
+
+Two commits:
+- **INDEXER_TOPK per-head weights** (91a94782): optional 5th operand `weights [R,H]`;
+  score = scale·Σ_h w·relu(q·k) — the weight applies AFTER the relu (a fixture flips
+  the kept token between the two orders). chunk=1 = token-level. Reference + both
+  interpreters + the XLA form; the CUDA kernel sums uniformly so the weighted form
+  stays XLA. Host + GB10 device parity vs the reference; Qwen4 fused-sparse regressions
+  green.
+- **The DSA emission**: the wide-residual branch's DSA mixer — LayerNorm'd indexer
+  projections, per-token indexer keys written to `indexKeys$l` (KV_CACHE_WRITE), the
+  weighted token-level INDEXER_TOPK (dense while context ≤ top_k), MQA PAGED_ATTENTION
+  over the keep mask, o_proj. New parts DSA_Q_INPUT_NORM_BIAS / DSA_K_NORM_BIAS (roles,
+  dims, slot names, Megatron leaves). `IndexerKeyPool.tokenLevel`: DSA layers keep
+  indexKeys only (no chunkKeys); `toDecodeModelShape` collects them alongside Qwen4's
+  indexer layers. Tests: HfNemoChonkDsaGraphTest (pool/signature, prefill/decode
+  consistency, batch equivalence, slot reuse — top_k=4 over ctx 32 so selection runs)
+  + PjrtNemoChonkDsaTest (device parity). The DSA+MoE refusal moved to item 3 (the MoE
+  sublayer); the DSA mixer itself is wired.
+
 ### Graph emission design (the next build)
 The graph reads weights via `weightSlotSources(config)` → `DecoderWeightRole.Layer(l, part)`
 → `family.leaf(part)`. For NemoChonk:

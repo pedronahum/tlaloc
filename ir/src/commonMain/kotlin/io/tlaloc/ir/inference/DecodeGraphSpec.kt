@@ -397,7 +397,8 @@ data class DecodeGraphSpec(
                 val t = DxirType(ix.dtype, listOf(model.numBlocks, model.blockSize, 1, ix.dim))
                 for (l in ix.layers) {
                     add(Triple("indexKeys$l", t, false))
-                    add(Triple("chunkKeys$l", t, false))
+                    // Token-level selection (DSA) keeps no pooled chunk keys.
+                    if (l !in ix.tokenLevel) add(Triple("chunkKeys$l", t, false))
                 }
             }
             if (speculative && model.linearState != null) {
@@ -1142,5 +1143,13 @@ data class PleStatePool(
  * the KV pools' block tables: `indexKeys$l` holds each position's indexer key,
  * `chunkKeys$l` each complete chunk's pooled key at the slot of the chunk's
  * last position. `[numBlocks, blockSize, 1, dim]` each.
+ *
+ * [tokenLevel] layers (NemoChonk's DSA, [DsaConfig]) select per TOKEN
+ * (`INDEXER_TOPK` at chunk = 1): they keep `indexKeys$l` only, no `chunkKeys$l`.
  */
-data class IndexerKeyPool(val layers: List<Int>, val dim: Int, val dtype: DType = F32)
+data class IndexerKeyPool(
+    val layers: List<Int>,
+    val dim: Int,
+    val dtype: DType = F32,
+    val tokenLevel: List<Int> = emptyList(),
+)

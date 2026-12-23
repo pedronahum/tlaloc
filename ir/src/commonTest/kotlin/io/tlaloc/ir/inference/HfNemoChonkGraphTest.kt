@@ -104,10 +104,10 @@ class HfNemoChonkGraphTest {
         assertTrue("item 3" in assertFailsWith<IllegalArgumentException> {
             HfDecoderGraph.build(HfDecoderGraph.spec(moe, moeShape, DecodeBucket(1, context)), moe)
         }.message!!)
-        // A DSA+MoE layer: the DSA emission is checklist item 2.
+        // A DSA+MoE layer: the DSA mixer is wired, its MoE sublayer is still item 3.
         val dsa = NemoChonkConfig.parse(paramsJson("M*E")).toHfDecoderConfig().copy(weightDType = F32)
         val dsaShape = dsa.toDecodeModelShape(numBlocks = 9, blockSize = bs, stateSlots = 3)
-        assertTrue("item 2" in assertFailsWith<IllegalArgumentException> {
+        assertTrue("item 3" in assertFailsWith<IllegalArgumentException> {
             HfDecoderGraph.build(HfDecoderGraph.spec(dsa, dsaShape, DecodeBucket(1, context)), dsa)
         }.message!!)
     }

@@ -1492,9 +1492,11 @@ public final class io/tlaloc/ir/inference/DecoderLayerPart : java/lang/Enum {
 	public static final field CONV1D Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field DOWN_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field DSA_K_NORM Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field DSA_K_NORM_BIAS Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field DSA_K_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field DSA_O_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field DSA_Q_INPUT_NORM Lio/tlaloc/ir/inference/DecoderLayerPart;
+	public static final field DSA_Q_INPUT_NORM_BIAS Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field DSA_Q_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field DSA_V_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
 	public static final field DSA_WEIGHTS_PROJ Lio/tlaloc/ir/inference/DecoderLayerPart;
@@ -2312,17 +2314,19 @@ public final class io/tlaloc/ir/inference/IndexerConfig {
 }
 
 public final class io/tlaloc/ir/inference/IndexerKeyPool {
-	public fun <init> (Ljava/util/List;ILio/tlaloc/core/DType;)V
-	public synthetic fun <init> (Ljava/util/List;ILio/tlaloc/core/DType;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/List;ILio/tlaloc/core/DType;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/util/List;ILio/tlaloc/core/DType;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/List;
 	public final fun component2 ()I
 	public final fun component3 ()Lio/tlaloc/core/DType;
-	public final fun copy (Ljava/util/List;ILio/tlaloc/core/DType;)Lio/tlaloc/ir/inference/IndexerKeyPool;
-	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/IndexerKeyPool;Ljava/util/List;ILio/tlaloc/core/DType;ILjava/lang/Object;)Lio/tlaloc/ir/inference/IndexerKeyPool;
+	public final fun component4 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;ILio/tlaloc/core/DType;Ljava/util/List;)Lio/tlaloc/ir/inference/IndexerKeyPool;
+	public static synthetic fun copy$default (Lio/tlaloc/ir/inference/IndexerKeyPool;Ljava/util/List;ILio/tlaloc/core/DType;Ljava/util/List;ILjava/lang/Object;)Lio/tlaloc/ir/inference/IndexerKeyPool;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getDim ()I
 	public final fun getDtype ()Lio/tlaloc/core/DType;
 	public final fun getLayers ()Ljava/util/List;
+	public final fun getTokenLevel ()Ljava/util/List;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
