@@ -251,15 +251,20 @@ fun DxirEmitter.dsaIndexScores(q: DxirNode, k: DxirNode, weights: DxirNode): Dxi
  * caller RMS-norms the result (the sublayer's input norm). Matches the fork's
  * `NemotronShortcutWideResidualConnection.read` (before its norm).
  */
+/** The wide-residual logits compute in f32; widen a bf16-staged logit exactly. */
+private fun DxirEmitter.wideF32(x: DxirNode): DxirNode =
+    if (x.type.dtype == F32) x else op(OpKind.CAST, listOf(x), DxirType(F32, x.type.dims))
+
 fun DxirEmitter.wideResidualRead(streams: DxirNode, readLogit: DxirNode): DxirNode {
     val rows = streams.type.dims[0]
     val nd = streams.type.dims[1]
-    val n = readLogit.type.dims[0]
+    val rl = wideF32(readLogit)
+    val n = rl.type.dims[0]
     val d = nd / n
     fun bcast(x: DxirNode, to: List<Int>, dims: List<Int>): DxirNode =
         op(OpKind.BROADCAST, listOf(x), DxirType(F32, to), attrs = mapOf("broadcast_dimensions" to dims))
     val s3 = op(OpKind.RESHAPE, listOf(streams), DxirType(F32, listOf(rows, n, d)))
-    val factors = op(OpKind.SIGMOID, listOf(readLogit), DxirType(F32, listOf(n)))
+    val factors = op(OpKind.SIGMOID, listOf(rl), DxirType(F32, listOf(n)))
     val weighted = op(OpKind.MUL, listOf(s3, bcast(factors, listOf(rows, n, d), listOf(1))), DxirType(F32, listOf(rows, n, d)))
     return op(OpKind.SUM, listOf(weighted), DxirType(F32, listOf(rows, d)), attrs = mapOf("reduction_dims" to listOf(1)))
 }
@@ -279,7 +284,8 @@ fun DxirEmitter.wideResidualWrite(
 ): DxirNode {
     val rows = streams.type.dims[0]
     val nd = streams.type.dims[1]
-    val n = writeLogit.type.dims[0]
+    val wl = wideF32(writeLogit)
+    val n = wl.type.dims[0]
     val d = nd / n
     fun bcast(x: DxirNode, to: List<Int>, dims: List<Int>): DxirNode =
         op(OpKind.BROADCAST, listOf(x), DxirType(F32, to), attrs = mapOf("broadcast_dimensions" to dims))
@@ -287,13 +293,14 @@ fun DxirEmitter.wideResidualWrite(
     var s3 = op(OpKind.RESHAPE, listOf(streams), t3)
     if (retentionLogit != null) {
         // retention = 1 - maxForget * sigmoid(-retentionLogit)
-        val neg = op(OpKind.NEG, listOf(retentionLogit), DxirType(F32, listOf(n)))
+        val rl = wideF32(retentionLogit)
+        val neg = op(OpKind.NEG, listOf(rl), DxirType(F32, listOf(n)))
         val sig = op(OpKind.SIGMOID, listOf(neg), DxirType(F32, listOf(n)))
         val forget = op(OpKind.MUL, listOf(const(maxForget, DxirType(F32, listOf(n))), sig), DxirType(F32, listOf(n)))
         val retention = op(OpKind.SUB, listOf(const(1f, DxirType(F32, listOf(n))), forget), DxirType(F32, listOf(n)))
         s3 = op(OpKind.MUL, listOf(s3, bcast(retention, listOf(rows, n, d), listOf(1))), t3)
     }
-    val write = op(OpKind.MUL, listOf(const(2f, DxirType(F32, listOf(n))), op(OpKind.SIGMOID, listOf(writeLogit), DxirType(F32, listOf(n)))), DxirType(F32, listOf(n)))
+    val write = op(OpKind.MUL, listOf(const(2f, DxirType(F32, listOf(n))), op(OpKind.SIGMOID, listOf(wl), DxirType(F32, listOf(n)))), DxirType(F32, listOf(n)))
     val upd3 = op(OpKind.RESHAPE, listOf(update), DxirType(F32, listOf(rows, 1, d)))
     val add = op(OpKind.MUL, listOf(upd3, bcast(write, listOf(rows, n, d), listOf(1))), t3)
     val y3 = op(OpKind.ADD, listOf(s3, add), t3)
