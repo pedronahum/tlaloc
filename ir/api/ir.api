@@ -3470,6 +3470,8 @@ public final class io/tlaloc/ir/recognizer/cost/DeviceDescriptors {
 	public final fun byName (Ljava/lang/String;)Lio/tlaloc/ir/recognizer/cost/DeviceDescriptor;
 	public final fun forDeviceKind (Ljava/lang/String;)Lio/tlaloc/ir/recognizer/cost/DeviceDescriptor;
 	public final fun getA100 ()Lio/tlaloc/ir/recognizer/cost/DeviceDescriptor;
+	public final fun getAPPLE_M5_PRO ()Lio/tlaloc/ir/recognizer/cost/DeviceDescriptor;
+	public final fun getAPPLE_SILICON ()Lio/tlaloc/ir/recognizer/cost/DeviceDescriptor;
 	public final fun getAll ()Ljava/util/List;
 	public final fun getB100 ()Lio/tlaloc/ir/recognizer/cost/DeviceDescriptor;
 	public final fun getB200 ()Lio/tlaloc/ir/recognizer/cost/DeviceDescriptor;

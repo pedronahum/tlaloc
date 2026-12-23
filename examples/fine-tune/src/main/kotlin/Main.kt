@@ -70,16 +70,21 @@ fun main(args: Array<String>) {
         println("         or set CHECKPOINT to its directory")
         return
     }
-    // TLALOC_TARGET=tpu runs on a TPU through libtpu (TLALOC_PJRT_PLUGIN_PATH).
-    val tpu = System.getenv("TLALOC_TARGET")?.lowercase() == "tpu"
-    val noDevice = when {
-        tpu && !PjrtBinaries.tpuAvailable -> "TLALOC_TARGET=tpu but no libtpu resolved (set TLALOC_PJRT_PLUGIN_PATH)"
-        tpu -> null
-        !PjrtBinaries.available -> "no PJRT plugin resolved:\n" + PjrtBinaries.pluginSearchReport
-        !PjrtBinaries.cudaAvailable -> "no CUDA device visible to nvidia-smi"
-        else -> null
+    // TLALOC_TARGET=tpu|cuda|metal picks a target explicitly; otherwise auto-detect GPU (CUDA or Metal).
+    val requestedTarget = System.getenv("TLALOC_TARGET")?.lowercase()
+    val target: PjrtTarget? = when (requestedTarget) {
+        "tpu" -> PjrtTarget.Tpu.takeIf { PjrtBinaries.tpuAvailable }
+        "cuda" -> PjrtTarget.Cuda.takeIf { PjrtBinaries.available && PjrtBinaries.cudaAvailable }
+        "metal" -> PjrtTarget.Metal.takeIf { PjrtBinaries.metalPluginPath != null && PjrtBinaries.metalAvailable }
+        null, "" -> PjrtBinaries.defaultGpuTarget
+        else -> error("unknown TLALOC_TARGET='$requestedTarget' (expected cuda, metal, or tpu)")
     }
-    if (noDevice != null) {
+    if (target == null) {
+        val noDevice = when (requestedTarget) {
+            "tpu" -> "TLALOC_TARGET=tpu but no libtpu resolved (set TLALOC_PJRT_PLUGIN_PATH)"
+            "metal" -> "TLALOC_TARGET=metal but no MetalHLO plugin/Apple silicon GPU resolved"
+            else -> "no PJRT GPU plugin and device resolved:\n" + PjrtBinaries.pluginSearchReport
+        }
         println("skipped: $noDevice")
         return
     }
@@ -94,9 +99,7 @@ fun main(args: Array<String>) {
     println("           ${model.blocks.size} blocks, ${model.parameters.size} tensors, %,d parameters (f32), loaded in %.1f s"
         .format(scalars, secondsSince(t0)))
 
-    val session =
-        if (tpu) PjrtSession(plugin = PjrtBinaries.tpuPluginPath!!, target = PjrtTarget.Tpu)
-        else PjrtSession(target = PjrtTarget.Cuda)
+    val session = PjrtSession(target = target)
     println("device   : ${session.platformName()}")
     session.use { gpu ->
         // ---- one compiled forward serves every prompt --------------------

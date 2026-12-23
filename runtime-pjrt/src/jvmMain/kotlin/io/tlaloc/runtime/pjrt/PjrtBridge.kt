@@ -149,7 +149,7 @@ fun runOnPjrt(
         else -> PjrtBinaries.requireCudaPlugin("runOnPjrt")
     }
 
-    val mlir = lowerMosaicKernels(fn, target.kernelTarget).toStablehlo("")
+    val mlir = PjrtSession.stablehloFor(fn, target)
 
     Arena.ofConfined().use { arena ->
         val api = PjrtFfm.load(plugin, arena)

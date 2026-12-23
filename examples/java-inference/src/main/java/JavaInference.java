@@ -36,8 +36,8 @@ public final class JavaInference {
             System.out.println("         run examples/lora-finetune first, or set CHECKPOINT to a Llama or Qwen3 checkpoint");
             return;
         }
-        if (!PjrtBinaries.INSTANCE.getAvailable() || !PjrtBinaries.INSTANCE.getCudaAvailable()) {
-            System.out.println("skipped: no PJRT CUDA plugin and device:");
+        if (!PjrtBinaries.INSTANCE.getGpuAvailable()) {
+            System.out.println("skipped: no PJRT GPU plugin and device (CUDA or Metal):");
             System.out.println(PjrtBinaries.INSTANCE.getPluginSearchReport());
             return;
         }

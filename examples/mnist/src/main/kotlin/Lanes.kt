@@ -73,10 +73,10 @@ class HostLane : Lane {
  * compiled executable. [PjrtSession.cacheSize] is the receipt, and the example
  * prints it.
  */
-class GpuLane : Lane {
-    private val session = PjrtSession(target = PjrtTarget.Cuda)
+class GpuLane(private val target: PjrtTarget = PjrtBinaries.defaultGpuTarget ?: PjrtTarget.Cuda) : Lane {
+    private val session = PjrtSession(target = target)
 
-    override val description = "GPU via PJRT/XLA (CUDA)"
+    override val description = "GPU via PJRT (${session.platformName()})"
 
     val compiledExecutables: Int get() = session.cacheSize
 
@@ -88,15 +88,11 @@ class GpuLane : Lane {
     companion object {
         /** Why the GPU lane is unavailable, or null when it is available. */
         fun unavailableReason(): String? = when {
-            // §0.4.503 — the reason NAMES every location the resolver searched. It
-            // used to say "set TLALOC_PJRT_PLUGIN_PATH, or install a JAX CUDA plugin",
-            // which is advice, not a diagnosis: a user who HAD installed one into a
-            // venv Tlaloc did not look in learned nothing.
-            !PjrtBinaries.available ->
-                "no PJRT plugin resolved.\n" + PjrtBinaries.pluginSearchReport
-            !PjrtBinaries.cudaAvailable ->
-                "no CUDA device visible to nvidia-smi"
-            else -> null
+            PjrtBinaries.gpuAvailable -> null
+            !PjrtBinaries.available && PjrtBinaries.metalPluginPath == null ->
+                "no PJRT GPU plugin resolved.\n" + PjrtBinaries.pluginSearchReport
+            else ->
+                "no CUDA or Metal GPU device available"
         }
     }
 }

@@ -85,8 +85,12 @@ class ServingModelTest {
 
     private fun assumeGpu() {
         assumeTrue(TestBackend.pluginResolved, TestBackend.noPlugin)
-        assumeTrue(PjrtBinaries.cudaAvailable, TestBackend.noDevice)
+        assumeTrue(TestBackend.deviceAvailable, TestBackend.noDevice)
+        assumeTrue(TestBackend.target == PjrtTarget.Cuda || TestBackend.target == PjrtTarget.Metal,
+            "ServingModel GPU tests run on Cuda and Metal")
     }
+
+    private fun loadGpu(dir: Path): ServingModel = ServingModel.load(dir, TestBackend.target)
 
     /** The interpreter's logits for [ids] at every position. */
     private fun interpreterLogits(ids: IntArray): FloatArray {
@@ -106,11 +110,12 @@ class ServingModelTest {
     fun greedyIdsEqualThePythonServingPaths() {
         assumeGpu()
         val dir = artifact("with-prefill", prefill = true)
-        val jvm = ServingModel.load(dir).use { m ->
+        val jvm = loadGpu(dir).use { m ->
             assertEquals("tiny-qwen3", m.modelName)
             assertEquals(32, m.maxContext)
             m.generate(prompt, 10)
         }
+        assumeTrue(TestBackend.target == PjrtTarget.Cuda, "run_llama_generate.py parity runs on CUDA")
         // run_llama_generate.py walks the smallest context bucket (16 tokens here).
         val python = runPython(dir, prompt, 10)
         assumeTrue(python != null, "python3 cannot run harness/python/run_llama_generate.py here")
@@ -121,8 +126,8 @@ class ServingModelTest {
     @Test
     fun prefillAndDecodeOnlyWalksAgreeAndLogitsMatchTheInterpreter() {
         assumeGpu()
-        val withPrefill = ServingModel.load(artifact("with-prefill", prefill = true))
-        val decodeOnly = ServingModel.load(artifact("decode-only", prefill = false))
+        val withPrefill = loadGpu(artifact("with-prefill", prefill = true))
+        val decodeOnly = loadGpu(artifact("decode-only", prefill = false))
         try {
             val a = withPrefill.generate(prompt, 10)
             val b = decodeOnly.generate(prompt, 10)
@@ -180,7 +185,7 @@ class ServingModelTest {
     @Test
     fun aBatchEqualsItsRowsRunAlone() {
         assumeGpu()
-        ServingModel.load(artifact("with-prefill", prefill = true)).use { m ->
+        loadGpu(artifact("with-prefill", prefill = true)).use { m ->
             val prompts = arrayOf(prompt, intArrayOf(9, 1, 30), intArrayOf(44, 2, 7, 7, 19))
             val batch = m.generateBatch(prompts, 8)
             for ((i, p) in prompts.withIndex()) assertContentEquals(m.generate(p, 8), batch[i], "row $i")
@@ -197,7 +202,7 @@ class ServingModelTest {
         val e = assertFailsWith<IllegalArgumentException> { ServingModel.load(tmp.resolve("nothing")) }
         assertTrue("not a Tlaloc serving artifact" in e.message!!, e.message)
         assumeGpu()
-        ServingModel.load(artifact("with-prefill", prefill = true)).use { m ->
+        loadGpu(artifact("with-prefill", prefill = true)).use { m ->
             assertFailsWith<IllegalArgumentException> { m.generate(IntArray(30) { 1 }, 8) }  // 38 > 32
             assertFailsWith<IllegalArgumentException> { m.generate(intArrayOf(1, 50), 2) }   // outside the vocabulary
             assertFailsWith<IllegalArgumentException> { m.generate(IntArray(0), 2) }
@@ -208,20 +213,20 @@ class ServingModelTest {
     fun aGeneratedRefusedTokenIsRefusedWhenItIsFedBack() {
         assumeGpu()
         val dir = artifact("refused", prefill = true)
-        val free = ServingModel.load(dir).use { it.generate(prompt, 3) }
+        val free = loadGpu(dir).use { it.generate(prompt, 3) }
         val t = free[0]
         assumeTrue(t !in prompt, "the first generated token $t is also in the prompt")
         val file = dir.resolve(ServingManifest.FILE_NAME)
         val m = ServingManifest.fromJson(Files.readString(file))
         Files.writeString(file, m.copy(model = m.model.copy(refusedTokens = listOf(ServingRefusedToken(t, "image_token_id")))).toJson())
-        ServingModel.load(dir).use { model ->
+        loadGpu(dir).use { model ->
             val e = assertFailsWith<IllegalArgumentException> { model.generate(prompt, 3) }
             assertTrue("$t, the model's image_token_id placeholder" in e.message!!, e.message)
             // The last generated token is not fed back, so it is returned.
             assertContentEquals(free.copyOf(1), model.generate(prompt, 1))
             assertFailsWith<IllegalArgumentException> { model.generate(intArrayOf(5, t), 2) }
             // A refusal happens before any device call: the model still serves.
-            assertContentEquals(model.generate(intArrayOf(9, 1, 30), 4), ServingModel.load(dir).use { it.generate(intArrayOf(9, 1, 30), 4) })
+            assertContentEquals(model.generate(intArrayOf(9, 1, 30), 4), loadGpu(dir).use { it.generate(intArrayOf(9, 1, 30), 4) })
         }
     }
 
@@ -256,8 +261,8 @@ class ServingModelTest {
             row.flip()
             ch.write(row, 49L * 32 * 4)
         }
-        val fresh = ServingModel.load(dir).use { it.generate(prompt, 10) }
-        ServingModel.load(dir).use { m ->
+        val fresh = loadGpu(dir).use { it.generate(prompt, 10) }
+        loadGpu(dir).use { m ->
             // Longer than the next request, so its KV slots include some the next one never writes.
             val poisoned = intArrayOf(3, 49, 17, 42, 8, 25, 11, 5, 9, 12, 30, 2)
             assertTrue(m.nextTokenLogits(poisoned).any { !it.isFinite() }, "token 49 gives non-finite logits")
@@ -279,9 +284,9 @@ class ServingModelTest {
         assertEquals(null, manifest.model.windowedKv)
         assertTrue(manifest.entries.any { it.kind == io.tlaloc.ir.inference.DecodeGraphKind.PREFILL })
         assumeGpu()
-        ServingModel.load(dir).use { m ->
+        loadGpu(dir).use { m ->
             assertEquals(48, m.maxContext)
-            ServingModel.load(artifact("with-prefill", prefill = true)).use { other ->
+            loadGpu(artifact("with-prefill", prefill = true)).use { other ->
                 assertContentEquals(other.generate(prompt, 8), m.generate(prompt, 8))
             }
         }

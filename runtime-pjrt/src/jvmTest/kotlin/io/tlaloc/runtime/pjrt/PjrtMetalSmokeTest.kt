@@ -169,4 +169,64 @@ class PjrtMetalSmokeTest {
         val inputs = listOf(floatArrayOf(-1f, 0f, 0.5f, 2f))
         assertMatchesInterpreter(fn, inputs, runOnPjrt(fn, inputs, PjrtTarget.Metal))
     }
+
+    @Test
+    fun defaultMetalPluginResolvesWithoutExplicitPath() {
+        requireMetal()
+        val fn = DxirBuilder.function("default_metal_add") {
+            val x = param("x", scalar)
+            listOf(op(OpKind.ADD, listOf(x, const(3.0f, scalar)), scalar))
+        }
+        val inputs = listOf(floatArrayOf(4.0f))
+        PjrtSession(target = PjrtTarget.Metal).use { session ->
+            assertEquals("metalhlo", session.platformName())
+            assertMatchesInterpreter(fn, inputs, session.runOn(fn, inputs))
+        }
+    }
+
+    @Test
+    fun metalO3CompileOptionsAndDiskCacheRoundtrip() {
+        requireMetal()
+        val a = DxirType(F32, listOf(16, 32))
+        val b = DxirType(F32, listOf(32, 16))
+        val c = DxirType(F32, listOf(16, 16))
+        val fn = DxirBuilder.function("metal_o3_mm_gelu") {
+            val x = param("x", a)
+            val w = param("w", b)
+            val y = op(OpKind.MATMUL, listOf(x, w), c)
+            listOf(op(OpKind.TANH, listOf(y), c))
+        }
+        val inputs = listOf(
+            FloatArray(16 * 32) { ((it * 13) % 19 - 9) * 0.05f },
+            FloatArray(32 * 16) { ((it * 7) % 17 - 8) * 0.05f },
+        )
+        val dir = Files.createTempDirectory("metal-o3-cache")
+        val opts = io.tlaloc.runtime.pjrt.ffm.CompileOptions(
+            optimizationLevel = io.tlaloc.runtime.pjrt.ffm.CompileOptions.EffortLevel.O3,
+        )
+        val cache1 = io.tlaloc.runtime.pjrt.ffm.PjrtExecutableCache(dir)
+        PjrtSession(target = PjrtTarget.Metal, compileOptions = opts, diskCache = cache1).use { s1 ->
+            assertMatchesInterpreter(fn, inputs, s1.runOn(fn, inputs), tol = 2e-3f)
+            assertEquals(1L, cache1.missCount)
+            assertEquals(0L, cache1.hitCount)
+        }
+        val cache2 = io.tlaloc.runtime.pjrt.ffm.PjrtExecutableCache(dir)
+        PjrtSession(target = PjrtTarget.Metal, compileOptions = opts, diskCache = cache2).use { s2 ->
+            assertMatchesInterpreter(fn, inputs, s2.runOn(fn, inputs), tol = 2e-3f)
+            assertEquals(0L, cache2.missCount)
+            assertEquals(1L, cache2.hitCount)
+        }
+    }
+
+    @Test
+    fun deviceDescriptorRecognizesAppleSiliconAndMetal() {
+        assertEquals(
+            io.tlaloc.ir.recognizer.cost.DeviceDescriptors.APPLE_SILICON,
+            io.tlaloc.ir.recognizer.cost.DeviceDescriptors.forDeviceKind("Metal"),
+        )
+        assertEquals(
+            io.tlaloc.ir.recognizer.cost.DeviceDescriptors.APPLE_M5_PRO,
+            io.tlaloc.ir.recognizer.cost.DeviceDescriptors.forDeviceKind("Apple M5 Pro"),
+        )
+    }
 }

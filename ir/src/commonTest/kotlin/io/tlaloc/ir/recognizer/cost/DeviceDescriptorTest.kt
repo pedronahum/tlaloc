@@ -19,12 +19,12 @@ class DeviceDescriptorTest {
 
     @Test
     fun canonicalDescriptors() {
-        assertEquals(12, DeviceDescriptors.all.size)
+        assertEquals(14, DeviceDescriptors.all.size)
         val names = DeviceDescriptors.all.map { it.name }.toSet()
         assertEquals(
             setOf(
                 "h100", "a100", "tpu_v4", "tpu_v5e", "tpu_v5p", "tpu_v6e", "tpu_v7", "trainium2", "cpu_generic",
-                "gb10", "b100", "b200",
+                "gb10", "b100", "b200", "apple_silicon", "apple_m5_pro",
             ),
             names,
         )
@@ -107,6 +107,8 @@ class DeviceDescriptorTest {
         assertEquals(DeviceDescriptors.TPU_V7, DeviceDescriptors.forDeviceKind("TPU7x"))
         assertEquals(DeviceDescriptors.TPU_V4, DeviceDescriptors.forDeviceKind("TPU v4"))
         assertEquals(DeviceDescriptors.GB10, DeviceDescriptors.forDeviceKind("NVIDIA GB10"))
+        assertEquals(DeviceDescriptors.APPLE_SILICON, DeviceDescriptors.forDeviceKind("Metal"))
+        assertEquals(DeviceDescriptors.APPLE_M5_PRO, DeviceDescriptors.forDeviceKind("Apple M5 Pro"))
         assertEquals(null, DeviceDescriptors.forDeviceKind("cpu"))
     }
 

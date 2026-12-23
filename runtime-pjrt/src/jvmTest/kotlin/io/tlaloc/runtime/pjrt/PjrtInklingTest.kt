@@ -183,7 +183,7 @@ class PjrtInklingTest {
     fun quantizedExpertsDequantizeOnTheGpuAsOnTheHost() {
         assumeTrue(TestBackend.pluginResolved, TestBackend.noPlugin)
         assumeTrue(TestBackend.deviceAvailable, TestBackend.noDevice)
-        PjrtSession(target = PjrtTarget.Cuda).use { quantizedStacksMatch(it) }
+        PjrtSession(target = TestBackend.target).use { quantizedStacksMatch(it) }
     }
 
     /**
@@ -283,7 +283,7 @@ class PjrtInklingTest {
         assumeTrue(TestBackend.pluginResolved, TestBackend.noPlugin)
         assumeTrue(TestBackend.deviceAvailable, TestBackend.noDevice)
         assumeTrue(!tf32, "TLALOC_INKLING_TF32=1")
-        val worst = PjrtSession(target = PjrtTarget.Cuda).use { batchedWorst(it, routed = true) }
+        val worst = TestBackend.session().use { batchedWorst(it, routed = true) }
         assertTrue(worst < 5e-4, "worst logit difference $worst")
     }
 
@@ -429,7 +429,7 @@ class PjrtInklingTest {
         assumeTrue(TestBackend.pluginResolved, TestBackend.noPlugin)
         assumeTrue(TestBackend.deviceAvailable, TestBackend.noDevice)
         assumeTrue(!tf32, "TLALOC_INKLING_TF32=1")
-        val worst = PjrtSession(target = PjrtTarget.Cuda).use { tinyWorst(it) }
+        val worst = TestBackend.session().use { tinyWorst(it) }
         assertTrue(worst < 5e-4, "worst logit difference $worst")
     }
 

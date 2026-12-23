@@ -214,9 +214,12 @@ class DeviceProgram(val len: Int, val step: CapturedStep, val optimizer: AdamW) 
     val stablehlo: String = device.function.toStablehlo(outputAliases = device.outputAliases.filterKeys { it >= device.stateOffset })
 }
 
-/** The session the probe and the training use: the GEMM fixes, and the memory the environment allows. */
-fun trainSession(): PjrtSession =
-    PjrtSession(target = PjrtTarget.Cuda, compileOptions = CompileOptions.DEFAULT.withXlaGpuFixes(""))
+/** The session the probe and the training use: the GEMM fixes (on CUDA), and the memory the environment allows. */
+fun trainSession(): PjrtSession {
+    val target = io.tlaloc.runtime.pjrt.PjrtBinaries.defaultGpuTarget ?: PjrtTarget.Cuda
+    val opts = if (target == PjrtTarget.Cuda) CompileOptions.DEFAULT.withXlaGpuFixes("") else CompileOptions.DEFAULT
+    return PjrtSession(target = target, compileOptions = opts)
+}
 
 /** The frozen weights of [student] on the device, in [step]'s frozen order. */
 fun uploadFrozen(gpu: PjrtSession, student: Student, step: CapturedStep): List<PjrtBuffer> {

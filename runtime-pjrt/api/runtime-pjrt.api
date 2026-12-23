@@ -34,6 +34,8 @@ public final class io/tlaloc/runtime/pjrt/PjrtBinaries {
 	public final fun getCerebrasPluginPath ()Ljava/nio/file/Path;
 	public final fun getCpuPluginPath ()Ljava/nio/file/Path;
 	public final fun getCudaAvailable ()Z
+	public final fun getDefaultGpuTarget ()Lio/tlaloc/runtime/pjrt/PjrtTarget;
+	public final fun getGpuAvailable ()Z
 	public final fun getMetalAvailable ()Z
 	public final fun getMetalPluginPath ()Ljava/nio/file/Path;
 	public final fun getPluginPath ()Ljava/nio/file/Path;
@@ -44,6 +46,7 @@ public final class io/tlaloc/runtime/pjrt/PjrtBinaries {
 	public final fun requireCpuPlugin (Ljava/lang/String;)Ljava/nio/file/Path;
 	public final fun requireCudaPlugin (Ljava/lang/String;)Ljava/nio/file/Path;
 	public final fun requireMetalPlugin (Ljava/lang/String;)Ljava/nio/file/Path;
+	public final fun requirePluginFor (Lio/tlaloc/runtime/pjrt/PjrtTarget;Ljava/lang/String;)Ljava/nio/file/Path;
 }
 
 public final class io/tlaloc/runtime/pjrt/PjrtBridgeKt {

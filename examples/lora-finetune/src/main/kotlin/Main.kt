@@ -75,13 +75,9 @@ fun main(args: Array<String>) {
         println("         or CHECKPOINT is not a directory with a config.json")
         return
     }
-    val noDevice = when {
-        !PjrtBinaries.available -> "no PJRT plugin resolved:\n" + PjrtBinaries.pluginSearchReport
-        !PjrtBinaries.cudaAvailable -> "no CUDA device visible to nvidia-smi"
-        else -> null
-    }
-    if (noDevice != null) {
-        println("skipped: $noDevice")
+    val gpuTarget = PjrtBinaries.defaultGpuTarget
+    if (gpuTarget == null) {
+        println("skipped: no PJRT GPU plugin and device resolved:\n" + PjrtBinaries.pluginSearchReport)
         return
     }
     val out = Path.of(args.firstOrNull() ?: "build")
@@ -134,7 +130,7 @@ fun main(args: Array<String>) {
         .format(secondsSince(t0), step.primal.body.size, step.gradient.body.size))
     val forward = captureForward(model, EVAL_LENGTH)
 
-    PjrtSession(target = PjrtTarget.Cuda).use { gpu ->
+    PjrtSession(target = gpuTarget).use { gpu ->
         println("device   : ${gpu.platformName()}")
         // The frozen weights, uploaded once and reused by every call below.
         t0 = System.nanoTime()
@@ -294,9 +290,12 @@ private fun NamedParameter.size(): Long = tensor.dims.fold(1L) { a, d -> a * d }
 
 private fun list(dir: Path) = Files.list(dir).use { s -> s.map { it.fileName.toString() }.sorted().toList().joinToString() }
 
-private fun peakRssGb(): Double =
-    Files.readAllLines(Path.of("/proc/self/status")).firstOrNull { it.startsWith("VmHWM:") }
+private fun peakRssGb(): Double {
+    val procStatus = Path.of("/proc/self/status")
+    if (!Files.isRegularFile(procStatus)) return Double.NaN
+    return Files.readAllLines(procStatus).firstOrNull { it.startsWith("VmHWM:") }
         ?.split(Regex("\\s+"))?.getOrNull(1)?.toDoubleOrNull()?.div(1024 * 1024) ?: Double.NaN
+}
 
 private fun findCheckpoint(): Path? {
     System.getenv("CHECKPOINT")?.let { dir ->

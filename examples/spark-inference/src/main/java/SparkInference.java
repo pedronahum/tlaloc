@@ -63,8 +63,8 @@ public final class SparkInference {
             System.out.println("         and the checkpoint " + checkpoint + " (run examples/lora-finetune)");
             return;
         }
-        if (!PjrtBinaries.INSTANCE.getAvailable() || !PjrtBinaries.INSTANCE.getCudaAvailable()) {
-            System.out.println("skipped: no PJRT CUDA plugin and device:");
+        if (!PjrtBinaries.INSTANCE.getGpuAvailable()) {
+            System.out.println("skipped: no PJRT GPU plugin and device (CUDA or Metal):");
             System.out.println(PjrtBinaries.INSTANCE.getPluginSearchReport());
             return;
         }

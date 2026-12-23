@@ -351,10 +351,25 @@ lists every capability and the test that certifies it.
 
 Tlaloc runs on the GPU of an Apple-silicon Mac through
 [MetalHLO](https://github.com/pedronahum/MetalHLO)'s PJRT plugin: the same
-StableHLO programs, the same `PjrtSession` API, `PjrtTarget.Metal` as the target.
-The `runtime-pjrt` device suite — training steps, linear algebra, `vmap`, RNG, paged
-attention, MoE, FP8 KV caches, Qwen greedy decoding — had 147 tests pass, 66 skip and none
-fail on Metal at its last run, 2026-10-12. No CI lane runs it.
+StableHLO programs, the same `PjrtSession` API, `PjrtTarget.Metal` as the target
+(with automatic GPU selection via `PjrtBinaries.defaultGpuTarget` / `PjrtBinaries.gpuAvailable`).
+On Apple M5 Pro (macOS 26.6.2, Metal 4 MPP), the `runtime-pjrt` device suite — training
+steps, rematerialization and chunked LM-head memory savings (2.2×–3.1× lower peak device
+memory), linear algebra, `vmap`, RNG, paged attention, MoE (`chlo.ragged_dot`), FP8 KV
+caches, NVFP4 embeddings, Inkling speculative decode, Qwen4-Exp/MTP, and StableHLO token
+sampling (`chlo.top_k`, `stablehlo.if`) — passes **238 of 238 executed tests** (0 failures,
+131 skipped for CUDA/TPU/multi-device/on-demand benchmarks). No CI lane runs it.
+
+Measured on Apple M5 Pro with MetalHLO's release PJRT plugin (`-O2` default, Metal 4 MPP):
+- [`examples/training-step-on-device`](examples/training-step-on-device/) (2-layer CausalLM,
+  311,936 params, batch 4×16, parity ≤ `2.0e-6` over 10 steps): **1.30 ms/step** with
+  on-device donated AdamW (**437.8× faster** than the 569.55 ms host JVM interpreter;
+  2.08 ms/step / **273.6×** with host AdamW).
+- [`examples/gpu-training`](examples/gpu-training/): 600 full-batch Adam steps in **0.563 s**
+  (`0.94 ms/step`, `6.0e-8` relative diff vs interpreter, 98.5% held-out accuracy).
+- `BenchRegistry` (`-O2` custom Metal/MPP pipeline vs `-O0` MPSGraph): **1.94× faster** on
+  `log_softmax_cross_entropy_grad_256x32k` (`3.18 ms` vs `6.18 ms`) and **1.76× faster** on
+  `causal_lm_device_adamw_step` (`1.28 ms` vs `2.25 ms`), with 33.5 MB lower peak device memory.
 
 ```bash
 git clone https://github.com/pedronahum/MetalHLO.git   # next to your tlaloc checkout
@@ -364,13 +379,16 @@ cd MetalHLO && swift build -c release --product PJRTMetalHLO
 <!-- doc-test: readme-metal -->
 
 ```kotlin
-PjrtSession(plugin = PjrtBinaries.requireMetalPlugin("app"), target = PjrtTarget.Metal).use { session ->
+PjrtSession(target = PjrtTarget.Metal).use { session ->
     val out = session.runOn(fn, inputs)
 }
 ```
 
-The plugin is found next to the checkout, or through `METALHLO_PLUGIN_PATH`
-([GETTING_STARTED.md](docs/GETTING_STARTED.md#the-metalhlo-plugin-apple-silicon)).
+The plugin is resolved automatically from a sibling `MetalHLO` checkout, a Python venv,
+or `METALHLO_PLUGIN_PATH` ([GETTING_STARTED.md](docs/GETTING_STARTED.md#the-metalhlo-plugin-apple-silicon)).
+Pass `CompileOptions(optimizationLevel = CompileOptions.EffortLevel.O3)` (or set
+`METALHLO_OPT_LEVEL=O3`) to enable aggressive O3 passes (including Metal 4 MPP
+FlashAttention-2), and pair with `PjrtExecutableCache` for v2 on-disk executable caching.
 Run the device suite on Metal with
 `TLALOC_TEST_PJRT_TARGET=metal ./gradlew :runtime-pjrt:jvmTest`.
 Metal has no double precision, so f64 programs compute in f32.
@@ -508,15 +526,16 @@ and skips by name when its hardware is missing.
 | [`shape-checks/`](examples/shape-checks/) | compile-time vs. runtime shape checks (named axes, bounds, `flatten`/`reshape`, runtime sizes) | JDK |
 | [`gaussian-process/`](examples/gaussian-process/) | GP hyperparameters fitted through a Cholesky solve and log-determinant | JDK |
 | [`per-example-gradients/`](examples/per-example-gradients/) | per-example gradient norms with `vmap { grad { } }` | JDK |
-| [`mnist/`](examples/mnist/) | MNIST to 93.66 % | CUDA |
-| [`gpu-training/`](examples/gpu-training/) | 600 Adam steps on the GPU | CUDA |
-| [`fine-tune/`](examples/fine-tune/) | Qwen3-0.6B fine-tuned on the GPU with AdamW, saved as a Hugging Face checkpoint | CUDA |
-| [`lora-finetune/`](examples/lora-finetune/) | LoRA on Qwen3-0.6B, the adapter saved in PEFT's format and merged for serving | CUDA |
-| [`java-inference/`](examples/java-inference/) | the fine-tuned model served in-process from plain Java | CUDA |
-| [`spark-inference/`](examples/spark-inference/) | the same model inside a Spark map function | CUDA |
+| [`mnist/`](examples/mnist/) | MNIST to 93.66 % | CUDA or Metal |
+| [`gpu-training/`](examples/gpu-training/) | 600 Adam steps on the GPU | CUDA or Metal |
+| [`training-step-on-device/`](examples/training-step-on-device/) | 2-layer CausalLM training step with donated on-device AdamW (host vs GPU benchmark) | CUDA or Metal |
+| [`fine-tune/`](examples/fine-tune/) | Qwen3-0.6B fine-tuned on the GPU with AdamW, saved as a Hugging Face checkpoint | CUDA or Metal |
+| [`lora-finetune/`](examples/lora-finetune/) | LoRA on Qwen3-0.6B, the adapter saved in PEFT's format and merged for serving | CUDA or Metal |
+| [`java-inference/`](examples/java-inference/) | the fine-tuned model served in-process from plain Java | CUDA or Metal |
+| [`spark-inference/`](examples/spark-inference/) | the same model inside a Spark map function | CUDA or Metal |
 | [`gpu-inference/`](examples/gpu-inference/) | TinyLlama compiled from Kotlin, served by plain `python3` | CUDA |
 | [`triton-llm/`](examples/triton-llm/) | Qwen3-0.6B or Muse Glimmer on Triton, with a streaming chat client | CUDA, Docker |
-| [`inkling-chat/`](examples/inkling-chat/) | Inkling-2-Mini in one JVM (a terminal chat, or an OpenAI-compatible server with reasoning and tool calls), or exported for Triton | CUDA |
+| [`inkling-chat/`](examples/inkling-chat/) | Inkling-2-Mini in one JVM (a terminal chat, or an OpenAI-compatible server with reasoning and tool calls), or exported for Triton | CUDA or Metal |
 | [`brooklyn-eats/`](examples/brooklyn-eats/) | a restaurant agent end to end: open data behind tools, Ripple-65B teacher trajectories, LoRA SFT, distillation and a rejection-sampling round of TwIL-8B, checked evaluation (dev 68% base, 87% after SFT), pinned for reproduction, student [on Hugging Face](https://huggingface.co/pedronahum/brooklyn-eats-twil-8b-sft) | CUDA, Docker, 128 GB |
 
 ## Documentation
@@ -545,7 +564,7 @@ README and the guides compile and run in CI (`scripts/check-doc-snippets.py`).
 ```
   your Kotlin            K2 plugin              :ir                 backends
   ───────────            ─────────              ───                 ────────
-  grad { f }   ──────►   reverse transform ──► DXIR ──► StableHLO ──► PJRT  (CUDA, TPU*)
+  grad { f }   ──────►   reverse transform ──► DXIR ──► StableHLO ──► PJRT  (CUDA, Metal, TPU*)
   typed tensors          on the lambda's IR     │       + Shardy  ──► IREE  (CPU, CUDA)
   named axes             (also: Kotlin source)  │                  ──► host interpreter
                                                 └── recognize + coarsen (attention,

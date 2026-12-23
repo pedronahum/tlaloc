@@ -110,7 +110,7 @@ class TeacherScorer private constructor(
             chunk: Int = 512,
             maxContext: Int = 16384,
             blockSize: Int = 16,
-            target: PjrtTarget = PjrtTarget.Cuda,
+            target: PjrtTarget = PjrtBinaries.defaultGpuTarget ?: PjrtTarget.Cuda,
             kernels: Path? = null,
             log: (String) -> Unit = {},
             configure: (HfDecoderConfig) -> HfDecoderConfig = { it },
@@ -120,10 +120,7 @@ class TeacherScorer private constructor(
                 require(Files.isRegularFile(kernels)) { "TeacherScorer: no kernel library at $kernels" }
                 PjrtFfiRegistry.registerNativeLibrary(PjrtBinaries.requireCudaPlugin("TeacherScorer"), kernels)
             }
-            val session = when (target) {
-                PjrtTarget.LlvmCpu -> PjrtSession(plugin = PjrtBinaries.requireCpuPlugin("TeacherScorer"), target = target)
-                else -> PjrtSession(target = target)
-            }
+            val session = PjrtSession(plugin = PjrtBinaries.requirePluginFor(target, "TeacherScorer"), target = target)
             try {
                 HfCheckpoint.open(dir).use { ckpt ->
                     val config = configure(ckpt.config)
@@ -133,7 +130,14 @@ class TeacherScorer private constructor(
                     val fn = HfDecoderGraph.build(spec, config)
                     val poolIn = spec.inputs.withIndex().filter { (_, s) -> s.role == DecodeSlotRole.KV_POOL_IN }
                     val aliases = poolIn.withIndex().associate { (j, iv) -> iv.index to spec.leadingOutputs + j }
-                    val program = fn.toStablehlo(outputAliases = aliases)
+                    val program = PjrtSession.stablehloFor(
+                        fn = fn,
+                        target = target,
+                        moeRaggedDot = session.moeRaggedDot,
+                        portableF32Dots = session.portableF32Dots,
+                        precision = session.portableF32DotPrecision,
+                        outputAliases = aliases,
+                    )
                     val t0 = System.nanoTime()
                     val slots = HfDecoderGraph.weightSlots(config)
                     val weights = ArrayList<PjrtBuffer>(slots.size)

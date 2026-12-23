@@ -179,6 +179,6 @@ class PjrtInklingSpeculativeTest {
     fun speculativeRoundsKeepTheGreedyTokensOnTheGpu() {
         assumeTrue(TestBackend.pluginResolved, TestBackend.noPlugin)
         assumeTrue(TestBackend.deviceAvailable, TestBackend.noDevice)
-        PjrtSession(target = PjrtTarget.Cuda).use { run(it) }
+        TestBackend.session().use { run(it) }
     }
 }

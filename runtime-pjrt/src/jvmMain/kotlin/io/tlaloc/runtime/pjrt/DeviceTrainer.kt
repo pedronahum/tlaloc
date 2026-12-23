@@ -45,7 +45,12 @@ class DeviceTrainer(
     }
 
     /** The step program, AdamW (or the other optimizer) included, with its donations. */
-    val program: String = device.function.toStablehlo(
+    val program: String = PjrtSession.stablehloFor(
+        fn = device.function,
+        target = session.target,
+        moeRaggedDot = session.moeRaggedDot,
+        portableF32Dots = session.portableF32Dots,
+        precision = session.portableF32DotPrecision,
         outputAliases = if (donateParameters) device.outputAliases else device.outputAliases.filterKeys { it >= device.stateOffset },
     )
 

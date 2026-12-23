@@ -171,18 +171,19 @@ fun main() {
         HostLane(captured, start, optimizer).step(0)
     }.medianMs
 
-    val skip = when {
-        !PjrtBinaries.available -> "no PJRT plugin found"
-        !PjrtBinaries.cudaAvailable -> "no CUDA device"
-        else -> null
-    }
-    if (skip != null) {
+    val gpuTarget = PjrtBinaries.defaultGpuTarget
+    if (gpuTarget == null) {
+        val skip = if (!PjrtBinaries.available && PjrtBinaries.metalPluginPath == null) {
+            "no PJRT GPU plugin found"
+        } else {
+            "no CUDA or Metal GPU device"
+        }
         println("SKIP: lanes [2] and [3] need a GPU ($skip).")
         println("[1] median step: ${"%.2f".format(hostMs)} ms")
         return
     }
 
-    PjrtSession(target = PjrtTarget.Cuda).use { session ->
+    PjrtSession(target = gpuTarget).use { session ->
         fun measure(label: String, make: () -> Lane): Double {
             make().use { lane ->
                 val losses = List(CHECKED_STEPS) { lane.step(it) }

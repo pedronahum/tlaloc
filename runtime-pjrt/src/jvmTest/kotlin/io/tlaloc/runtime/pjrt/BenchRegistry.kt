@@ -61,7 +61,13 @@ object BenchRegistry {
 
     /** A program over device-resident inputs; the step reads back one scalar. */
     private fun resident(session: PjrtSession, fn: DxirFunction, values: List<FloatArray>): Step {
-        val text = fn.toStablehlo()
+        val text = PjrtSession.stablehloFor(
+            fn = fn,
+            target = session.target,
+            moeRaggedDot = session.moeRaggedDot,
+            portableF32Dots = session.portableF32Dots,
+            precision = session.portableF32DotPrecision,
+        )
         val bufs = fn.params.zip(values).map { (p, v) -> session.bufferFromHostF32(v, p.type.dims) }
         return Step(
             run = {
@@ -113,7 +119,14 @@ object BenchRegistry {
             val (ids, targets) = lmBatch(4, 16)
             val captured = capture(start, listOf(ids), targets = listOf(targets)) { logits, t -> crossEntropy(logits, t[0]) }
             val device = captured.withDeviceAdamW(AdamW(learningRate = 1e-3f))
-            val text = device.function.toStablehlo(outputAliases = device.outputAliases)
+            val text = PjrtSession.stablehloFor(
+                fn = device.function,
+                target = s.target,
+                moeRaggedDot = s.moeRaggedDot,
+                portableF32Dots = s.portableF32Dots,
+                precision = s.portableF32DotPrecision,
+                outputAliases = device.outputAliases,
+            )
             var params = device.step.parameterTensors(start).map { t -> s.bufferFromHostF32(t.hostF32(), t.dims.toList()) }
             fun zeros(i: Int) = device.step.primal.params[device.step.inputCount + i].type.dims.let { d ->
                 s.bufferFromHostF32(FloatArray(d.fold(1) { a, b -> a * b }), d)

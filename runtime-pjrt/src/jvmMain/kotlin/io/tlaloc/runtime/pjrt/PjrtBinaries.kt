@@ -472,4 +472,34 @@ object PjrtBinaries {
             }
         }.getOrElse { false }
     }
+
+    /**
+     * Resolves the PJRT plugin library for [target], or throws an [IllegalStateException]
+     * naming [caller] and where Tlaloc searched.
+     */
+    fun requirePluginFor(target: PjrtTarget, caller: String): Path = when (target) {
+        PjrtTarget.Cuda -> requireCudaPlugin(caller)
+        PjrtTarget.Metal -> requireMetalPlugin(caller)
+        PjrtTarget.Tpu -> tpuPluginPath ?: throw IllegalStateException(
+            "$caller: no libtpu PJRT plugin found (set $PLUGIN_PATH_ENV to libtpu.so)",
+        )
+        PjrtTarget.LlvmCpu -> requireCpuPlugin(caller)
+        PjrtTarget.Cerebras -> requireCerebrasPlugin(caller)
+    }
+
+    /**
+     * Best GPU target available on this host: [PjrtTarget.Cuda] on a Linux host with a
+     * CUDA plugin and GPU, [PjrtTarget.Metal] on Apple silicon with a MetalHLO plugin, or
+     * null when no GPU backend is available.
+     */
+    val defaultGpuTarget: PjrtTarget?
+        get() = when {
+            available && cudaAvailable -> PjrtTarget.Cuda
+            metalAvailable -> PjrtTarget.Metal
+            else -> null
+        }
+
+    /** True when either CUDA or Apple-silicon MetalHLO is available on this host. */
+    val gpuAvailable: Boolean
+        get() = defaultGpuTarget != null
 }

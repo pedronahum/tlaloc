@@ -399,10 +399,43 @@ object DeviceDescriptors {
         extras = mapOf("sparsity_factor" to 2.0, "tdp_watts" to 1000),
     )
 
+    /**
+     * Apple M5 Pro GPU (Apple Silicon, unified LPDDR5X memory, Metal 4 MPP).
+     * Approximate compute/bandwidth roofline for macOS MetalHLO utilization reporting.
+     */
+    val APPLE_M5_PRO = DeviceDescriptor(
+        name = "apple_m5_pro",
+        vendor = "apple",
+        peakFlopsF32 = 16e12,
+        peakFlopsBf16 = 32e12,
+        peakFlopsFp8 = null,
+        hbmBandwidthBytesPerSec = 307e9,
+        hbmCapacityBytes = 48L * 1024 * 1024 * 1024,
+        onChipSramBytes = 24L * 1024 * 1024,
+        smOrCoreCount = 20,
+        extras = mapOf("memory_kind" to "unified_lpddr5x", "metal4_mpp" to true),
+    )
+
+    /**
+     * Generic Apple Silicon Metal GPU (fallback when PJRT reports kind `"Metal"` without SKU).
+     */
+    val APPLE_SILICON = DeviceDescriptor(
+        name = "apple_silicon",
+        vendor = "apple",
+        peakFlopsF32 = 14e12,
+        peakFlopsBf16 = 28e12,
+        peakFlopsFp8 = null,
+        hbmBandwidthBytesPerSec = 273e9,
+        hbmCapacityBytes = 36L * 1024 * 1024 * 1024,
+        onChipSramBytes = 16L * 1024 * 1024,
+        smOrCoreCount = 16,
+        extras = mapOf("memory_kind" to "unified_lpddr5x"),
+    )
+
     /** The canonical descriptors, in declaration order. */
     val all: List<DeviceDescriptor> = listOf(
         H100, A100, TPU_V4, TPU_V5E, TPU_V5P, TPU_V6E, TPU_V7, TRAINIUM2, CPU_GENERIC,
-        GB10, B100, B200,
+        GB10, B100, B200, APPLE_M5_PRO, APPLE_SILICON,
     )
 
     /** Lookup by name (matches `KernelTarget.arch`); null if not in v1. */
@@ -410,7 +443,7 @@ object DeviceDescriptors {
 
     /**
      * The descriptor for a PJRT device kind (`PJRT_DeviceDescription_Kind`, e.g. `"TPU v5 lite"`,
-     * `"TPU v6e"`, `"TPU7x"`, `"NVIDIA GB10"`), or null when none matches.
+     * `"TPU v6e"`, `"TPU7x"`, `"NVIDIA GB10"`, `"Metal"`), or null when none matches.
      */
     fun forDeviceKind(kind: String): DeviceDescriptor? {
         val k = kind.lowercase()
@@ -425,6 +458,8 @@ object DeviceDescriptors {
             "b100" in k -> B100
             "h100" in k -> H100
             "a100" in k -> A100
+            "m5 pro" in k -> APPLE_M5_PRO
+            "apple" in k || "metal" in k -> APPLE_SILICON
             else -> null
         }
     }

@@ -126,7 +126,9 @@ class InklingModel private constructor(
             )
         }
         val aliases = dims.indices.associate { j -> 4 + nw + j to 1 + j }
-        fn.toStablehlo(outputAliases = aliases).let { if (exactF32Dots) highestF32Dots(it) else it }
+        fn.toStablehlo(outputAliases = aliases)
+            .let { if (session.portableF32Dots) io.tlaloc.stablehlo.portableF32Dots(it) else it }
+            .let { if (exactF32Dots) highestF32Dots(it) else it }
     }
 
     /** The speculative round attending [span] cache rows ([InklingLoop.speculativeRound]): the target's tokens, n and the drafts out, then the state. */
@@ -145,7 +147,9 @@ class InklingModel private constructor(
             )
         }
         val aliases = dims.indices.associate { j -> 4 + nw + j to 3 + j }
-        fn.toStablehlo(outputAliases = aliases).let { if (exactF32Dots) highestF32Dots(it) else it }
+        fn.toStablehlo(outputAliases = aliases)
+            .let { if (session.portableF32Dots) io.tlaloc.stablehlo.portableF32Dots(it) else it }
+            .let { if (exactF32Dots) highestF32Dots(it) else it }
     }
 
     /** Compiles the chunk programs of [sizes] at the spans of [spans] now rather than on first use. */
@@ -323,7 +327,12 @@ class InklingModel private constructor(
                 val fold = captureMulti(listOf(target.specs[u], specs[wi], specs[bi]), "inkling_dspark_fold", symbolic = true) { (un, w, b) ->
                     InklingDSpark.foldHead(if (v < un.dims[0]) un.slice<Shape>(0, v, 0) else un, w, b)
                 }
-                val folded = session.executeStablehlo(highestF32Dots(fold.toStablehlo()), listOf(target.buffers[u], buffers[wi], buffers[bi]))
+                val folded = session.executeStablehlo(
+                    fold.toStablehlo()
+                        .let { if (session.portableF32Dots) io.tlaloc.stablehlo.portableF32Dots(it) else it }
+                        .let(::highestF32Dots),
+                    listOf(target.buffers[u], buffers[wi], buffers[bi]),
+                )
                 keys += InklingDSpark.FOLDED_HEAD
                 keys += InklingDSpark.FOLDED_BIAS
                 buffers += folded
@@ -443,7 +452,7 @@ class InklingModel private constructor(
             minSpan: Int = minOf(512, contextLength),
             bf16: Boolean = true,
             quantizedExperts: Boolean = true,
-            target: PjrtTarget = PjrtTarget.Cuda,
+            target: PjrtTarget = PjrtBinaries.defaultGpuTarget ?: PjrtTarget.Cuda,
             exactF32Dots: Boolean = true,
             routedExperts: Boolean = target == PjrtTarget.Tpu,
             speculative: Boolean = false,
@@ -453,10 +462,7 @@ class InklingModel private constructor(
             require(maxChunk > 0 && maxChunk and (maxChunk - 1) == 0) { "InklingModel: maxChunk $maxChunk is not a power of two" }
             require(maxChunk <= contextLength) { "InklingModel: maxChunk $maxChunk past the context $contextLength" }
             require(minSpan in 1..contextLength) { "InklingModel: minSpan $minSpan outside 1..$contextLength" }
-            val session = when (target) {
-                PjrtTarget.LlvmCpu -> PjrtSession(plugin = PjrtBinaries.requireCpuPlugin("InklingModel"), target = target)
-                else -> PjrtSession(target = target)
-            }
+            val session = PjrtSession(plugin = PjrtBinaries.requirePluginFor(target, "InklingModel"), target = target)
             try {
                 InklingCheckpoint(dir).use { ck ->
                     val weights = DeviceWeights(session, ck, bf16, log, quantizedExperts)

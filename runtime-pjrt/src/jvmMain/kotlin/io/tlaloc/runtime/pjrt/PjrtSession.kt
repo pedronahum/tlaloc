@@ -102,7 +102,7 @@ import io.tlaloc.runtime.pjrt.ffm.PjrtClientOptions
  *     source.
  */
 class PjrtSession(
-    plugin: Path = PjrtBinaries.requireCudaPlugin("PjrtSession"),
+    plugin: Path? = null,
     val target: PjrtTarget = PjrtTarget.Cuda,
     /** Allocator options for the underlying client. The
      * env-resolved default (`preallocate=false`, fraction 0.5) is the
@@ -175,10 +175,12 @@ class PjrtSession(
      * whatever was already opened instead of leaking the arena or client. */
     internal class Handles(val arena: Arena, val api: PjrtApi, val client: PjrtClient, val device: PjrtDevice)
 
-    private val handles: Handles = openHandles(plugin, target, options, cpuOptions = cpuOptions)
+    private val resolvedPlugin: Path = plugin ?: PjrtBinaries.requirePluginFor(target, "PjrtSession")
+
+    private val handles: Handles = openHandles(resolvedPlugin, target, options, cpuOptions = cpuOptions)
 
     private val cacheIdentity: io.tlaloc.runtime.pjrt.ffm.PjrtExecutableCache.Identity? by lazy {
-        diskCache?.let { io.tlaloc.runtime.pjrt.ffm.PjrtExecutableCache.Identity.of(plugin, client, device) }
+        diskCache?.let { io.tlaloc.runtime.pjrt.ffm.PjrtExecutableCache.Identity.of(resolvedPlugin, client, device) }
     }
 
     /** [mlir] compiled with [compileOptions] (on CUDA with [io.tlaloc.runtime.pjrt.ffm.CompileOptions.withXlaGpuFixes]),

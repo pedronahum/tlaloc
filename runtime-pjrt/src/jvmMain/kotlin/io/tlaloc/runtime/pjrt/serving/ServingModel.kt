@@ -90,7 +90,8 @@ class ServingModel private constructor(
             require(hash == e.bodyHash) {
                 "ServingModel: ${e.bodyPath} hashes to $hash but the manifest says ${e.bodyHash}"
             }
-            bodies[e.bodyPath] = String(bytes, Charsets.UTF_8)
+            val text = String(bytes, Charsets.UTF_8)
+            bodies[e.bodyPath] = if (session.portableF32Dots) io.tlaloc.stablehlo.portableF32Dots(text) else text
         }
         val staged = LinkedHashMap<String, PjrtBuffer>()
         try {
@@ -468,7 +469,7 @@ class ServingModel private constructor(
          */
         @JvmStatic
         @JvmOverloads
-        fun load(dir: Path, target: PjrtTarget = PjrtTarget.Cuda): ServingModel {
+        fun load(dir: Path, target: PjrtTarget = PjrtBinaries.defaultGpuTarget ?: PjrtTarget.Cuda): ServingModel {
             val file = dir.resolve(ServingManifest.FILE_NAME)
             require(Files.isRegularFile(file)) { "ServingModel: $dir is not a Tlaloc serving artifact (no ${ServingManifest.FILE_NAME})" }
             val manifest = ServingManifest.fromJson(Files.readString(file))
@@ -498,11 +499,14 @@ class ServingModel private constructor(
                     }
                     PjrtSession(target = target)
                 }
+                PjrtTarget.Metal -> PjrtSession(
+                    plugin = PjrtBinaries.requireMetalPlugin("ServingModel"), target = target,
+                )
                 PjrtTarget.LlvmCpu -> PjrtSession(
                     plugin = PjrtBinaries.requireCpuPlugin("ServingModel"), target = target,
                 )
                 else -> throw IllegalArgumentException(
-                    "ServingModel: target $target is not a serving lane; Cuda and LlvmCpu are",
+                    "ServingModel: target $target is not a serving lane; Cuda, Metal and LlvmCpu are",
                 )
             }
             val model = ServingModel(dir, manifest, session)
@@ -518,7 +522,7 @@ class ServingModel private constructor(
         /** [load] for a path string. */
         @JvmStatic
         @JvmOverloads
-        fun load(dir: String, target: PjrtTarget = PjrtTarget.Cuda): ServingModel = load(Path.of(dir), target)
+        fun load(dir: String, target: PjrtTarget = PjrtBinaries.defaultGpuTarget ?: PjrtTarget.Cuda): ServingModel = load(Path.of(dir), target)
 
         private fun sha256(bytes: ByteArray): String =
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
