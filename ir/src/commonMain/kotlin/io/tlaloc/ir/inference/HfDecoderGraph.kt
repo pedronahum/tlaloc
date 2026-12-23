@@ -207,6 +207,10 @@ object HfDecoderGraph {
             mapOf(DecoderLayerPart.IN_PROJ_QKV to FUSED_AFTER_QKV)
         } else if (config.weightQuant == WeightQuant.NONE) {
             mapOf(DecoderLayerPart.IN_PROJ_QKV to FUSED_AFTER_QKV, DecoderLayerPart.ROUTER to FUSED_AFTER_ROUTER)
+        } else if (config.moe?.routing == MoeRouting.LOGIT_BIAS) {
+            // NemoChonk quantized: a gate-less shared expert and dense FFN — the up
+            // projections stand alone (no shared gate / MLP gate to stack them under).
+            mapOf(DecoderLayerPart.IN_PROJ_QKV to listOf(DecoderLayerPart.IN_PROJ_Z))
         } else if (config.weightQuant == WeightQuant.NVFP4) {
             // NVFP4: the MLP's gate and up are one kernel call.
             mapOf(
@@ -2211,17 +2215,29 @@ object HfDecoderGraph {
                             val xin = routedInput!!
                             val logits = proj(xin, lw(DecoderLayerPart.ROUTER), m.numExperts, F32)
                             val z = proj(xin, lw(DecoderLayerPart.ROUTED_EXPERT_DOWN_PROJ), latent, F32)
+                            // Quantized experts (FP8/int8 per-output-channel codes + scales) run
+                            // through the same squared-ReLU lowering; the rows go in the weights'
+                            // compute dtype, as moeMlp does.
+                            val gu = lw(DecoderLayerPart.EXPERTS_GATE_UP)
+                            val dn = lw(DecoderLayerPart.EXPERTS_DOWN)
+                            val guScale = scaleOf[gu]
+                            val quantized = guScale != null
+                            val wdt = if (quantized) config.weightDType else gu.type.dtype
+                            val xw = if (wdt == F32) z else op(OpKind.CAST, listOf(z), DxirType(wdt, z.type.dims))
+                            val experts = if (quantized) listOf(gu, guScale!!, dn, scaleOf[dn]!!) else listOf(gu, dn)
+                            val routing = buildMap<String, Any> {
+                                put("top_k", m.topK)
+                                put("routing", io.tlaloc.ir.MoeExpertsAttrs.LOGIT_BIAS)
+                                put("routed_scale", m.routedScale)
+                                put(io.tlaloc.ir.MoeExpertsAttrs.ACTIVATION, io.tlaloc.ir.MoeExpertsAttrs.SQUARED_RELU_CLAMPED)
+                                put(io.tlaloc.ir.MoeExpertsAttrs.CLAMP, m.clamp)
+                                if (spec.model.cudaKernels) put(io.tlaloc.ir.MoeExpertsAttrs.ROUTE_KERNEL, true)
+                            }
                             val routedLatent = op(
                                 OpKind.MOE_EXPERTS,
-                                listOf(z, logits, lw(DecoderLayerPart.EXPERTS_GATE_UP), lw(DecoderLayerPart.EXPERTS_DOWN), f32(lw(DecoderLayerPart.ROUTER_BIAS))),
+                                listOf(xw, logits) + experts + listOf(f32(lw(DecoderLayerPart.ROUTER_BIAS))),
                                 DxirType(F32, listOf(r, latent)),
-                                attrs = mapOf(
-                                    "top_k" to m.topK,
-                                    "routing" to io.tlaloc.ir.MoeExpertsAttrs.LOGIT_BIAS,
-                                    "routed_scale" to m.routedScale,
-                                    io.tlaloc.ir.MoeExpertsAttrs.ACTIVATION to io.tlaloc.ir.MoeExpertsAttrs.SQUARED_RELU_CLAMPED,
-                                    io.tlaloc.ir.MoeExpertsAttrs.CLAMP to m.clamp,
-                                ),
+                                attrs = routing,
                             )
                             // The latent norm is on the expert OUTPUT (the fork's fc2_norm), before up.
                             val zn = rmsNorm(routedLatent, lw(DecoderLayerPart.ROUTED_EXPERT_NORM), listOf(r, latent))

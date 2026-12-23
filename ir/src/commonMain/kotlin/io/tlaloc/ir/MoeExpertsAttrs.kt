@@ -240,8 +240,10 @@ object MoeExpertsAttrs {
             require(gu.dtype == down.dtype && (gu.dtype == io.tlaloc.core.I8 || gu.dtype == io.tlaloc.core.F8E4M3FN)) {
                 "$layer: quantized MOE_EXPERTS weights are int8 or e4m3fn codes, got ${gu.dtype}, ${down.dtype}"
             }
-            require(ts[3] == io.tlaloc.ir.DxirType(F32, listOf(e, 2 * i)) && ts[5] == io.tlaloc.ir.DxirType(F32, listOf(e, h))) {
-                "$layer: MOE_EXPERTS scales must be f32 [$e, ${2 * i}] and [$e, $h], got ${ts[3]} and ${ts[5]}"
+            // Squared-ReLU experts are up-only: the gateUp scale is [E, I], not [E, 2I].
+            val guRows = if (squaredRelu) i else 2 * i
+            require(ts[3] == io.tlaloc.ir.DxirType(F32, listOf(e, guRows)) && ts[5] == io.tlaloc.ir.DxirType(F32, listOf(e, h))) {
+                "$layer: MOE_EXPERTS scales must be f32 [$e, $guRows] and [$e, $h], got ${ts[3]} and ${ts[5]}"
             }
         } else {
             require(gu.dtype == x.dtype && down.dtype == x.dtype) {
