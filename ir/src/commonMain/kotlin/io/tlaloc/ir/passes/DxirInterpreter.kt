@@ -2398,6 +2398,7 @@ object DxirInterpreter {
             p, f(0), f(1),
             evalCsrIntOperand(op, 2, "blockTables", env, multiResults),
             evalCsrIntOperand(op, 3, "seqLens", env, multiResults),
+            if (p.hasWeights) f(4) else null,
         )
         return FloatArray(keep.size) { keep[it].toFloat() }
     }

@@ -774,9 +774,11 @@ enum class OpKind {
     // per query row, the chunks of its context whose keys score highest, as a
     // keep mask for PAGED_ATTENTION.
     //
-    // INDEXER_TOPK(query [R,H,D], chunkKeys [blocks,blockSize,1,D], blockTables, seqLens [R])
+    // INDEXER_TOPK(query [R,H,D], chunkKeys [blocks,blockSize,1,D], blockTables, seqLens [R],
+    //              weights [R,H] optional)
     //   -> keep [R, context / chunk] I32
-    // attrs: chunk, top_k, scale. See [io.tlaloc.ir.IndexerTopkAttrs].
+    // attrs: chunk, top_k, scale. See [io.tlaloc.ir.IndexerTopkAttrs]. The optional
+    // per-head weights are NemoChonk's DSA (chunk = 1, token-level, DeepSeek-V3.2 style).
     //
     // INFERENCE-ONLY — see [io.tlaloc.ir.passes.INFERENCE_ONLY_OP_KINDS]: a top-k
     // choice is piecewise constant in the scores.

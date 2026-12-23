@@ -3988,9 +3988,17 @@ internal class StablehloEmitter(
         }
         val relu = v("stablehlo.maximum $dots, ${fsplat("0.0", dotsT)} : $dotsT")
         val perHead = v("stablehlo.reshape $relu : ($dotsT) -> ${t(f32, rows, h, nc)}")
+        // NemoChonk's DSA: the per-head weights scale each relu'd dot before the sum.
+        val weighted = if (p.hasWeights) {
+            val w3 = v("stablehlo.reshape ${ops[4]} : (${t(f32, rows, h)}) -> ${t(f32, rows, h, 1)}")
+            val wB = v("stablehlo.broadcast_in_dim $w3, dims = [0, 1, 2] : (${t(f32, rows, h, 1)}) -> ${t(f32, rows, h, nc)}")
+            v("stablehlo.multiply $perHead, $wB : ${t(f32, rows, h, nc)}")
+        } else {
+            perHead
+        }
         val sT = t(f32, rows, nc)
         val zero = v("stablehlo.constant dense<0.0> : tensor<f32>")
-        val summed = v("stablehlo.reduce($perHead init: $zero) applies stablehlo.add across dimensions = [1] : (${t(f32, rows, h, nc)}, tensor<f32>) -> $sT")
+        val summed = v("stablehlo.reduce($weighted init: $zero) applies stablehlo.add across dimensions = [1] : (${t(f32, rows, h, nc)}, tensor<f32>) -> $sT")
         val scores = v("stablehlo.multiply $summed, ${fsplat(p.scale.toFloat().toString(), sT)} : $sT")
         // Chunk c of row j is complete when (c + 1) * chunk <= seqLens[j].
         val lT = node.operands[3].type
@@ -4048,6 +4056,8 @@ internal class StablehloEmitter(
      * Its second result is the scores, scratch. False when left to the XLA form.
      */
     private fun fusedIndexerTopk(step: String, name: String, ops: List<String>, node: DxirOp, p: IndexerTopkAttrs.Parsed): Boolean {
+        // The kernel sums the heads uniformly; the per-head weights (NemoChonk's DSA) stay in the XLA form.
+        if (p.hasWeights) return false
         val (q, k, t, l) = node.operands.map { it.type.dtype }
         if (q != F32 || k != F32 || t != io.tlaloc.core.I32 || l != io.tlaloc.core.I32) return false
         if (p.heads > IndexerTopkAttrs.KERNEL_MAX_HEADS || p.dim > IndexerTopkAttrs.KERNEL_MAX_DIM ||
